@@ -27,12 +27,13 @@ struct DictationCapture {
     var ready: () -> Bool = { true }
     var seconds: () -> Double = { 0 }
     var configureLimit: (UInt64) -> Void = { _ in }
+    var configureIdleTimeout: (UInt64) -> Void = { _ in }
 
     static let native = DictationCapture(phase: { get_app_phase() }, start: { start_recording() },
         stop: { stop_recording() }, cancel: { cancel_recording() },
         fail: { fail_recording($0) }, error: { get_error_message().toString() },
         ready: { is_capture_ready() }, seconds: { get_recorded_seconds() },
-        configureLimit: { set_recording_limit($0) })
+        configureLimit: { set_recording_limit($0) }, configureIdleTimeout: { set_model_idle_timeout($0) })
 }
 
 @MainActor
@@ -80,7 +81,15 @@ final class DictationController: ObservableObject {
         }
     }
     static let recordingLimitDefaultsKey = "jarvis.dictation.recordingLimitMinutes"
+    private static let modelIdleDefaultsKey = "jarvis.stt.modelIdleMinutes"
+    @Published private(set) var modelIdleMinutes: Int
     private let settingsDefaults: UserDefaults
+
+    func updateModelIdleTimeout(minutes: Int) {
+        modelIdleMinutes = min(1440, max(0, minutes))
+        settingsDefaults.set(modelIdleMinutes, forKey: Self.modelIdleDefaultsKey)
+        capture.configureIdleTimeout(UInt64(modelIdleMinutes * 60))
+    }
 
     /// Raw STT text before any formatting — the "Copy original" source.
     @Published var originalTranscript: String = ""
@@ -192,6 +201,7 @@ final class DictationController: ObservableObject {
         aiFormattingEnabled = defaults.bool(forKey: "jarvis.dictation.aiFormatting")
         recordingLimitMinutes = min(60, max(1,
             defaults.object(forKey: Self.recordingLimitDefaultsKey) as? Int ?? 5))
+        modelIdleMinutes = min(1440, max(0, defaults.object(forKey: Self.modelIdleDefaultsKey) as? Int ?? 15))
         self.now = now
         self.presentsUI = presentsUI
         self.requestRestart = requestRestart ?? { mode in
@@ -217,6 +227,11 @@ final class DictationController: ObservableObject {
             NSLog("[Jarvis][STT] Model dir override: %@", modelDir)
         }
         let ok = initialize_core()
+        if settingsDefaults.object(forKey: Self.modelIdleDefaultsKey) is Int {
+            capture.configureIdleTimeout(UInt64(modelIdleMinutes * 60))
+        } else {
+            modelIdleMinutes = Int((get_model_idle_timeout() + 59) / 60)
+        }
         NSLog("[Jarvis][STT] Core initialized: \(ok)")
         // Loud, early, and in the app log: this is THE diagnostic for "paste
         // silently does nothing". Toggle ON in System Settings can still mean
@@ -258,7 +273,7 @@ final class DictationController: ObservableObject {
             pendingSpeechSecs = capture.seconds()
             NSLog("[Jarvis][STT] Captured %.2f seconds (limit %d minutes)", pendingSpeechSecs, activeRecordingLimitMinutes)
             recordingStartedAt = nil
-            stopRequestedAt = Date()
+            if stopRequestedAt == nil { stopRequestedAt = Date() }
             stopActivityTimers()
             releaseTransientMic()
         }
@@ -272,6 +287,7 @@ final class DictationController: ObservableObject {
         shortcutPreparing = false
         captureStarting = false
         if let mode { self.mode = mode }
+        activeSpeechModel = presentsUI ? ShortcutSpeechModel.selected : .whisper
         pendingStartExpiry?.cancel()
         pendingStartOnReady = false
         if !STTRouter.shared.isModalOwner {
@@ -283,6 +299,10 @@ final class DictationController: ObservableObject {
     }
 
     func receiveCaptureError(_ message: String) {
+        if presentsUI {
+            CommandTestHarness.shared.finishSpeechTrial(mode: mode == .action ? "command" : "dictation",
+                                                        model: activeSpeechModel.rawValue, error: message)
+        }
         if DictationDevLog.isEnabled {
             DictationDevLog.append(["event": "capture_failed", "session_id": diagnosticSessionID,
                                     "mode": String(describing: mode), "error": message])
@@ -387,7 +407,7 @@ final class DictationController: ObservableObject {
 
         // Resync only when no pill owns a session. A finished card is a
         // close action even if its UI/native phase mirrors briefly differ.
-        if STTRouter.shared.owner == .none { phase = capture.phase() }
+        if STTRouter.shared.owner == .none { phase = shortcutStartPhase() }
 
         switch phase {
         case .Ready:
@@ -462,7 +482,7 @@ final class DictationController: ObservableObject {
             break // core free — phase switch below
         }
 
-        if STTRouter.shared.owner == .none { phase = capture.phase() }
+        if STTRouter.shared.owner == .none { phase = shortcutStartPhase() }
 
         switch phase {
         case .Ready:
@@ -500,10 +520,23 @@ final class DictationController: ObservableObject {
         startDictation()
     }
 
+    private func shortcutStartPhase() -> AppPhase {
+        let nativePhase = capture.phase()
+        guard presentsUI, ShortcutSpeechModel.selected != .whisper else { return nativePhase }
+        switch nativePhase {
+        case .Idle, .Preparing, .Error: return .Ready
+        default: return nativePhase
+        }
+    }
+
+    private(set) var activeSpeechModel: ShortcutSpeechModel = .whisper
+
     private func startDictation() {
+        activeSpeechModel = presentsUI ? ShortcutSpeechModel.selected : .whisper
+        stopRequestedAt = nil
         diagnosticSessionID = UUID().uuidString
         pipelineTrace = presentsUI ? PipelineTrace(id: UUID(uuidString: diagnosticSessionID)!, source: mode == .action ? "action_pill" : "dictation") : nil
-        pipelineTrace?.event("capture_requested", fields: ["engine": "whisper"])
+        pipelineTrace?.event("capture_requested", fields: ["engine": activeSpeechModel.rawValue])
         CrashDiagnostics.shared.record("capture_requested", fields: ["mode": String(describing: mode), "limit_minutes": String(recordingLimitMinutes)])
         shortcutPreparing = false
         captureStarting = true
@@ -530,7 +563,18 @@ final class DictationController: ObservableObject {
         // Panel FIRST (agentTalk order): the press must always produce
         // something visible, even if the core then refuses to record.
         showPanel()
-        let ok = capture.start()
+        let ok: Bool
+        do {
+            if activeSpeechModel == .whisper {
+                ok = capture.start()
+            } else {
+                let runtime = try SpeechModels.shared.runtime(activeSpeechModel.rawValue)
+                ok = start_alternative_recording(activeSpeechModel.rawValue, runtime.executable.path, runtime.directory.path)
+            }
+        } catch {
+            receiveCaptureError(error.localizedDescription)
+            return
+        }
         NSLog("[Jarvis][STT] start_recording returned: \(ok)")
         if ok {
             recordingStartedAt = Date()
@@ -661,6 +705,14 @@ final class DictationController: ObservableObject {
         // Recording → Processing callback confirms and re-syncs.
         phase = .Processing
         showPanelIfNeeded()
+    }
+
+    func recordSpeechTrial(_ raw: String, isAction: Bool) {
+        CommandTestHarness.shared.finishSpeechTrial(
+            mode: isAction ? "command" : "dictation",
+            model: activeSpeechModel.rawValue, transcript: raw,
+            processingMs: stopRequestedAt.map { Int(max(0, Date().timeIntervalSince($0)) * 1000) }
+        )
     }
 
     // ── Transcript actions ──────────────────────────────────

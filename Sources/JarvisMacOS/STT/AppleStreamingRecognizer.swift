@@ -17,21 +17,23 @@ struct SpeechSegments {
 /// The audio tap never waits for recognition. Buffers are copied before the tap
 /// returns, converted on one queue, and bounded at both admission and delivery.
 final class SpeechAudioInput: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "jarvis.apple-speech.audio", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "jarvis.streaming-speech.audio", qos: .userInitiated)
     private let slots = DispatchSemaphore(value: 16)
     private let lock = NSLock()
     private var active = true
     private var failed = false
     private let continuation: AsyncStream<AnalyzerInput>.Continuation
+    private let onPCM: ((AVAudioPCMBuffer) throws -> Void)?
     private let format: AVAudioFormat
     private let failure: @Sendable (String) -> Void
     private var converter: AVAudioConverter?
     let stream: AsyncStream<AnalyzerInput>
 
-    init(format: AVAudioFormat, failure: @escaping @Sendable (String) -> Void) {
+    init(format: AVAudioFormat, onPCM: ((AVAudioPCMBuffer) throws -> Void)? = nil,
+         failure: @escaping @Sendable (String) -> Void) {
         let pair = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingOldest(64))
         stream = pair.stream; continuation = pair.continuation
-        self.format = format; self.failure = failure
+        self.format = format; self.onPCM = onPCM; self.failure = failure
     }
 
     func ingest(_ source: AVAudioPCMBuffer) {
@@ -39,7 +41,7 @@ final class SpeechAudioInput: @unchecked Sendable {
         guard accepts else { return }
         // SpeechTranscriber's advertised formats are signed 16-bit mono.
         // AnalyzerInput traps on unsupported layouts instead of throwing.
-        guard format.commonFormat == .pcmFormatInt16, format.channelCount == 1 else {
+        guard format.channelCount == 1, onPCM != nil || format.commonFormat == .pcmFormatInt16 else {
             fail("Unsupported Apple speech audio format."); return
         }
         guard slots.wait(timeout: .now()) == .success else { fail("Speech input could not keep up. Please try again."); return }
@@ -53,6 +55,12 @@ final class SpeechAudioInput: @unchecked Sendable {
             if let src = sourceBuffer.mData, let dst = targetBuffer.mData {
                 memcpy(dst, src, Int(sourceBuffer.mDataByteSize))
             }
+        }
+        lock.lock()
+        guard active else {
+            lock.unlock()
+            slots.signal()
+            return
         }
         queue.async { [self] in
             defer { slots.signal() }
@@ -78,11 +86,14 @@ final class SpeechAudioInput: @unchecked Sendable {
                     output = converted
                 }
                 guard output.frameLength > 0 else { return }
-                if case .dropped = continuation.yield(AnalyzerInput(buffer: output)) {
+                if let onPCM {
+                    try onPCM(output)
+                } else if case .dropped = continuation.yield(AnalyzerInput(buffer: output)) {
                     fail("Speech recognition could not keep up with microphone audio. Please try again.")
                 }
             } catch { fail(error.localizedDescription) }
         }
+        lock.unlock()
     }
 
     private func fail(_ message: String) {
@@ -90,10 +101,15 @@ final class SpeechAudioInput: @unchecked Sendable {
         if notify { continuation.finish(); failure(message) }
     }
 
-    func finish() {
+    func finish(afterDraining: (@Sendable () -> Void)? = nil) {
         // Stop accepting immediately, but drain previously accepted audio.
-        lock.lock(); active = false; lock.unlock()
-        queue.async { [continuation] in continuation.finish() }
+        lock.lock()
+        active = false
+        queue.async { [continuation] in
+            continuation.finish()
+            afterDraining?()
+        }
+        lock.unlock()
     }
 }
 
@@ -120,12 +136,7 @@ final class AppleStreamingRecognizer {
     var onFinal: ((String, PipelineTrace) -> Void)?
     var onError: ((String) -> Void)?
 
-    static var preferred: Bool {
-        (ProcessInfo.processInfo.environment["JARVIS_LIVE_SPEECH"] ?? UserDefaults.standard.string(forKey: "jarvis.liveSpeech.engine") ?? "apple") != "whisper"
-    }
-
     func prepare() async throws {
-        guard Self.preferred else { available = false; return }
         let preparation = UUID(); preparationGeneration = preparation
         available = false
         guard SpeechTranscriber.isAvailable else { throw MicManagerError.inputFailure("Apple on-device speech is unavailable on this Mac. Select Whisper in System settings.") }
@@ -171,7 +182,7 @@ final class AppleStreamingRecognizer {
         }
         // Prime before making the input visible to the tap: a concurrent tap
         // must never enqueue live audio ahead of the pre-roll.
-        AppleSpeechAudioBridge.shared.set(input)
+        LiveSpeechAudioBridge.shared.set(input)
         resultTask = Task { [weak self] in
             do {
                 for try await result in transcriber.results {
@@ -192,7 +203,7 @@ final class AppleStreamingRecognizer {
 
     func end() {
         guard active, let analyzer, let input else { return }
-        active = false; AppleSpeechAudioBridge.shared.set(nil); input.finish()
+        active = false; LiveSpeechAudioBridge.shared.set(nil); input.finish()
         let token = generation
         trace?.event("capture_stopped")
         finishTask = Task { [weak self] in
@@ -220,7 +231,7 @@ final class AppleStreamingRecognizer {
 
     func cancel() {
         preparationGeneration = UUID()
-        generation = UUID(); active = false; AppleSpeechAudioBridge.shared.set(nil)
+        generation = UUID(); active = false; LiveSpeechAudioBridge.shared.set(nil)
         Task { await InferenceBudget.shared.setSpeechActive(false) }
         input?.finish(); input = nil
         analysisTask?.cancel(); resultTask?.cancel(); finishTask?.cancel()
@@ -237,8 +248,8 @@ final class AppleStreamingRecognizer {
 }
 
 /// Thread-safe handoff from MicManager's existing tap; never touches UI there.
-final class AppleSpeechAudioBridge: @unchecked Sendable {
-    static let shared = AppleSpeechAudioBridge()
+final class LiveSpeechAudioBridge: @unchecked Sendable {
+    static let shared = LiveSpeechAudioBridge()
     private let lock = NSLock()
     private var input: SpeechAudioInput?
     func set(_ input: SpeechAudioInput?) { lock.lock(); self.input = input; lock.unlock() }

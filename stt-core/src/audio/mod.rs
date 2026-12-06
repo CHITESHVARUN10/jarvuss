@@ -103,27 +103,25 @@ pub fn unregister_buffer() {
 /// Non-destructive snapshot of the last `n` samples of the active buffer.
 /// Returns (window, total_len). Empty when no recording is active.
 pub fn tail_active(n: usize) -> (Vec<f32>, u64) {
-    let guard = match active_buffer().lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => {
-            tracing::error!("ACTIVE_BUFFER mutex poisoned on tail — recovering");
-            poisoned.into_inner()
-        }
-    };
-    match guard.as_ref() {
-        Some(buf) => {
-            let data = match buf.lock() {
-                Ok(data) => data,
-                Err(poisoned) => {
-                    tracing::error!("audio buffer mutex poisoned on tail — recovering");
-                    poisoned.into_inner()
-                }
-            };
-            let start = data.len().saturating_sub(n);
-            (data[start..].to_vec(), data.len() as u64)
-        }
-        None => (Vec::new(), 0),
-    }
+    read_active(|data| (data[data.len().saturating_sub(n)..].to_vec(), data.len() as u64))
+        .unwrap_or_default()
+}
+
+pub(crate) fn recent_speech(samples: usize) -> bool {
+    read_active(|data| {
+        crate::inference::speech_filter::speech_window(&data[data.len().saturating_sub(samples)..]).is_some()
+    }).unwrap_or(false)
+}
+
+/// Read an exact window only once all its samples have arrived.
+pub(crate) fn window_active(range: std::ops::Range<usize>) -> Option<Vec<f32>> {
+    read_active(|data| data.get(range).map(<[f32]>::to_vec)).flatten()
+}
+
+fn read_active<T>(read: impl FnOnce(&[f32]) -> T) -> Option<T> {
+    let guard = active_buffer().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let data = guard.as_ref()?.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    Some(read(&data))
 }
 
 pub struct AudioCapture {
@@ -182,7 +180,7 @@ impl AudioCapture {
     pub fn sample_count(&self) -> usize {
         self.buffer.lock().unwrap_or_else(|p| p.into_inner()).len()
     }
-    pub fn at_limit(&self) -> bool { self.sample_count() >= self.max_samples }
+    pub fn at_limit(&self, sample_count: usize) -> bool { sample_count >= self.max_samples }
     pub fn failure(&self) -> Option<String> {
         let error = self.failure.lock().unwrap_or_else(|p| p.into_inner()).clone();
         if error.is_none() && self.last_buffer.lock().unwrap_or_else(|p| p.into_inner()).elapsed().as_secs() > 3 {
@@ -284,12 +282,27 @@ impl InputResampler {
         Self { rate, channels, index: 0, next_output: 0.0, previous: 0.0 }
     }
 
-    fn convert<T: cpal::Sample>(&mut self, data: &[T]) -> Vec<f32>
+    fn mono<T: cpal::Sample>(frame: &[T]) -> f32
     where f32: cpal::FromSample<T> {
-        let mut output = Vec::new();
-        for frame in data.chunks_exact(self.channels) {
-            let mono = frame.iter().map(|v| f32::from_sample(*v)).sum::<f32>() / self.channels as f32;
-            let mono = if mono.is_finite() { mono } else { 0.0 };
+        let mono = frame.iter().copied().map(f32::from_sample).sum::<f32>() / frame.len() as f32;
+        if mono.is_finite() { mono } else { 0.0 }
+    }
+
+    fn convert<T: cpal::Sample>(&mut self, data: &[T], output: &mut Vec<f32>)
+    where f32: cpal::FromSample<T> {
+        output.clear();
+        let frames = data.chunks_exact(self.channels);
+        if self.rate % 16000 == 0 {
+            // At an integer ratio the interpolator lands exactly on input
+            // frames. Skip the frames that cannot contribute to the output.
+            let stride = (self.rate / 16000) as usize;
+            let offset = (stride - (self.index % stride as u64) as usize) % stride;
+            self.index += frames.len() as u64;
+            output.extend(frames.skip(offset).step_by(stride).map(Self::mono));
+            return;
+        }
+        for frame in frames {
+            let mono = Self::mono(frame);
             while self.next_output <= self.index as f64 {
                 let value = if self.index == 0 { mono } else {
                     let fraction = (self.next_output - (self.index - 1) as f64) as f32;
@@ -301,7 +314,6 @@ impl InputResampler {
             self.previous = mono;
             self.index += 1;
         }
-        output
     }
 }
 
@@ -317,8 +329,9 @@ fn build_stream<T>(device: &cpal::Device, config: &cpal::StreamConfig,
     last_buffer: Arc<Mutex<std::time::Instant>>, max_samples: usize) -> anyhow::Result<Stream>
 where T: cpal::SizedSample, f32: cpal::FromSample<T> {
     let mut resampler = InputResampler::new(config.sample_rate.0, config.channels as usize);
+    let mut samples = Vec::new();
     Ok(device.build_input_stream(config, move |data: &[T], _| {
-        let samples = resampler.convert(data);
+        resampler.convert(data, &mut samples);
         if samples.is_empty() { return; }
         *last_buffer.lock().unwrap_or_else(|p| p.into_inner()) = std::time::Instant::now();
         let rms = AudioCapture::rms(&samples);
@@ -335,11 +348,32 @@ where T: cpal::SizedSample, f32: cpal::FromSample<T> {
 mod tests {
     use super::*;
 
+    fn converted<T: cpal::Sample>(resampler: &mut InputResampler, data: &[T]) -> Vec<f32>
+    where f32: cpal::FromSample<T> {
+        let mut output = Vec::new();
+        resampler.convert(data, &mut output);
+        output
+    }
+
+    #[test]
+    fn integer_rate_keeps_its_phase_across_uneven_stereo_callbacks() {
+        let input: Vec<f32> = (0..80).flat_map(|i| [i as f32, i as f32 + 2.0]).collect();
+        let mut converter = InputResampler::new(48000, 2);
+        let mut output = Vec::new();
+        let mut accumulated = Vec::new();
+        for chunk in input.chunks(14) {
+            converter.convert(chunk, &mut output);
+            accumulated.extend_from_slice(&output);
+        }
+        let expected: Vec<f32> = (0..80).step_by(3).map(|i| i as f32 + 1.0).collect();
+        assert_eq!(accumulated, expected);
+    }
+
     #[test]
     fn native_stereo_48khz_is_downmixed_and_resampled_for_whisper() {
         let input: Vec<f32> = (0..48000).flat_map(|_| [0.2, 0.6]).collect();
         let mut converter = InputResampler::new(48000, 2);
-        let output = converter.convert(&input);
+        let output = converted(&mut converter, &input);
         assert_eq!(output.len(), 16000);
         assert!(output.iter().all(|v| (*v - 0.4).abs() < 0.0001));
     }
@@ -347,16 +381,16 @@ mod tests {
     #[test]
     fn resampling_44100_keeps_time_across_callback_boundaries() {
         let input: Vec<f32> = (0..44100).map(|n| (n as f32 * 0.01).sin()).collect();
-        let expected = InputResampler::new(44100, 1).convert(&input);
+        let expected = converted(&mut InputResampler::new(44100, 1), &input);
         let mut converter = InputResampler::new(44100, 1);
-        let actual: Vec<f32> = input.chunks(257).flat_map(|chunk| converter.convert(chunk)).collect();
+        let actual: Vec<f32> = input.chunks(257).flat_map(|chunk| converted(&mut converter, chunk)).collect();
         assert_eq!(actual.len(), 16000);
         assert_eq!(actual, expected);
     }
 
     #[test]
     fn integer_microphone_samples_are_normalized() {
-        let output = InputResampler::new(16000, 1).convert(&[i16::MIN, 0, i16::MAX]);
+        let output = converted(&mut InputResampler::new(16000, 1), &[i16::MIN, 0, i16::MAX]);
         assert_eq!(output[0], -1.0);
         assert_eq!(output[1], 0.0);
         assert!(output[2] > 0.99 && output[2] <= 1.0);

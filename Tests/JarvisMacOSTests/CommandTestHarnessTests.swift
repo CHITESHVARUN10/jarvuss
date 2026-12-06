@@ -53,6 +53,27 @@ final class CommandTestHarnessTests: XCTestCase {
         XCTAssertTrue(String(decoding: html, as: UTF8.self).contains("Command tests"))
         XCTAssertFalse(String(decoding: html, as: UTF8.self).contains(harness.token))
     }
+    func testSpeechTrialUsesArmedModeAndPreservesRawTranscript() async throws {
+        try await start()
+        let (_, denied) = try await request("/api/speech", token: "wrong")
+        XCTAssertEqual(denied, 403)
+        let (_, armed) = try await request("/api/speech/arm", body: ["mode": "dictation", "reference": "Open Notes."])
+        XCTAssertEqual(armed, 202)
+        harness.finishSpeechTrial(mode: "command", model: "fluid", transcript: "Open Notes.")
+        XCTAssertNotNil(harness.armedSpeechTrial)
+        harness.finishSpeechTrial(mode: "dictation", model: "speedasr", transcript: "open notes", processingMs: 123)
+        harness.finishSpeechTrial(mode: "dictation", model: "whisper", transcript: "unarmed transcript")
+        let (data, status) = try await request("/api/speech")
+        XCTAssertEqual(status, 200)
+        let state = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let trials = try XCTUnwrap(state["trials"] as? [[String: Any]])
+        XCTAssertEqual(trials.count, 1)
+        XCTAssertEqual(trials.first?["model"] as? String, "speedasr")
+        XCTAssertEqual(trials.first?["transcript"] as? String, "open notes")
+        XCTAssertEqual(trials.first?["processingMs"] as? Int, 123)
+        XCTAssertEqual(executor.calls, 0)
+    }
+
     func testExecuteTracesRealQueueAndSeparatesHumanReviewFromAppResult() async throws {
         try await start()
         let (accepted,status) = try await request("/api/run", body: ["command": "open Notes", "mode": "execute"])

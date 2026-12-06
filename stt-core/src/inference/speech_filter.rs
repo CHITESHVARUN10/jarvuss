@@ -1,5 +1,4 @@
 //! Audio evidence and conservative caption filtering before text is published.
-use crate::audio::AudioCapture;
 
 /// Trim trailing/leading quiet frames so Whisper cannot invent an outro
 /// from a long silent tail. Keep 160 ms around speech to preserve consonants.
@@ -8,14 +7,17 @@ pub fn speech_window(samples: &[f32]) -> Option<&[f32]> {
     const FRAME: usize = 320; // 20 ms at 16 kHz
     const FLOOR: f32 = 0.004;
     const PADDING: usize = 2560;
-    if samples.len() < 8000 || samples.iter().any(|value| !value.is_finite()) {
+    if samples.len() < 8000 {
         return None;
     }
     let mut first = None;
     let mut last = 0;
     let mut voiced_frames = 0;
     for (index, frame) in samples.chunks(FRAME).enumerate() {
-        if AudioCapture::rms(frame) >= FLOOR {
+        let power: f32 = frame.iter().map(|s| s * s).sum();
+        // A nonfinite sample also contaminates the sum of squares.
+        if !power.is_finite() { return None; }
+        if (power / frame.len() as f32).sqrt() >= FLOOR {
             first.get_or_insert(index * FRAME);
             last = ((index + 1) * FRAME).min(samples.len());
             voiced_frames += 1;

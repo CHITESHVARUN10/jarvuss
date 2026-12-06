@@ -120,7 +120,7 @@ final class PipelineInfrastructureTests: XCTestCase {
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 512))
         while file.framePosition < file.length {
             try file.read(into: buffer)
-            AppleSpeechAudioBridge.shared.ingest(buffer)
+            LiveSpeechAudioBridge.shared.ingest(buffer)
             try await Task.sleep(nanoseconds: UInt64(Double(buffer.frameLength) / file.processingFormat.sampleRate * 1_000_000_000))
         }
         recognizer.end()

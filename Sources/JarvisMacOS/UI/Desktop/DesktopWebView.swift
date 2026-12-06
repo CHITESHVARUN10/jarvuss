@@ -46,6 +46,13 @@ final class DesktopWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKScr
         )
     }
 
+    func deliverState(_ json: Data) {
+        callAsyncJavaScript(
+            "window.jarvisUI?.state?.(JSON.parse(json))", arguments: ["json": String(decoding: json, as: UTF8.self)],
+            in: nil, in: .page, completionHandler: nil
+        )
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { onLoad?() }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,

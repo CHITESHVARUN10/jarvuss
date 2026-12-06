@@ -7,7 +7,7 @@ use ort::{
         builder::{AutoDevicePolicy, GraphOptimizationLevel},
         Session,
     },
-    value::{DynValue, Tensor},
+    value::{DynValue, Tensor, TensorRef},
 };
 use sentencepiece::SentencePieceProcessor;
 use serde::Serialize;
@@ -46,11 +46,17 @@ pub struct Engine {
     sp: SentencePieceProcessor,
     added: HashMap<char, i64>,
     reverse: HashMap<i64, String>,
-    layers: usize,
+    cache_slots: Vec<CacheSlot>,
     heads: i64,
     d_kv: i64,
     start: i64,
 }
+struct CacheSlot {
+    input: String,
+    output: String,
+    encoder: bool,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Generation {
     pub raw: String,
@@ -81,6 +87,19 @@ impl Engine {
                 return Err("unsupported added token".into());
             }
             chars.insert(ch, v);
+        }
+        let mut cache_slots = Vec::new();
+        for layer in 0..integer("num_decoder_layers")? {
+            for kind in ["decoder", "encoder"] {
+                for slot in ["key", "value"] {
+                    let name = format!("{layer}.{kind}.{slot}");
+                    cache_slots.push(CacheSlot {
+                        input: format!("past_key_values.{name}"),
+                        output: format!("present.{name}"),
+                        encoder: kind == "encoder",
+                    });
+                }
+            }
         }
         let env = environment(library)?;
         let threads = std::env::var("JARVIS_INTENT_THREADS")
@@ -114,6 +133,10 @@ impl Engine {
                 .with_optimization_level(GraphOptimizationLevel::All)
                 .map_err(err)?
                 .with_intra_threads(threads)
+                .map_err(err)?
+                .with_config_entry("session.intra_op.spin_duration_us", "100")
+                .map_err(err)?
+                .with_config_entry("session.intra_op.spin_backoff_max", "8")
                 .map_err(err)
         };
         Ok(Self {
@@ -126,7 +149,7 @@ impl Engine {
             sp: SentencePieceProcessor::open(folder.join("spiece.model")).map_err(err)?,
             added: chars,
             reverse,
-            layers: integer("num_decoder_layers")? as usize,
+            cache_slots,
             heads: integer("num_heads")?,
             d_kv: integer("d_kv")?,
             start: cfg["decoder_start_token_id"].as_i64().unwrap_or(0),
@@ -200,29 +223,17 @@ impl Engine {
         let mask = Tensor::from_array(([1, len], vec![1i64; len]))
             .map_err(err)?
             .into_dyn();
-        let mut outputs=self.enc.run(ort::inputs!["input_ids"=>Tensor::from_array(([1,len],ids.clone())).map_err(err)?,"attention_mask"=>&mask]).map_err(err)?;
-        let first = outputs
-            .keys()
-            .next()
-            .ok_or("missing encoder output")?
-            .to_string();
+        let input_ids = TensorRef::from_array_view(([1, len], ids.as_slice())).map_err(err)?;
+        let mut outputs = self.enc.run(ort::inputs![
+            "input_ids" => input_ids, "attention_mask" => &mask
+        ]).map_err(err)?;
+        let first = outputs.keys().next().ok_or("missing encoder output")?.to_string();
         let hidden = outputs.remove(&first).ok_or("missing encoder output")?;
         drop(outputs);
-        let mut feed: HashMap<String, DynValue> = HashMap::new();
-        feed.insert("encoder_attention_mask".into(), mask);
-        feed.insert("encoder_hidden_states".into(), hidden);
-        for layer in 0..self.layers {
-            for kind in ["decoder", "encoder"] {
-                for slot in ["key", "value"] {
-                    feed.insert(
-                        format!("past_key_values.{layer}.{kind}.{slot}"),
-                        Tensor::from_array(([1, self.heads, 0, self.d_kv], Vec::<f32>::new()))
-                            .map_err(err)?
-                            .into_dyn(),
-                    );
-                }
-            }
-        }
+        let mut cache: Vec<DynValue> = self.cache_slots.iter().map(|_| {
+            Tensor::from_array(([1, self.heads, 0, self.d_kv], Vec::<f32>::new()))
+                .map(Tensor::into_dyn).map_err(err)
+        }).collect::<Result<_>>()?;
         let mut generated = Vec::new();
         let mut logprobs = Vec::new();
         let mut current = self.start;
@@ -231,19 +242,16 @@ impl Engine {
             if deadline.is_some_and(|t| Instant::now() >= t) {
                 return Err("intent inference timed out".into());
             }
-            feed.insert(
-                "input_ids".into(),
-                Tensor::from_array(([1, 1], vec![current]))
-                    .map_err(err)?
-                    .into_dyn(),
-            );
-            feed.insert(
-                "use_cache_branch".into(),
-                Tensor::from_array(([1], vec![step > 0]))
-                    .map_err(err)?
-                    .into_dyn(),
-            );
-            let inputs: Vec<_> = feed.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            let token = [current];
+            let use_cache = [step > 0];
+            let input = TensorRef::from_array_view(([1, 1], token.as_slice())).map_err(err)?;
+            let branch = TensorRef::from_array_view(([1], use_cache.as_slice())).map_err(err)?;
+            let mut inputs = ort::inputs![
+                "input_ids" => input, "use_cache_branch" => branch,
+                "encoder_attention_mask" => &mask, "encoder_hidden_states" => &hidden
+            ];
+            inputs.extend(self.cache_slots.iter().zip(&cache)
+                .map(|(slot, value)| (slot.input.as_str().into(), value.into())));
             let mut out = self.dec.run(inputs).map_err(err)?;
             let logits = out.get("logits").ok_or("missing decoder logits")?;
             let (shape, values) = logits.try_extract_tensor::<f32>().map_err(err)?;
@@ -269,18 +277,10 @@ impl Engine {
             generated.push(next);
             logprobs.push(logp);
             current = next;
-            for layer in 0..self.layers {
-                for kind in ["decoder", "encoder"] {
-                    if step > 0 && kind == "encoder" {
-                        continue;
-                    }
-                    for slot in ["key", "value"] {
-                        let key = format!("present.{layer}.{kind}.{slot}");
-                        feed.insert(
-                            format!("past_key_values.{layer}.{kind}.{slot}"),
-                            out.remove(&key).ok_or_else(|| format!("missing {key}"))?,
-                        );
-                    }
+            for (slot, value) in self.cache_slots.iter().zip(&mut cache) {
+                if step == 0 || !slot.encoder {
+                    *value = out.remove(&slot.output)
+                        .ok_or_else(|| format!("missing {}", slot.output))?;
                 }
             }
         }
@@ -293,15 +293,15 @@ impl Engine {
     }
 }
 fn argmax_logprob(scores: &[f32]) -> Result<(i64, f64)> {
-    if scores.is_empty() || scores.iter().any(|v| !v.is_finite()) {
+    let Some((&first, rest)) = scores.split_first() else {
         return Err("invalid decoder scores".into());
-    }
+    };
+    if !first.is_finite() { return Err("invalid decoder scores".into()); }
     // First index wins ties, matching numpy.argmax. Confidence uses float64.
     let mut best = 0;
-    for i in 1..scores.len() {
-        if scores[i] > scores[best] {
-            best = i;
-        }
+    for (offset, &score) in rest.iter().enumerate() {
+        if !score.is_finite() { return Err("invalid decoder scores".into()); }
+        if score > scores[best] { best = offset + 1; }
     }
     let peak = f64::from(scores[best]);
     let sum = scores
@@ -458,13 +458,10 @@ pub fn parse_cancellable(text: &str, bundled: &Path, data: &Path, library: &Path
     let start = Instant::now();
     state.last_activity = Some(start);
     state.load(bundled, data, library)?;
-    if cache_enabled() {
+    let use_cache = cache_enabled();
+    if use_cache {
         if let Some(cached) = cache_get(&state.cache, text) {
-            if let Ok(mut value) = serde_json::from_str::<Value>(cached) {
-                value["latency_ms"] = json!(0);
-                value["cached"] = json!(true);
-                return Ok(value.to_string());
-            }
+            return Ok(cached.to_owned());
         }
     }
     let g=match state.engine.as_mut().ok_or("intent model unavailable")?.generate_cancellable(text,Some(start+Duration::from_secs(2)),cancellation){Ok(g)=>g,Err(e)if e=="input_too_long"=>return Ok(json!({"actions":null,"parse_ok":false,"confidence":0,"raw":"","latency_ms":0,"reason":e}).to_string()),Err(e)=>return Err(e)};
@@ -474,9 +471,12 @@ pub fn parse_cancellable(text: &str, bundled: &Path, data: &Path, library: &Path
     });
     let parse_ok = actions.is_some();
     let confidence = (g.confidence * 10000.0).round_ties_even() / 10000.0;
-    let response = json!({"actions":actions,"parse_ok":parse_ok,"raw":g.raw,"confidence":confidence,"latency_ms":start.elapsed().as_millis()}).to_string();
-    if cache_enabled() && parse_ok {
-        cache_put(&mut state.cache, text.to_string(), response.clone());
+    let mut value = json!({"actions":actions,"parse_ok":parse_ok,"raw":g.raw,"confidence":confidence,"latency_ms":start.elapsed().as_millis()});
+    let response = value.to_string();
+    if use_cache && parse_ok {
+        value["latency_ms"] = json!(0);
+        value["cached"] = json!(true);
+        cache_put(&mut state.cache, text.to_owned(), value.to_string());
     }
     Ok(response)
 }

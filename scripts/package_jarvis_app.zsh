@@ -5,12 +5,14 @@ export MACOSX_DEPLOYMENT_TARGET=26.0
 REFRESH_FRONTEND=0
 OPEN_APP=1
 INSTALL_APP=0
+SPEECH_MODELS=()
 for option in "$@"; do
   case "$option" in
     --refresh-app) REFRESH_FRONTEND=1 ;;
     --no-open) OPEN_APP=0 ;;
     --install) INSTALL_APP=1 ;;
-    *) echo "Usage: $0 [--refresh-app] [--install] [--no-open]" >&2; exit 2 ;;
+    --speech-models=*) speech_selection="${option#--speech-models=}"; SPEECH_MODELS+=("${(@s:,:)speech_selection}") ;;
+    *) echo "Usage: $0 [--refresh-app] [--install] [--no-open] [--speech-models=all|moonshine,speedasr,fluid]" >&2; exit 2 ;;
   esac
 done
 
@@ -34,6 +36,10 @@ if (( REFRESH_FRONTEND )); then
   fi
 fi
 source "$ROOT_DIR/scripts/macos_toolchain.zsh"
+./scripts/build_speech_runtime.zsh
+if (( ${#SPEECH_MODELS} )); then
+  python3 scripts/install_speech_models.py --destination "$ROOT_DIR/.build/speech-weights" "${SPEECH_MODELS[@]}"
+fi
 
 ./scripts/prepare_native_runtime.zsh
 
@@ -87,6 +93,17 @@ rm -f "$BACKEND_DEST/embeddings.npy" "$BACKEND_DEST/voice_profiles.npy" "$BACKEN
 # prepare_native_runtime.zsh before this cleanup. User data lives elsewhere.
 rm -rf "$BACKEND_DEST/venv" "$BACKEND_DEST/__pycache__" "$BACKEND_DEST/build" "$BACKEND_DEST/dist"
 rm -f "$BACKEND_DEST"/*.py(N) "$BACKEND_DEST"/*.pyc(N) "$BACKEND_DEST/requirements.txt" "$BACKEND_DEST/main" "$BACKEND_DEST/main.spec"
+mkdir -p "$APP_CONTENTS/Frameworks/JarvisSpeech"
+rsync -a --delete "$ROOT_DIR/.build/speech-runtime/" "$APP_CONTENTS/Frameworks/JarvisSpeech/"
+if (( ${#SPEECH_MODELS} )); then
+  mkdir -p "$APP_RESOURCES/speech-models"
+  for speech_model in moonshine speedasr fluid; do
+    if (( ${SPEECH_MODELS[(Ie)all]} || ${SPEECH_MODELS[(Ie)$speech_model]} )); then
+      mkdir -p "$APP_RESOURCES/speech-models/$speech_model"
+      rsync -a --delete "$ROOT_DIR/.build/speech-weights/$speech_model/" "$APP_RESOURCES/speech-models/$speech_model/"
+    fi
+  done
+fi
 mkdir -p "$APP_RESOURCES/native"
 rsync -a --delete "$ROOT_DIR/.build/native-runtime/" "$APP_RESOURCES/native/"
 
@@ -131,6 +148,10 @@ if [[ -d "$FONT_SRC" ]]; then
   cp -R "$FONT_SRC" "$APP_RESOURCES/Fonts"
 fi
 
+# Keep release symbols in the build products and dSYM, outside the shipped app.
+xcrun strip -x "$APP_MACOS/Jarvis" "$APP_MACOS/JarvisBackend"
+xcrun strip -x "$APP_CONTENTS/Frameworks/JarvisSpeech/"*.dylib "$APP_CONTENTS/Frameworks/JarvisSpeech/"Jarvis*
+
 # Re-sign AFTER all bundle contents are in place. macOS kills an app
 # whose bundle signature no longer matches its executable ("Killed: 9" at
 # launch) — which is exactly what a stale signature produces after a repackage.
@@ -149,6 +170,9 @@ SIGN_IDENTITY="$(
 )"
 
 sign_app() {
+  for helper in "$APP_CONTENTS/Frameworks/JarvisSpeech/"*.dylib "$APP_CONTENTS/Frameworks/JarvisSpeech/"Jarvis*; do
+    codesign --force --sign "${SIGN_IDENTITY:--}" "$helper"
+  done
 if [[ -n "${SIGN_IDENTITY:-}" ]] && codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE" >/dev/null 2>&1; then
   echo "[Package] Signed $APP_BUNDLE with '$SIGN_IDENTITY' (stable — AX grant survives rebuilds)"
 else

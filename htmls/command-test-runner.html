@@ -2,11 +2,32 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Jarvis · Command tests</title>
 <style>
 :root{color-scheme:dark;--bg:#18191b;--panel:#202124;--edge:#35363b;--text:#eeeef0;--muted:#aaaab4;--accent:#b9b6e9;--green:#a3c8ae;--orange:#ddbd90;--red:#e6a6ac}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1320px;margin:auto;padding:32px 28px}h1{font-size:23px;font-weight:500;letter-spacing:-.6px;margin:0 0 9px}p{color:var(--muted);line-height:1.6;margin:7px 0}header{display:flex;align-items:start;justify-content:space-between;gap:24px;padding-bottom:23px;border-bottom:1px solid var(--edge)}.status{font-size:12px;color:var(--muted)}.connected{color:var(--green)}.toolbar{display:flex;gap:9px;align-items:center;flex-wrap:wrap;padding:20px 0}.toolbar label{margin-left:auto;color:var(--muted)}button,select,input,textarea{font:inherit}button,select{border:1px solid var(--edge);border-radius:6px;background:#25262a;color:var(--text);padding:8px 11px}button{cursor:pointer;white-space:nowrap}button:hover:not(:disabled){background:#303137}button.primary{background:var(--accent);color:#252134;border-color:var(--accent);font-weight:500}button:disabled{opacity:.4;cursor:default}input,textarea{width:100%;border:1px solid var(--edge);border-radius:5px;background:#191a1d;color:var(--text);padding:9px}textarea{resize:vertical;min-height:58px;line-height:1.5}input:focus,textarea:focus,button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}table{width:100%;border-collapse:collapse;table-layout:fixed}th{text-align:left;color:var(--muted);font-size:11px;font-weight:500;padding:12px 10px;border-bottom:1px solid var(--edge)}td{padding:16px 10px;vertical-align:top;border-bottom:1px solid var(--edge)}th:nth-child(1){width:32%}th:nth-child(2){width:16%}th:nth-child(3){width:28%}th:nth-child(4){width:24%}.expect{font-size:11px;color:var(--muted);margin-top:7px;line-height:1.5}.outcome{font-size:12px;margin:0 0 9px}.success{color:var(--green)}.failure,.cancelled,.blocked{color:var(--red)}.planned,.parsed,.formatted{color:var(--accent)}.row-controls{display:flex;gap:7px;align-items:center;margin-top:9px}td select{max-width:100%;width:100%}pre{font:11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto;color:var(--muted);margin:10px 0}summary{cursor:pointer;font-size:11px;color:var(--muted)}.notes-status{display:block;color:var(--muted);font-size:10px;margin-top:6px}.info{padding:15px 17px;background:var(--panel);border:1px solid var(--edge);border-radius:8px;margin:0 0 16px}.notice{min-height:18px;color:var(--orange);margin:0 0 12px}.foot{padding-top:22px;font-size:11px}.table-wrap{overflow:auto}a{color:var(--accent)}@media(max-width:850px){main{padding:22px 16px}header{display:block}.table-wrap table{min-width:850px}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+.speech-bench{margin:22px 0;border:1px solid var(--edge);border-radius:8px;padding:16px 18px}
+.speech-bench summary{font-size:15px;color:var(--text);font-weight:600}
+.speech-bench .toolbar{padding:10px 0}.speech-bench .toolbar label{margin:0}
+.speech-reference{font-size:16px;color:var(--text);margin:10px 0 14px;max-width:65ch}
+.speech-bench table{table-layout:auto}.speech-bench th{width:auto}.speech-bench td+td{min-width:12ch}
+.speech-bench td{overflow-wrap:anywhere}
 </style></head><body><main>
 <header><div><h1>Command tests</h1><p>Text in, real pipeline out. No microphone required.</p></div><div id="connection" class="status" role="status">Connecting to local Jarvis…</div></header>
 <div class="toolbar"><button id="runAll" class="primary">Run all, in order</button><button id="cancel" disabled>Cancel current run</button><button id="add">Add command</button><button id="export">Export session</button><label>New row mode <select id="defaultMode"><option value="execute">Execute · real actions</option><option value="plan">Plan only</option><option value="intent">Intent model only</option><option value="dictation">Dictation format only</option></select></label></div>
 <div class="info"><p><strong>Execute</strong> follows the typed-command queue, safety checks, routines and action executor. It affects your Mac and connected services. Voice verification and speech recognition are bypassed.</p><p><strong>Plan</strong> inspects command routing without executing. <strong>Intent</strong> calls the learned router directly, without native fast paths or execution. <strong>Dictation</strong> runs formatting and optional polishing; it never pastes or runs commands.</p><p>The app result reports what Jarvis confirmed. Use <strong>Your verdict</strong> and notes to record what actually happened, including silence after Spotify reports success.</p></div>
 <div id="notice" class="notice" role="status"></div><div class="table-wrap"><table><thead><tr><th>Command / expected behavior</th><th>Test mode</th><th>App result</th><th>Your verdict / notes</th></tr></thead><tbody id="cases"></tbody></table></div>
+<details class="speech-bench" id="speechBench">
+  <summary>Speech model comparison</summary>
+  <p>Choose a model in Jarvis under Voice &amp; Speech → Recognition. For live speech, restart listening after changing the model. Repeat the same passage in the same setting for each model.</p>
+  <div class="toolbar">
+    <label>Capture <select id="speechTrialMode"><option value="dictation">⌘⇧D dictation</option><option value="command">⌘⇧A command</option><option value="live">Live speech</option></select></label>
+    <label>Passage <select id="speechTrialPassage"></select></label>
+    <button id="armSpeechTrial" class="primary" disabled>Capture next transcript</button>
+    <button id="cancelSpeechTrial" disabled>Cancel capture</button>
+  </div>
+  <p id="speechReference" class="speech-reference"></p>
+  <p id="speechTrialHelp"></p>
+  <p id="speechTrialStatus" role="status">Open the runner from Jarvis to start a comparison.</p>
+  <div class="table-wrap"><table aria-label="Speech comparison results"><thead><tr><th>Model and mode</th><th>Reference</th><th>Raw transcript</th><th>Word errors</th><th>Stop to text</th></tr></thead><tbody id="speechTrials"></tbody></table></div>
+  <p>Word error rate ignores case and punctuation. Digits and spelled-out numbers count as different words. Trials stay in this runner session until you export them.</p>
+</details>
 <p class="foot" id="logInfo">Logs and notes remain local. Exported files may contain your commands and private paths; review them before sharing. Nothing is uploaded for training.</p>
 </main><script>
 'use strict';
@@ -32,7 +53,106 @@ async function runOne(row,batch=false){if(busy&&!batch)return;setBusy(true);noti
 $('runAll').onclick=async()=>{if(busy)return;stopBatch=false;setBusy(true);for(const row of rows){if(stopBatch)break;await runOne(row,true)}setBusy(false)};
 $('cancel').onclick=async()=>{stopBatch=true;try{await api('/api/cancel',{});notice('Cancellation requested. Actions already completed are not undone.')}catch(error){notice(error.message)}};
 $('add').onclick=()=>addRow();
-$('export').onclick=async()=>{try{const runs=await api('/api/export');const payload={format_version:1,exported_at:new Date().toISOString(),runs,rows:rows.map(row=>({command:row.command.value,mode:row.mode.value,expected:row.expect.textContent,run_id:row.id,verdict:row.review.value,notes:row.notes.value}))};const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});const link=element('a');link.href=URL.createObjectURL(blob);link.download='jarvis-command-tests-'+new Date().toISOString().replaceAll(':','-')+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)}catch(error){notice(error.message)}};
+const speechPassages = {
+    dictation: [
+        'Send a short note to Maya. The design review is on Thursday, and I need the updated slides before lunch.',
+        'The rain had stopped by the time we reached the old railway station. We bought two cups of tea and waited for the next train.',
+        'First, check the build logs. Second, compare the latest output with last week’s report. Finally, write down what changed.'
+    ],
+    command: ['What time is it?', 'Open Notes.', 'Find PDFs in Downloads.'],
+    live: ['Jarvis, what time is it?', 'Jarvis, open Notes.', 'Jarvis, find PDFs in Downloads.']
+};
+const speechModels = {whisper:'Whisper Turbo', moonshine:'Moonshine v2 Medium', speedasr:'SpeedASR v1', fluid:'Fluid Speech Pro', apple:'Apple Speech'};
+let speechState = {trials: []};
+let speechPollVersion = 0;
+let speechPollTimer;
+function drawSpeechReference(reset = false) {
+    const mode = $('speechTrialMode').value;
+    const select = $('speechTrialPassage');
+    if (reset) {
+        select.replaceChildren(...speechPassages[mode].map((_, index) => {
+            const option = element('option', `Passage ${index + 1}`);
+            option.value = String(index);
+            return option;
+        }));
+    }
+    $('speechReference').textContent = speechPassages[mode][Number(select.value)];
+    $('speechTrialHelp').textContent = mode === 'dictation'
+        ? 'Focus a scratch document for insertion, or turn off Insert at cursor. Press ⌘⇧D, read the passage, then press ⌘⇧D again.'
+        : mode === 'command'
+          ? 'Press ⌘⇧A, read the passage, then press ⌘⇧A again. Jarvis will run the recognized command.'
+          : 'Start live listening, then read the passage in one breath. Jarvis will run the recognized command.';
+}
+function scoreSpeech(reference, transcript) {
+    const words = text => text.normalize('NFKC').toLowerCase().replace(/['’]/g, '').match(/[\p{L}\p{N}]+/gu) || [];
+    const target = words(reference);
+    const actual = words(transcript);
+    let previous = Array.from({length: target.length + 1}, (_, index) => index);
+    actual.forEach((word, index) => {
+        const next = [index + 1];
+        target.forEach((expected, column) => {
+            next.push(Math.min(previous[column + 1] + 1, next[column] + 1, previous[column] + Number(expected !== word)));
+        });
+        previous = next;
+    });
+    const errors = previous[target.length];
+    return {errors, words: target.length, wer: target.length ? errors / target.length : null};
+}
+function renderSpeech(state) {
+    const previous = speechState;
+    speechState = state;
+    $('armSpeechTrial').disabled = !connected || !!state.armed;
+    $('cancelSpeechTrial').disabled = !state.armed;
+    $('speechTrialMode').disabled = $('speechTrialPassage').disabled = !!state.armed;
+    if (state.armed) $('speechTrialStatus').textContent = 'Ready for the next transcript. Read the passage above.';
+    else if (state.trials.at(-1)?.id !== previous.trials.at(-1)?.id) $('speechTrialStatus').textContent = 'Trial captured.';
+    else if (previous.armed) $('speechTrialStatus').textContent = 'Capture cancelled.';
+    if (state.trials.at(-1)?.id === previous.trials.at(-1)?.id) return;
+    $('speechTrials').replaceChildren(...[...state.trials].reverse().map(trial => {
+        const row = element('tr');
+        const model = speechModels[trial.model] || trial.model;
+        const score = trial.transcript === undefined ? null : scoreSpeech(trial.reference, trial.transcript);
+        const mode = {dictation:'⌘⇧D', command:'⌘⇧A', live:'Live'}[trial.mode];
+        const errorText = score?.wer == null ? '—' : `${score.errors}/${score.words} · ${(100 * score.wer).toFixed(1)}%`;
+        [`${model} · ${mode}`, trial.reference, trial.transcript ?? trial.error ?? '',
+         errorText, trial.processingMs === undefined ? '—' : `${trial.processingMs} ms`]
+            .forEach(value => row.append(element('td', value)));
+        return row;
+    }));
+}
+async function pollSpeech() {
+    const version = ++speechPollVersion;
+    clearTimeout(speechPollTimer);
+    if (!$('speechBench').open || !connected) return;
+    try {
+        const state = await api('/api/speech');
+        if (version !== speechPollVersion) return;
+        renderSpeech(state);
+        if (!state.armed && !state.trials.length) $('speechTrialStatus').textContent = 'Capture a transcript to start.';
+        speechPollTimer = setTimeout(pollSpeech, 800);
+    } catch (error) {
+        if (version === speechPollVersion) $('speechTrialStatus').textContent = error.message;
+    }
+}
+$('speechTrialMode').onchange = () => drawSpeechReference(true);
+$('speechTrialPassage').onchange = () => drawSpeechReference();
+$('speechBench').ontoggle = pollSpeech;
+$('armSpeechTrial').onclick = async () => {
+    $('armSpeechTrial').disabled = true;
+    try {
+        await api('/api/speech/arm', {mode: $('speechTrialMode').value, reference: $('speechReference').textContent});
+        await pollSpeech();
+    } catch (error) {
+        $('speechTrialStatus').textContent = error.message;
+        $('armSpeechTrial').disabled = false;
+    }
+};
+$('cancelSpeechTrial').onclick = async () => {
+    try { await api('/api/speech/cancel', {}); await pollSpeech(); }
+    catch (error) { $('speechTrialStatus').textContent = error.message; }
+};
+drawSpeechReference(true);
+$('export').onclick=async()=>{try{const runs=await api('/api/export');const speech = await api('/api/speech');const payload={format_version:1,speech_trials:speech.trials.map(trial=>({...trial,score:trial.transcript===undefined?null:scoreSpeech(trial.reference,trial.transcript)})),exported_at:new Date().toISOString(),runs,rows:rows.map(row=>({command:row.command.value,mode:row.mode.value,expected:row.expect.textContent,run_id:row.id,verdict:row.review.value,notes:row.notes.value}))};const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});const link=element('a');link.href=URL.createObjectURL(blob);link.download='jarvis-command-tests-'+new Date().toISOString().replaceAll(':','-')+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)}catch(error){notice(error.message)}};
 for(const [command,expected]of examples)addRow(command,expected);
-(async()=>{try{const state=await api('/api/state');connected=true;$('connection').textContent=`Connected · ${state.rust_pipeline?'Rust':'Swift'} pipeline · ${state.revision}`;$('connection').className='status connected';$('logInfo').textContent='Local log folder: '+state.log_directory+'. Nothing is uploaded for training. Review private commands and paths before sharing an export.';setBusy(false)}catch(error){$('connection').textContent='Test mode is not connected';notice(error.message);setBusy(false)}})();
+(async()=>{try{const state=await api('/api/state');connected=true;$('connection').textContent=`Connected · ${state.rust_pipeline?'Rust':'Swift'} pipeline · ${state.revision}`;$('connection').className='status connected';$('logInfo').textContent='Local log folder: '+state.log_directory+'. Nothing is uploaded for training. Review private commands and paths before sharing an export.';setBusy(false);pollSpeech()}catch(error){$('connection').textContent='Test mode is not connected';notice(error.message);setBusy(false)}})();
 </script></body></html>

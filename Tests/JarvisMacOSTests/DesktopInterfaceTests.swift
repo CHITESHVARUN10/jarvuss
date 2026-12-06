@@ -16,6 +16,42 @@ final class DesktopInterfaceTests: XCTestCase {
         let folderCount = try await web.evaluateJavaScript("document.getElementById('workspaceFolders').children.length") as? Int
         XCTAssertGreaterThanOrEqual(folderCount ?? 0, 3)
 
+        let speech = try await web.callAsyncJavaScript("""
+            return {
+                shortcuts: Array.from(document.getElementById('shortcutSpeechEngine').options, option => option.value),
+                live: Array.from(document.getElementById('speechEngine').options, option => option.value),
+                catalog: Array.from(document.getElementById('setupSpeechModels').children, row => row.id)
+            };
+            """, arguments: [:], in: nil, contentWorld: .page) as? [String: [String]]
+        XCTAssertEqual(speech?["shortcuts"], ["whisper", "moonshine", "speedasr", "fluid"])
+        XCTAssertEqual(speech?["live"], ["apple", "whisper", "moonshine"])
+        XCTAssertEqual(speech?["catalog"], ["speech-model-moonshine", "speech-model-speedasr", "speech-model-fluid"])
+
+        let badges = try await web.callAsyncJavaScript("""
+            const initial = currentState;
+            const text = () => document.getElementById('speechBadgeModel').textContent;
+            updateDesktop({...initial, preferences: {...initial.preferences, shortcutEngine: 'fluid'}});
+            const shortcut = text();
+            updateDesktop({...initial, assistant: {...initial.assistant, live: true, liveEngine: 'moonshine'}});
+            const activeLive = document.getElementById('liveSpeechBadgeModel').textContent;
+            updateDesktop(initial);
+            return [shortcut, activeLive];
+            """, arguments: [:], in: nil, contentWorld: .page) as? [String]
+        XCTAssertEqual(badges, ["Fluid Speech Pro", "Moonshine v2 Medium"])
+
+        let timeoutControl = try await web.callAsyncJavaScript("""
+            const input = document.getElementById('modelIdleMinutes');
+            updateDesktop({...currentState, preferences: {...currentState.preferences, modelIdle: 0}});
+            return {
+                value: input.value,
+                min: input.min,
+                max: input.max,
+                label: input.labels[0].textContent
+            };
+            """, arguments: [:], in: nil, contentWorld: .page) as? [String: String]
+        XCTAssertEqual(timeoutControl, ["value": "0", "min": "0", "max": "1440",
+                                        "label": "Whisper idle timeout (min)"])
+
         let initialTitle = try await web.evaluateJavaScript("document.getElementById('presenceTitle').textContent") as? String
         XCTAssertEqual(initialTitle, "Ready for a command")
         let emptyStream = try await web.evaluateJavaScript("document.querySelector('.empty-session-msg').textContent") as? String
@@ -154,6 +190,23 @@ final class DesktopInterfaceTests: XCTestCase {
             XCTAssertEqual(STTRouter.shared.owner, .action)
         }
         XCTAssertEqual(STTRouter.shared.owner, .none)
+    }
+
+    @MainActor
+    func testWhisperIdleTimeoutPersistsAndUpdatesTheCore() throws {
+        let suite = "jarvis-stt-timeout-test-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var updates: [UInt64] = []
+        let capture = DictationCapture(phase: { .Idle }, start: { false }, stop: {}, cancel: {},
+                                       configureIdleTimeout: { updates.append($0) })
+        let settings = DictationController(defaults: defaults, capture: capture, presentsUI: false)
+        XCTAssertEqual(settings.modelIdleMinutes, 15)
+        settings.updateModelIdleTimeout(minutes: 3)
+        settings.updateModelIdleTimeout(minutes: 0)
+        XCTAssertEqual(updates, [180, 0])
+        let reopened = DictationController(defaults: defaults, capture: capture, presentsUI: false)
+        XCTAssertEqual(reopened.modelIdleMinutes, 0)
     }
 
     @MainActor

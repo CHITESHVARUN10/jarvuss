@@ -137,6 +137,16 @@ extension CommandTestHarness {
             return .json(200, ["enabled": isRunning, "revision": DiagnosticBuild.current.revision, "rust_pipeline": JarvisFlags.useRustPipeline,
                                "log_directory": directory.path, "modes": ["execute", "plan", "intent", "dictation"]])
         }
+        if request.method == "GET", request.path == "/api/speech" {
+            struct SpeechState: Encodable {
+                let armed: SpeechTrial?
+                let trials: [SpeechTrial]
+            }
+            guard let data = try? Self.encode(SpeechState(armed: armedSpeechTrial, trials: speechTrials)) else {
+                return .json(500, ["error": "Could not encode speech trials"])
+            }
+            return CommandTestResponse(status: 200, contentType: "application/json", body: data)
+        }
         if request.method == "GET", request.path == "/api/runs" || request.path == "/api/export" {
             guard let data = try? Self.encode(runs) else { return .json(500, ["error": "Could not encode runs"]) }
             return CommandTestResponse(status: 200, contentType: "application/json", body: data)
@@ -146,6 +156,12 @@ extension CommandTestHarness {
             return .json(400, ["error": "Use a JSON request body"])
         }
         do {
+            if request.path == "/api/speech/arm", let mode = object["mode"] as? String,
+               let reference = object["reference"] as? String {
+                try armSpeechTrial(mode: mode, reference: reference)
+                return .json(202, ["armed": true])
+            }
+            if request.path == "/api/speech/cancel" { cancelSpeechTrial(); return .json(200, ["armed": false]) }
             if request.path == "/api/run", let command = object["command"] as? String, let mode = object["mode"] as? String {
                 let run = try submit(command: command, mode: mode)
                 return .json(202, ["id": run.id.uuidString])

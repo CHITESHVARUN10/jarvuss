@@ -1,7 +1,7 @@
 //! Session state machine — the single source of truth for the dictation lifecycle.
 
 use crate::{config::AppConfig, model_manager::ModelState};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionPhase {
@@ -44,6 +44,7 @@ pub struct AppStateMachine {
     pub error_message: Option<String>,
     pub config: AppConfig,
     pub audio_samples: Option<Vec<f32>>,
+    pub(crate) last_activity: Instant,
     recording_start: Option<Instant>,
     is_recording: bool,
 }
@@ -54,6 +55,16 @@ impl AppStateMachine {
         self.model_state == ModelState::Ready
             && matches!(self.phase, SessionPhase::Idle | SessionPhase::Ready
                 | SessionPhase::TranscriptReady | SessionPhase::Error)
+    }
+
+    pub(crate) fn note_activity(&mut self) {
+        self.last_activity = Instant::now();
+    }
+
+    pub(crate) fn model_idle_wait(&self) -> Option<Duration> {
+        let seconds = self.config.model.idle_unload_seconds;
+        (seconds != 0 && self.can_idle_unload())
+            .then(|| Duration::from_secs(seconds).saturating_sub(self.last_activity.elapsed()))
     }
 
     pub fn new(config: AppConfig) -> Self {
@@ -69,6 +80,7 @@ impl AppStateMachine {
             error_message: None,
             config,
             audio_samples: None,
+            last_activity: Instant::now(),
             recording_start: None,
             is_recording: false,
         }
@@ -176,6 +188,24 @@ mod tests {
         }
         state.phase = SessionPhase::Ready;
         assert!(state.can_idle_unload());
+    }
+
+    #[test]
+    fn editing_idle_timeout_reuses_elapsed_inactivity() {
+        let mut state = AppStateMachine::new(AppConfig::default());
+        state.model_state = ModelState::Ready;
+        state.last_activity = Instant::now() - Duration::from_secs(60);
+        assert_eq!(state.config.model.idle_unload_seconds, 15 * 60);
+        assert!(state.model_idle_wait().unwrap() <= Duration::from_secs(14 * 60));
+        state.config.model.idle_unload_seconds = 60;
+        assert_eq!(state.model_idle_wait(), Some(Duration::ZERO));
+        state.phase = SessionPhase::Recording;
+        assert_eq!(state.model_idle_wait(), None);
+        state.phase = SessionPhase::TranscriptReady;
+        state.note_activity();
+        assert!(state.model_idle_wait().unwrap() > Duration::from_secs(59));
+        state.config.model.idle_unload_seconds = 0;
+        assert_eq!(state.model_idle_wait(), None);
     }
 
     #[test]

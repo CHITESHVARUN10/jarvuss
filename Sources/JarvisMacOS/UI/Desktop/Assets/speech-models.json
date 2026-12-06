@@ -1,0 +1,152 @@
+[
+  {
+    "id": "moonshine",
+    "name": "Moonshine v2 Medium",
+    "source": "Moonshine AI",
+    "detail": "English \u00b7 Live and shortcuts \u00b7 303 MB",
+    "files": [
+      {
+        "name": "frontend.ort",
+        "url": "https://download.moonshine.ai/model/medium-streaming-en/quantized/frontend.ort",
+        "sha256": "378fe8a5d7090a1b9ab88bbb1fc95bde010cdd64ec23419350d2d23c675636e9",
+        "bytes": 47467256
+      },
+      {
+        "name": "encoder.ort",
+        "url": "https://download.moonshine.ai/model/medium-streaming-en/quantized/encoder.ort",
+        "sha256": "a5f11167a62eef61787fe8410453257d6ddb8eba90af461a9604e5f2e93d5322",
+        "bytes": 94202872
+      },
+      {
+        "name": "adapter.ort",
+        "url": "https://download.moonshine.ai/model/medium-streaming-en/quantized/adapter.ort",
+        "sha256": "16307442b7f4229f2f1511fc51b545cec9616e55872c588f3a297bbc6f4762ea",
+        "bytes": 3647712
+      },
+      {
+        "name": "cross_kv.ort",
+        "url": "https://download.moonshine.ai/model/medium-streaming-en/quantized/cross_kv.ort",
+        "sha256": "354b9a955caeb768b528f447f0a36ce4b850ca7b4531900165df304d97904fba",
+        "bytes": 11544952
+      },
+      {
+        "name": "decoder_kv.ort",
+        "url": "https://download.moonshine.ai/model/medium-streaming-en/quantized/decoder_kv.ort",
+        "sha256": "fa67aa87521247f5bf44d3e44d4e4978e58c1f114249c3c6909c882624056715",
+        "bytes": 146216448
+      },
+      {
+        "name": "streaming_config.json",
+        "url": "https://download.moonshine.ai/model/medium-streaming-en/quantized/streaming_config.json",
+        "sha256": "28e83b7a28e91472692a035e0dae3116422ae43aeb2bef5ed822c44ce89b88af",
+        "bytes": 513
+      },
+      {
+        "name": "tokenizer.bin",
+        "url": "https://download.moonshine.ai/model/medium-streaming-en/quantized/tokenizer.bin",
+        "sha256": "6884b35fd6377d4c4d32336a0bc152f36b64d1e45b6503683cdc238250a8472d",
+        "bytes": 249974
+      }
+    ]
+  },
+  {
+    "id": "speedasr",
+    "name": "SpeedASR v1",
+    "source": "SpeedAudio",
+    "detail": "English \u00b7 Shortcuts \u00b7 266 MB",
+    "files": [
+      {
+        "name": "encoder-epoch-99-avg-1.onnx",
+        "url": "https://huggingface.co/SpeedAudio261119/SpeedASR-v1-65M/resolve/222829c201d4f94538af7c3af83a1d933d312721/onnx/encoder-epoch-99-avg-1.onnx",
+        "sha256": "768fedad168901e872e46477b347adc95cc304ed9ee60ee57c95b60916da42f0",
+        "bytes": 263111425
+      },
+      {
+        "name": "decoder-epoch-99-avg-1.onnx",
+        "url": "https://huggingface.co/SpeedAudio261119/SpeedASR-v1-65M/resolve/222829c201d4f94538af7c3af83a1d933d312721/onnx/decoder-epoch-99-avg-1.onnx",
+        "sha256": "1fc497358cc2f63d4dcd3f249da1e4f29a04315c5d7e4aa358cfaf17ea8d5db1",
+        "bytes": 2101273
+      },
+      {
+        "name": "joiner-epoch-99-avg-1.onnx",
+        "url": "https://huggingface.co/SpeedAudio261119/SpeedASR-v1-65M/resolve/222829c201d4f94538af7c3af83a1d933d312721/onnx/joiner-epoch-99-avg-1.onnx",
+        "sha256": "c26540ac6d9ac00191436193bc22a8dd3ceae7bd3a83058aa2d18e1470bed5f4",
+        "bytes": 1026462
+      },
+      {
+        "name": "tokens.txt",
+        "url": "https://huggingface.co/SpeedAudio261119/SpeedASR-v1-65M/resolve/222829c201d4f94538af7c3af83a1d933d312721/tokens.txt",
+        "sha256": "a238b7a0fa67aa6be998ca13dd129d69c50639970583e32232dd149e5448210a",
+        "bytes": 5180
+      },
+      {
+        "name": "LICENSE",
+        "url": "https://huggingface.co/SpeedAudio261119/SpeedASR-v1-65M/resolve/222829c201d4f94538af7c3af83a1d933d312721/LICENSE",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "bytes": 11358
+      }
+    ]
+  },
+  {
+    "id": "fluid",
+    "name": "Fluid Speech Pro",
+    "source": "FluidVoice",
+    "detail": "25 languages \u00b7 Shortcuts \u00b7 801 MB",
+    "files": [
+      {
+        "name": "encoder-model.int8.onnx",
+        "url": "https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx/resolve/fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581/encoder-model.int8.onnx",
+        "sha256": "07ad77459bd3bb165c2c53e978ed1dfd64c6e129b18af2ec5ee38343be1d4451",
+        "bytes": 955592
+      },
+      {
+        "name": "encoder-model.int8.onnx.data",
+        "url": "https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx/resolve/fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581/encoder-model.int8.onnx.data",
+        "sha256": "d2f8bfbb1fa399f207cde85aa3fabee0d67f6730cb31cbf31832c10de69f9c3c",
+        "bytes": 745971712
+      },
+      {
+        "name": "decoder.int8.onnx",
+        "url": "https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx/resolve/fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581/decoder.int8.onnx",
+        "sha256": "0bd3e225124a8a90373e500f62516270fd85fdf42237aa569489b232d21cac08",
+        "bytes": 4797
+      },
+      {
+        "name": "decoder.int8.onnx.data",
+        "url": "https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx/resolve/fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581/decoder.int8.onnx.data",
+        "sha256": "632c3cbf59d3e52d2f7f4dda3bf8e28c045f7a3bb3dbef0f44529ba63926efaa",
+        "bytes": 47251456
+      },
+      {
+        "name": "joiner.int8.onnx",
+        "url": "https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx/resolve/fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581/joiner.int8.onnx",
+        "sha256": "c0e995b659ed5e15fc0c38408ee56cd9a03e6d3329f304c32b9d5017c8cdd381",
+        "bytes": 2754
+      },
+      {
+        "name": "joiner.int8.onnx.data",
+        "url": "https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx/resolve/fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581/joiner.int8.onnx.data",
+        "sha256": "7473427ab99417fae8cf7025ba11507cb5dcc223194bae2f79064dde0936d0af",
+        "bytes": 6564352
+      },
+      {
+        "name": "vocab.txt",
+        "url": "https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx/resolve/fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581/vocab.txt",
+        "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+        "bytes": 93939
+      },
+      {
+        "name": "LICENSE",
+        "url": "https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx/resolve/fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581/LICENSE",
+        "sha256": "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411",
+        "bytes": 18657
+      },
+      {
+        "name": "NOTICE",
+        "url": "https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx/resolve/fa588e9f87f1b9ad0ca2e2d8f7eaf84dc3803581/NOTICE",
+        "sha256": "fb46bca8b337792a755ec6c77e0e33ebd27d181f46540e4b88382d179942625c",
+        "bytes": 451
+      }
+    ]
+  }
+]

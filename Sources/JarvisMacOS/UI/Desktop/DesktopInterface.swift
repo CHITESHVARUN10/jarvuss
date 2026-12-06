@@ -41,6 +41,7 @@ final class DesktopSession {
     private let presentSheet: (DesktopDetail) -> Void
     private let appearance = AppAppearance.shared
     private let dictation = DictationController.shared
+    private let speechModels = SpeechModels.shared
     private let search = FileSearchController.shared
     private let fileLocations = FileSearchLocationStore.shared
     private let projects = ProjectLocationStore.shared
@@ -126,6 +127,10 @@ final class DesktopSession {
                 let groups: [GeneralSettingsGroup: String] = [.projects: "files", .services: "services", .display: "display", .advanced: "safeguards"]
                 if let key = groups[group] { self.view?.deliver("settingsGroup", key) }
             }.store(in: &subscriptions)
+        speechModels.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.pushState() }
+            .store(in: &subscriptions)
         app.commandResults.sink { [weak self] result in self?.recordResult(result) }
             .store(in: &subscriptions)
         search.objectWillChange.debounce(for: .milliseconds(30), scheduler: DispatchQueue.main)
@@ -165,7 +170,7 @@ final class DesktopSession {
         guard let encoded = try? JSONSerialization.data(withJSONObject: data, options: [.sortedKeys]),
               force || lastState != encoded else { return }
         lastState = encoded
-        view?.deliver("state", data)
+        view?.deliverState(encoded)
     }
 
     private func navigation(_ section: RailSection) -> [String: String] {
@@ -187,7 +192,9 @@ final class DesktopSession {
             "original": dictation.copyOriginalEnabled, "recordLimit": dictation.recordingLimitMinutes,
             "resultDuration": dictation.cardDismissSeconds, "eventLog": app.eventLoggingEnabled,
             "dictationLog": app.dictationDevLogEnabled, "timeout": app.sessionTimeoutSeconds,
-            "engine": UserDefaults.standard.string(forKey: "jarvis.liveSpeech.engine") ?? "apple",
+            "engine": LiveSpeechModel.selected.rawValue,
+            "shortcutEngine": ShortcutSpeechModel.selected.rawValue,
+            "modelIdle": dictation.modelIdleMinutes,
             "locale": UserDefaults.standard.string(forKey: "jarvis.liveSpeech.locale") ?? "en-IN"
         ]
         let voice: [String: Any] = [
@@ -211,7 +218,7 @@ final class DesktopSession {
             subtitle = live ? "Say “Jarvis” followed by a command." : "Run a command, find a file, or dictate at your cursor."
         }
         let assistant: [String: Any] = [
-            "live": live, "mic": app.micActive,
+            "live": live, "mic": app.micActive, "liveEngine": app.activeLiveSpeechModel.rawValue,
             "title": title,
             "subtitle": app.microphoneError ?? subtitle,
             "footer": app.enrollmentActive ? "Voice enrollment · microphone on"
@@ -227,6 +234,11 @@ final class DesktopSession {
         let microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         let accessibility = AXIsProcessTrusted()
         let speechReady = dictation.modelPhase == .Ready || dictation.modelPhase == .Inference
+        let alternativeModels = speechModels.values
+        let shortcut = ShortcutSpeechModel.selected
+        let shortcutReady = shortcut == .whisper ? speechReady : alternativeModels.contains {
+            $0["id"] as? String == shortcut.rawValue && $0["installed"] as? Bool == true
+        }
         let setup: [String: Any] = [
             "microphone": microphone ? "Ready" : "Set up",
             "accessibility": accessibility ? "Ready" : "Set up",
@@ -235,7 +247,8 @@ final class DesktopSession {
             "postgres": app.postgresStatusText,
             "spotify": app.spotifyNativeAvailable ? "Available" : "Optional",
             "ollama": app.ollamaReachable && app.ollamaModelInstalled ? "Ready" : "Set up",
-            "essentials": [microphone, accessibility, speechReady].filter { $0 }.count
+            "essentials": [microphone, accessibility, shortcutReady].filter { $0 }.count,
+            "speechModels": alternativeModels
         ]
         let build = DiagnosticBuild.current
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development"
@@ -367,6 +380,8 @@ final class DesktopSession {
             try await changeRoutine(action, args)
         case "checkModel": model.checkForUpdates()
         case "installModel": model.installLatest()
+        case "installSpeechModel": try speechModels.install(args["id"] as? String ?? "")
+        case "cancelSpeechModel": speechModels.cancel(args["id"] as? String ?? "")
         case "cancelModel": model.cancel()
         case "chooseFolder":
             if args["kind"] as? String == "project" { projects.choose(isRoot: true) }
@@ -412,7 +427,17 @@ final class DesktopSession {
         guard let text = value as? String else { return }
         switch key {
         case "engine":
-            if ["apple", "whisper"].contains(text) { UserDefaults.standard.set(text, forKey: "jarvis.liveSpeech.engine") }
+            if let engine = LiveSpeechModel(rawValue: text),
+               engine != .moonshine || (try? speechModels.runtime(text)) != nil {
+                UserDefaults.standard.set(text, forKey: "jarvis.liveSpeech.engine")
+            }
+        case "shortcutEngine":
+            if let engine = ShortcutSpeechModel(rawValue: text),
+               engine == .whisper || (try? speechModels.runtime(text)) != nil {
+                UserDefaults.standard.set(text, forKey: "jarvis.shortcutSpeech.engine")
+            }
+        case "modelIdle":
+            if let minutes = Int(text) { dictation.updateModelIdleTimeout(minutes: minutes) }
         case "locale":
             if !text.isEmpty && text.count <= 32 { UserDefaults.standard.set(text, forKey: "jarvis.liveSpeech.locale") }
         case "recordLimit": if let n = Int(text) { dictation.recordingLimitMinutes = min(60, max(1, n)) }

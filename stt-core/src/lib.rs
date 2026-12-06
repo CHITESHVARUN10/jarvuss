@@ -14,6 +14,7 @@
 //!      → TranscriptReady → Idle
 //! ```
 
+mod alternative;
 pub mod audio;
 pub mod config;
 pub mod inference;
@@ -34,21 +35,21 @@ static APP: Mutex<Option<AppStateMachine>> = Mutex::new(None);
 static SESSION_EPOCH: state::session::SessionEpoch = state::session::SessionEpoch::new();
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static MODEL_SETUP_RUNNING: AtomicBool = AtomicBool::new(false);
+static ALTERNATIVE: Mutex<Option<(u64, alternative::Decoder)>> = Mutex::new(None);
 static MODEL_RESIDENT: AtomicBool = AtomicBool::new(false);
 
 // ── Inference worker ─────────────────────────────────────────
 // A dedicated long-lived thread owns the Whisper engine (WhisperContext is !Send).
-// The watchdog thread sends Unload after idle; stop_recording sends Transcribe jobs.
-
-/// Wall-clock epoch seconds of the last dictation activity. Bumped on
-/// start/stop/transcribe. Zero until seeded at init — the watchdog must
-/// never compute idle time before the seed lands (see initialize_core).
-static LAST_ACTIVITY: AtomicU64 = AtomicU64::new(0);
+// The worker also owns the idle deadline, so an unloaded engine needs no timer.
 
 enum InferenceJob {
     TranscribeChunk { samples: Vec<f32>, is_final: bool, session_id: u64 },
+    PrepareWhisper { session_id: u64 },
+    PrepareAlternative { session_id: u64, decoder: alternative::Decoder },
+    TranscribeAlternative { samples: Vec<f32>, session_id: u64, decoder: alternative::Decoder, end: Option<usize> },
     ResetSession { session_id: u64 },
-    Unload,
+    IdlePolicyChanged,
+    Unload { memory_pressure: bool },
 }
 
 static INFERENCE_TX: OnceLock<mpsc::Sender<InferenceJob>> = OnceLock::new();
@@ -56,6 +57,7 @@ static INFERENCE_TX: OnceLock<mpsc::Sender<InferenceJob>> = OnceLock::new();
 /// Shared with the chunker thread: stop signal when recording ends.
 static CHUNKER_STOP_TX: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
 /// Number of non-final chunks dispatched this session (for stop-path decisions).
+static ALTERNATIVE_DECODED_END: AtomicU64 = AtomicU64::new(0);
 static CHUNKS_SENT: AtomicU64 = AtomicU64::new(0);
 /// Set when any chunk job failed — triggers whole-buffer re-transcribe at stop.
 static CHUNK_FAILED: AtomicBool = AtomicBool::new(false);
@@ -139,21 +141,28 @@ trait CaptureSource {
     fn failure(&self) -> Option<String>;
     fn current_level(&self) -> f32;
     fn sample_count(&self) -> usize;
-    fn at_limit(&self) -> bool;
+    fn at_limit(&self, sample_count: usize) -> bool;
 }
 impl CaptureSource for audio::AudioCapture {
     fn stop(self) -> Vec<f32> { self.stop() }
     fn failure(&self) -> Option<String> { self.failure() }
     fn current_level(&self) -> f32 { self.current_level() }
     fn sample_count(&self) -> usize { self.sample_count() }
-    fn at_limit(&self) -> bool { self.at_limit() }
+    fn at_limit(&self, sample_count: usize) -> bool { self.at_limit(sample_count) }
 }
 
 fn capture_worker_with<C: CaptureSource>(rx: mpsc::Receiver<CaptureJob>,
     open: impl Fn(u64) -> anyhow::Result<C>) {
     let mut active: Option<(u64, C)> = None;
+    let mut next_whisper_probe = None;
     loop {
-        match rx.recv_timeout(Duration::from_millis(25)) {
+        // The hardware watchdog and meter need a tick only while capturing.
+        let job = if active.is_some() {
+            rx.recv_timeout(Duration::from_millis(25))
+        } else {
+            rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+        };
+        match job {
             Ok(CaptureJob::Start { session_id, seconds }) => {
                 if !SESSION_EPOCH.is_current(session_id) { continue; }
                 if let Some((_, capture)) = active.take() { drop(capture.stop()); }
@@ -165,12 +174,24 @@ fn capture_worker_with<C: CaptureSource>(rx: mpsc::Receiver<CaptureJob>,
                         }
                         CAPTURE_READY.store(true, Ordering::SeqCst);
                         active = Some((session_id, capture));
+                        next_whisper_probe = None;
                         ffi::on_capture_started(session_id);
                         let (stop_tx, stop_rx) = mpsc::channel();
                         *CHUNKER_STOP_TX.lock().unwrap_or_else(|p| p.into_inner()) = Some(stop_tx);
                         let (chunk, overlap) = with_app(|app| (app.config.audio.chunk_seconds as u64,
                             app.config.audio.chunk_overlap_seconds as u64));
-                        thread::spawn(move || chunker_thread(stop_rx, chunk, overlap, session_id));
+                        let decoder = alternative_for(session_id);
+                        if let Some(decoder) = decoder.as_ref() {
+                            if let Some(inference) = INFERENCE_TX.get() {
+                                let _ = inference.send(InferenceJob::PrepareAlternative { session_id, decoder: decoder.clone() });
+                            }
+                        } else {
+                            if !is_model_loaded() { next_whisper_probe = Some(8000); }
+                        }
+                        thread::spawn(move || match decoder {
+                            Some(decoder) => alternative_chunker(stop_rx, session_id, decoder),
+                            None => chunker_thread(stop_rx, chunk, overlap, session_id),
+                        });
                     }
                     Err(error) => capture_failed(session_id, format!("Microphone could not start: {error}. Check the input device and Retry.")),
                 }
@@ -209,9 +230,19 @@ fn capture_worker_with<C: CaptureSource>(rx: mpsc::Receiver<CaptureJob>,
                 continue;
             }
             CAPTURE_LEVEL.store(capture.current_level().to_bits(), Ordering::Relaxed);
-            CAPTURE_SAMPLES.store(capture.sample_count() as u64, Ordering::Relaxed);
+            let sample_count = capture.sample_count();
+            CAPTURE_SAMPLES.store(sample_count as u64, Ordering::Relaxed);
+            if next_whisper_probe.is_some_and(|threshold| sample_count >= threshold) {
+                next_whisper_probe = Some(sample_count + 1600);
+                if audio::recent_speech(8000) {
+                    next_whisper_probe = None;
+                    if let Some(inference) = INFERENCE_TX.get() {
+                        let _ = inference.send(InferenceJob::PrepareWhisper { session_id });
+                    }
+                }
+            }
             let failure = capture.failure();
-            let auto_stop = capture.at_limit() && with_app(|app|
+            let auto_stop = capture.at_limit(sample_count) && with_app(|app|
                 SESSION_EPOCH.is_current(session_id) && app.phase == SessionPhase::Recording);
             if failure.is_some() || auto_stop {
                 let (_, capture) = active.take().unwrap();
@@ -242,6 +273,14 @@ fn capture_failed(session_id: u64, message: String) {
     if current {
         stop_chunker();
         CAPTURE_READY.store(false, Ordering::SeqCst);
+        if let Some(tx) = INFERENCE_TX.get() {
+            let job = if alternative_for(session_id).is_some() {
+                InferenceJob::ResetSession { session_id }
+            } else {
+                InferenceJob::IdlePolicyChanged
+            };
+            let _ = tx.send(job);
+        }
         ffi::on_error(message, session_id);
         notify_state();
     }
@@ -251,7 +290,7 @@ fn transition_to_processing(session_id: u64) -> bool {
     let changed = with_app(|app| {
         if !SESSION_EPOCH.is_current(session_id) || app.phase != SessionPhase::Recording { return false; }
         if app.finish_recording().is_err() { return false; }
-        app.model_state = ModelState::Inference;
+        if alternative_for(session_id).is_none() { app.model_state = ModelState::Inference; }
         true
     });
     if changed { notify_state(); }
@@ -299,7 +338,10 @@ mod ffi {
         fn is_initialized() -> bool;
         fn get_session_generation() -> u64;
         fn start_recording() -> bool;
+        fn start_alternative_recording(model: String, executable: String, directory: String) -> bool;
         fn set_recording_limit(seconds: u64);
+        fn get_model_idle_timeout() -> u64;
+        fn set_model_idle_timeout(seconds: u64);
         fn is_capture_ready() -> bool;
         fn get_recorded_seconds() -> f64;
         fn take_verification_audio() -> Vec<f32>;
@@ -433,18 +475,6 @@ fn initialize_core() -> bool {
     let (tx, rx) = mpsc::channel::<InferenceJob>();
     INFERENCE_TX.set(tx).ok();
     thread::spawn(move || inference_worker(rx));
-
-    // Seed the idle clock BEFORE the watchdog can observe it: LAST_ACTIVITY
-    // starts at 0 (epoch), so an unseeded first tick computes
-    // now_secs() - 0 ≈ 1.79B > idle_seconds and false-unloads ~10 s after
-    // every boot. Seeding here (and again at watchdog start) keeps the
-    // first unload a full idle period out.
-    LAST_ACTIVITY.store(now_secs(), Ordering::SeqCst);
-
-    // Idle watchdog — unloads the model after idle_unload_seconds of no activity.
-    let idle_seconds = with_app(|app| app.config.model.idle_unload_seconds);
-    thread::spawn(move || idle_watchdog(idle_seconds));
-
     retry_model_setup();
     true
 }
@@ -478,7 +508,9 @@ fn retry_model_setup() -> bool {
                 tracing::error!("Failed to create model manager: {}", e);
                 with_app(|app| {
                     app.model_state = ModelState::Error;
-                    app.set_error(format!("Cannot open the speech model folder: {e}"));
+                    if alternative_for(SESSION_EPOCH.current()).is_none() {
+                        app.set_error(format!("Cannot open the speech model folder: {e}"));
+                    }
                 });
                 notify_state();
                 return;
@@ -487,7 +519,6 @@ fn retry_model_setup() -> bool {
 
         with_app(|app| {
             app.model_state = if mgr.is_installed() { ModelState::Verifying } else { ModelState::Downloading };
-            app.phase = SessionPhase::Preparing;
         });
         notify_state();
 
@@ -503,15 +534,20 @@ fn retry_model_setup() -> bool {
         with_app(|app| match download_result {
             Ok(()) => {
                 app.model_state = ModelState::Ready;
-                app.phase = SessionPhase::Ready;
-                bump_activity();
+                if alternative_for(SESSION_EPOCH.current()).is_none() {
+                    app.phase = SessionPhase::Ready;
+                }
+                app.note_activity();
             }
             Err(e) => {
                 tracing::error!("Model download failed: {}", e);
                 app.model_state = ModelState::Error;
-                app.set_error(format!("Speech model setup failed: {e}. Retry to resume, or choose a writable model folder."));
+                if alternative_for(SESSION_EPOCH.current()).is_none() {
+                    app.set_error(format!("Speech model setup failed: {e}. Retry to resume, or choose a writable model folder."));
+                }
             }
         });
+        wake_idle_policy();
         notify_state();
     });
 
@@ -534,19 +570,102 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
     // Session-scoped state: stitched transcript + last text for dedupe.
     let mut session_text = String::new();
     let mut last_tail: Option<String> = None;
+    let mut alternative_session = None;
 
-    while let Ok(job) = rx.recv() {
+    while let Some(job) = next_inference_job(&rx) {
         match job {
             InferenceJob::ResetSession { session_id } => {
                 if !SESSION_EPOCH.is_current(session_id) { continue; }
                 tracing::info!("Reset session");
                 session_text.clear();
                 last_tail = None;
+                alternative_session = None;
                 ENGINE.with(|cell| {
                     if let Some(engine) = cell.borrow_mut().as_mut() {
                         engine.reset_decode_state();
                     }
                 });
+            }
+            InferenceJob::PrepareWhisper { session_id } => {
+                if is_model_loaded() || !with_app(|app| {
+                    SESSION_EPOCH.is_current(session_id) && app.phase == SessionPhase::Recording
+                        && app.model_state == ModelState::Ready
+                }) { continue; }
+                // The recording stays active while the model loads. A failed
+                // speculative load is retried normally when there is audio to decode.
+                let result = ENGINE.with(|cell| load_whisper(&mut cell.borrow_mut()));
+                if let Err(error) = result { tracing::warn!(%error, "Whisper preload failed"); }
+            }
+            InferenceJob::PrepareAlternative { session_id, decoder } => {
+                if !SESSION_EPOCH.is_current(session_id) { continue; }
+                match decoder.start() {
+                    Ok(session) => alternative_session = Some(session),
+                    Err(error) => tracing::warn!(%error, "Could not preload speech model"),
+                }
+            }
+            InferenceJob::TranscribeAlternative { samples, session_id, decoder, end } => {
+                if !SESSION_EPOCH.is_current(session_id) { continue; }
+                if let Some(end) = end {
+                    let previous = ALTERNATIVE_DECODED_END.load(Ordering::SeqCst) as usize;
+                    if end != previous + alternative::CHUNK { last_tail = None; }
+                    if !CHUNK_FAILED.load(Ordering::SeqCst) {
+                        match decode_alternative(&decoder, &mut alternative_session, samples, session_id) {
+                            Ok(text) => {
+                                append_alternative(&mut session_text, &mut last_tail, &text);
+                                publish_alternative_partial(&session_text, session_id);
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "Alternative speech chunk failed");
+                                alternative_session = None;
+                                if SESSION_EPOCH.is_current(session_id) { CHUNK_FAILED.store(true, Ordering::SeqCst); }
+                            }
+                        }
+                    }
+                    with_app(|_| {
+                        if SESSION_EPOCH.is_current(session_id) {
+                            ALTERNATIVE_DECODED_END.store(end as u64, Ordering::SeqCst);
+                        }
+                    });
+                    continue;
+                }
+
+                let mut cursor = LAST_CHUNK_END.load(Ordering::SeqCst) as usize;
+                if CHUNK_FAILED.load(Ordering::SeqCst) {
+                    session_text.clear();
+                    last_tail = None;
+                    cursor = 0;
+                }
+                let result = (|| {
+                    while let Some(range) = alternative::range(cursor, samples.len()) {
+                        cursor = range.end;
+                        if inference::speech_filter::speech_window(&samples[range.clone()]).is_none() {
+                            last_tail = None;
+                            continue;
+                        }
+                        let text = decode_alternative(&decoder, &mut alternative_session, samples[range].to_vec(), session_id)?;
+                        append_alternative(&mut session_text, &mut last_tail, &text);
+                    }
+                    Ok::<_, anyhow::Error>(std::mem::take(&mut session_text))
+                })();
+                alternative_session = None;
+                last_tail = None;
+                if !SESSION_EPOCH.is_current(session_id) { continue; }
+                match result {
+                    Ok(text) if !text.is_empty() => {
+                        let publish = with_app(|app| {
+                            if !SESSION_EPOCH.is_current(session_id) { return false; }
+                            app.note_activity();
+                            app.set_transcript(text.clone());
+                            true
+                        });
+                        if publish {
+                            ffi::on_transcript_ready(text, session_id);
+                            notify_state_for(session_id);
+                        }
+                    }
+                    Ok(_) => capture_failed(session_id, "No speech detected".into()),
+                    Err(error) => capture_failed(session_id, format!("{error}. Check the selected speech model in Setup.")),
+                }
             }
             InferenceJob::TranscribeChunk { samples, is_final, session_id } => {
                 if !SESSION_EPOCH.is_current(session_id) { continue; }
@@ -570,41 +689,17 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
 
                 let result = ENGINE.with(|cell| {
                     let mut cell = cell.borrow_mut();
-                    if cell.is_none() {
-                        tracing::info!("Creating inference engine (first use)");
-                        let path = MODEL_PATH
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .clone();
-                        let threads = N_THREADS.load(Ordering::SeqCst) as i32;
-                        *cell = Some(inference::engine::InferenceEngine::new(
-                            path.unwrap_or_default(),
-                            threads,
-                        ));
-                    }
-                    let Some(engine) = cell.as_mut() else {
-                        anyhow::bail!("Inference engine unavailable");
-                    };
-                    // Honest reload signal: after an idle-unload the context
-                    // is gone, and load() blocks for seconds (mmap + warmup).
-                    // Tell Swift BEFORE so the pill shows Loading/Preparing
-                    // instead of hanging on "Transcribing". Disk readiness
-                    // does not mean the inference context is resident yet.
-                    let needs_load = !engine.is_loaded();
+                    let needs_load = !is_model_loaded();
                     if needs_load {
-                        with_app(|app| {
-                            app.model_state = ModelState::Loading;
-                        });
+                        with_app(|app| app.model_state = ModelState::Loading);
                         notify_state();
                     }
-                    engine.load()?;
-                    MODEL_RESIDENT.store(true, Ordering::SeqCst);
+                    load_whisper(&mut cell)?;
                     if needs_load {
-                        with_app(|app| {
-                            app.model_state = ModelState::Ready;
-                        });
+                        with_app(|app| app.model_state = ModelState::Ready);
                         notify_state();
                     }
+                    let engine = cell.as_mut().expect("loaded Whisper engine");
                     engine.transcribe_chunk(&samples)
                 });
 
@@ -652,12 +747,13 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
 
                     with_app(|app| {
                         if !SESSION_EPOCH.is_current(session_id) { return; }
+                        app.note_activity();
                         CHUNKS_SENT.store(0, Ordering::SeqCst);
                         CHUNK_FAILED.store(false, Ordering::SeqCst);
                         app.model_state = ModelState::Ready;
                         if let Some(detail) = failure {
                             let message = format!("Speech processing failed: {detail}. Retry, or check the model in Setup.");
-                            app.model_state = ModelState::Error;
+                            if !is_model_loaded() { app.model_state = ModelState::Error; }
                             app.set_error(message.clone());
                             ffi::on_error(message, session_id);
                         } else if final_text.is_empty() {
@@ -669,18 +765,23 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
                         }
                     });
                     notify_state_for(session_id);
-                    LAST_ACTIVITY.store(now_secs(), Ordering::SeqCst);
 
                     // Reset session state for the next dictation.
                     session_text.clear();
                     last_tail = None;
                 }
             }
-            InferenceJob::Unload => {
+            InferenceJob::IdlePolicyChanged => {}
+            InferenceJob::Unload { memory_pressure } => {
                 // Recheck when the queued job actually runs: a download or
                 // recording may have started after the watchdog scheduled it.
                 if !with_app(|app| {
-                    if !app.can_idle_unload() { return false; }
+                    let due = if memory_pressure {
+                        app.can_idle_unload() && app.last_activity.elapsed() >= Duration::from_secs(15)
+                    } else {
+                        app.model_idle_wait() == Some(Duration::ZERO)
+                    };
+                    if !is_model_loaded() || !due { return false; }
                     app.model_state = ModelState::Unloading;
                     true
                 }) { continue; }
@@ -716,6 +817,45 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
     }
 
     tracing::info!("Inference worker exiting");
+}
+
+fn decode_alternative(decoder: &alternative::Decoder, session: &mut Option<alternative::Session>,
+                      samples: Vec<f32>, session_id: u64) -> anyhow::Result<String> {
+    if !SESSION_EPOCH.is_current(session_id) { anyhow::bail!("Speech recognition cancelled"); }
+    if session.is_none() { *session = Some(decoder.start()?); }
+    session.as_mut().unwrap().transcribe(samples, || SESSION_EPOCH.is_current(session_id))
+}
+
+fn append_alternative(transcript: &mut String, tail: &mut Option<String>, text: &str) {
+    if text.is_empty() {
+        *tail = None;
+        return;
+    }
+    let merged = dedupe_merge(tail.as_deref(), text);
+    // Exact two-word overlap can include function words at this fixed audio seam.
+    // Allow it only at the very start of the new window.
+    let overlap = if merged == text {
+        let previous = tail.as_deref().map(|tail| last_words(tail, 2));
+        let mut head = text.split_whitespace();
+        let matched = head.by_ref().take(2).collect::<Vec<_>>();
+        previous.filter(|previous| matched.len() == 2 && previous.split_whitespace().count() == 2
+            && previous.split_whitespace().zip(matched).all(|(a, b)| {
+                let a = norm_word(a);
+                !a.is_empty() && a == norm_word(b)
+            })).map(|_| head.collect::<Vec<_>>().join(" "))
+    } else { None };
+    stitch(transcript, overlap.as_deref().unwrap_or(&merged));
+    *tail = Some(last_words(transcript, 12));
+}
+
+fn publish_alternative_partial(text: &str, session_id: u64) {
+    if text.is_empty() || !LIVE_PREVIEW.load(Ordering::SeqCst) { return; }
+    let publish = with_app(|app| {
+        if !SESSION_EPOCH.is_current(session_id) || app.phase != SessionPhase::Recording { return false; }
+        app.transcript = Some(text.to_owned());
+        true
+    });
+    if publish { ffi::on_partial_transcript(text.to_owned(), session_id); }
 }
 
 fn final_chunk_start(length: usize, failed: bool, chunks: u64, last_end: usize, overlap: usize) -> usize {
@@ -993,6 +1133,17 @@ mod tests {
     }
 
     #[test]
+    fn alternative_overlap_deduplicates_function_words_only_at_a_shared_boundary() {
+        let mut text = "We checked again because the".to_string();
+        let mut tail = Some(text.clone());
+        append_alternative(&mut text, &mut tail, "Because the measurements changed.");
+        assert_eq!(text, "We checked again because the measurements changed.");
+        append_alternative(&mut text, &mut tail, "");
+        append_alternative(&mut text, &mut tail, "Measurements changed in the afternoon.");
+        assert!(text.ends_with("measurements changed. Measurements changed in the afternoon."));
+    }
+
+    #[test]
     fn last_words_keeps_n() {
         assert_eq!(last_words("a b c d e", 3), "c d e");
         assert_eq!(last_words("a b", 3), "a b");
@@ -1059,6 +1210,32 @@ mod tests {
     }
 }
 
+/// Schedule only completed windows and leave at most one queued alternative chunk.
+fn alternative_chunker(stop: mpsc::Receiver<()>, session_id: u64, decoder: alternative::Decoder) {
+    let mut cursor: usize = 0;
+    while let Err(mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(Duration::from_millis(100)) {
+        if !SESSION_EPOCH.is_current(session_id) { return; }
+        let scheduled = LAST_CHUNK_END.load(Ordering::SeqCst);
+        if ALTERNATIVE_DECODED_END.load(Ordering::SeqCst) < scheduled { continue; }
+        let end = cursor + alternative::CHUNK;
+        let range = alternative::range(cursor, end).expect("nonempty recording window");
+        let Some(samples) = audio::window_active(range) else { continue; };
+        cursor = end;
+        if inference::speech_filter::speech_window(&samples).is_none() { continue; }
+        with_app(|app| {
+            if !SESSION_EPOCH.is_current(session_id) || app.phase != SessionPhase::Recording { return; }
+            if CHUNK_FAILED.load(Ordering::SeqCst) { return; }
+            if let Some(tx) = INFERENCE_TX.get() {
+                let job = InferenceJob::TranscribeAlternative { samples, session_id, decoder: decoder.clone(), end: Some(end) };
+                if tx.send(job).is_ok() {
+                    LAST_CHUNK_END.store(end as u64, Ordering::SeqCst);
+                    CHUNKS_SENT.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        });
+    }
+}
+
 /// Chunker thread — every `chunk_seconds` of new audio, copies the last
 /// `chunk_seconds + overlap` window from the recording buffer and sends it
 /// to the inference worker as a non-final chunk.
@@ -1119,64 +1296,73 @@ fn chunker_thread(stop_rx: mpsc::Receiver<()>, chunk_seconds: u64, overlap_secon
     }
 }
 
-/// Polls LAST_ACTIVITY; sends Unload when the model has been idle too long.
-/// Contract: mic stop / cancel is NOT activity (cancel_recording deliberately
-/// does not bump), so toggling the mic never unloads — only 300 s (default)
-/// of no dictation unloads. Next use reloads via the TranscribeChunk path
-/// (engine.load() is a no-op when already resident).
-fn idle_watchdog(idle_seconds: u64) {
-    if idle_seconds == 0 {
-        tracing::info!("Idle watchdog disabled (idle_unload_seconds = 0)");
-        return;
-    }
-
-    tracing::info!(idle_seconds, "Idle watchdog started");
-
-    // Belt and braces with the initialize_core seed: the watchdog thread may
-    // start before/after the init store lands — seeding here too guarantees
-    // no first-tick false-unload regardless of thread scheduling.
-    LAST_ACTIVITY.store(now_secs(), Ordering::SeqCst);
-
-    loop {
-        thread::sleep(Duration::from_secs(10));
-
-        let idle_for = now_secs().saturating_sub(LAST_ACTIVITY.load(Ordering::SeqCst));
-        if idle_for > idle_seconds && with_app(|app| app.can_idle_unload()) {
-            tracing::info!(idle_for, "Model idle — unloading");
-            if let Some(tx) = INFERENCE_TX.get() {
-                let _ = tx.send(InferenceJob::Unload);
-            }
-            // Don't spam: reset the clock so we only unload again after another full idle period
-            LAST_ACTIVITY.store(now_secs(), Ordering::SeqCst);
-        }
+fn next_inference_job(rx: &mpsc::Receiver<InferenceJob>) -> Option<InferenceJob> {
+    let wait = if is_model_loaded() { with_app(|app| app.model_idle_wait()) } else { None };
+    match wait {
+        Some(wait) => match rx.recv_timeout(wait) {
+            Ok(job) => Some(job),
+            Err(mpsc::RecvTimeoutError::Timeout) => Some(InferenceJob::Unload { memory_pressure: false }),
+            Err(mpsc::RecvTimeoutError::Disconnected) => None,
+        },
+        None => rx.recv().ok(),
     }
 }
 
-fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+fn load_whisper(slot: &mut Option<inference::engine::InferenceEngine>) -> anyhow::Result<()> {
+    let engine = slot.get_or_insert_with(|| {
+        let path = MODEL_PATH.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        inference::engine::InferenceEngine::new(path.unwrap_or_default(), N_THREADS.load(Ordering::SeqCst) as i32)
+    });
+    engine.load()?;
+    MODEL_RESIDENT.store(true, Ordering::SeqCst);
+    Ok(())
 }
 
-fn bump_activity() {
-    LAST_ACTIVITY.store(now_secs(), Ordering::SeqCst);
+fn wake_idle_policy() {
+    if let Some(tx) = INFERENCE_TX.get() {
+        let _ = tx.send(InferenceJob::IdlePolicyChanged);
+    }
 }
 
-fn start_recording() -> bool {
+fn get_model_idle_timeout() -> u64 {
+    with_app(|app| app.config.model.idle_unload_seconds)
+}
+
+fn set_model_idle_timeout(seconds: u64) {
+    with_app(|app| app.config.model.idle_unload_seconds = config::clamp_idle_seconds(seconds));
+    wake_idle_policy();
+}
+
+fn start_recording() -> bool { begin_capture(None) }
+
+fn start_alternative_recording(model: String, executable: String, directory: String) -> bool {
+    begin_capture(Some(alternative::Decoder { model, executable: executable.into(), directory: directory.into() }))
+}
+
+fn alternative_for(session_id: u64) -> Option<alternative::Decoder> {
+    ALTERNATIVE.lock().unwrap_or_else(|p| p.into_inner()).as_ref()
+        .filter(|(generation, _)| *generation == session_id)
+        .map(|(_, decoder)| decoder.clone())
+}
+
+fn begin_capture(decoder: Option<alternative::Decoder>) -> bool {
     let Some(session_id) = with_app(|app| {
+        if decoder.is_some() && matches!(app.phase, SessionPhase::Idle | SessionPhase::Preparing | SessionPhase::Error) {
+            app.phase = SessionPhase::Ready;
+        }
         if let Err(e) = app.begin_recording() {
             let msg = format!("Failed to start recording: {}", e);
             app.set_error(msg.clone());
             notify_error(&msg);
             return None;
         }
+        app.note_activity();
         let session_id = SESSION_EPOCH.advance();
+        *ALTERNATIVE.lock().unwrap_or_else(|p| p.into_inner()) =
+            decoder.map(|decoder| (session_id, decoder));
         ffi::on_state_changed(phase_to_ffi(app.phase), model_to_ffi(app.model_state), session_id);
         Some(session_id)
     }) else { return false; };
-    bump_activity();
-
     let max_seconds = with_app(|app| app.config.audio.max_duration_seconds);
 
     CAPTURE_READY.store(false, Ordering::SeqCst);
@@ -1189,6 +1375,7 @@ fn start_recording() -> bool {
     CHUNKS_SENT.store(0, Ordering::SeqCst);
     CHUNK_FAILED.store(false, Ordering::SeqCst);
     LAST_CHUNK_END.store(0, Ordering::SeqCst);
+    ALTERNATIVE_DECODED_END.store(0, Ordering::SeqCst);
     if capture_sender().send(CaptureJob::Start { session_id, seconds: max_seconds }).is_err() {
         capture_failed(session_id, "Audio capture worker is unavailable. Restart Jarvis.".into());
         return false;
@@ -1217,6 +1404,7 @@ fn stop_recording() {
 fn finish_captured_audio(samples: Vec<f32>, session_id: u64) {
     if !with_app(|app| {
         if !SESSION_EPOCH.is_current(session_id) { return false; }
+        app.note_activity();
         CAPTURE_SAMPLES.store(samples.len() as u64, Ordering::Relaxed);
         app.recording_duration_ms = samples.len() as u64 * 1000 / 16000;
         *VERIFICATION_AUDIO.lock().unwrap_or_else(|p| p.into_inner()) =
@@ -1239,7 +1427,6 @@ fn finish_captured_audio(samples: Vec<f32>, session_id: u64) {
     }
 
     notify_state();
-    bump_activity();
 
     // Keep the full recording until the inference worker reaches this final
     // job. Earlier queued chunks can still fail AFTER the user presses Stop.
@@ -1247,7 +1434,11 @@ fn finish_captured_audio(samples: Vec<f32>, session_id: u64) {
     if let Some(tx) = INFERENCE_TX.get() {
         let publish = with_app(|_| {
             if !SESSION_EPOCH.is_current(session_id) { return false; }
-            let _ = tx.send(InferenceJob::TranscribeChunk { samples, is_final: true, session_id });
+            let job = match alternative_for(session_id) {
+                Some(decoder) => InferenceJob::TranscribeAlternative { samples, session_id, decoder, end: None },
+                None => InferenceJob::TranscribeChunk { samples, is_final: true, session_id },
+            };
+            let _ = tx.send(job);
             true
         });
         if !publish { tracing::debug!(session_id, "Dropped cancelled final audio"); }
@@ -1264,7 +1455,10 @@ fn finish_captured_audio(samples: Vec<f32>, session_id: u64) {
 /// returns the core to Ready. Used when Swift abandons an utterance
 /// (mic stop, mode toggle) and no transcript must ever arrive for it.
 fn cancel_recording() {
-    let session_id = with_app(|_| SESSION_EPOCH.advance());
+    let session_id = with_app(|_| {
+        *ALTERNATIVE.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        SESSION_EPOCH.advance()
+    });
     // 1. Stop the chunker — no more mid-recording jobs after this point.
     if let Some(stop_tx) = chunker_stop_tx_take() {
         let _ = stop_tx.send(());
@@ -1277,23 +1471,23 @@ fn cancel_recording() {
 
     // 3. Fresh session for the inference worker so already-queued chunks
     //    from the abandoned utterance can't stitch into the next one.
-    if let Some(tx) = INFERENCE_TX.get() {
-        let _ = tx.send(InferenceJob::ResetSession { session_id });
-    }
     CHUNKS_SENT.store(0, Ordering::SeqCst);
     CHUNK_FAILED.store(false, Ordering::SeqCst);
     LAST_CHUNK_END.store(0, Ordering::SeqCst);
+    ALTERNATIVE_DECODED_END.store(0, Ordering::SeqCst);
 
     // 4. Back to Ready (works from Recording AND Processing/Error —
     //    dismiss() unconditionally transitions to Ready).
-    //    NOTE: abandoning is NOT activity — no bump_activity() here, so a
-    //    mic stop never postpones the idle unload.
+    //    Abandoning adds no activity and must recheck the previous deadline.
     with_app(|app| {
         app.dismiss();
         if matches!(app.model_state, ModelState::NotInstalled | ModelState::Downloading | ModelState::Verifying) {
             app.phase = SessionPhase::Preparing;
         }
     });
+    if let Some(tx) = INFERENCE_TX.get() {
+        let _ = tx.send(InferenceJob::ResetSession { session_id });
+    }
     notify_state();
 }
 
@@ -1320,12 +1514,11 @@ fn is_model_loaded() -> bool {
 /// Memory-pressure relief only. Never cancels a recording or inference; the
 /// worker rechecks can_idle_unload before releasing its resident context.
 fn release_idle_model() -> bool {
-    if !INITIALIZED.load(Ordering::SeqCst) || !MODEL_RESIDENT.load(Ordering::SeqCst)
-        || now_secs().saturating_sub(LAST_ACTIVITY.load(Ordering::SeqCst)) < 15 {
+    if !INITIALIZED.load(Ordering::SeqCst) || !is_model_loaded() { return false; }
+    if !with_app(|app| app.can_idle_unload() && app.last_activity.elapsed() >= Duration::from_secs(15)) {
         return false;
     }
-    if !with_app(|app| app.can_idle_unload()) { return false; }
-    INFERENCE_TX.get().is_some_and(|tx| tx.send(InferenceJob::Unload).is_ok())
+    INFERENCE_TX.get().is_some_and(|tx| tx.send(InferenceJob::Unload { memory_pressure: true }).is_ok())
 }
 
 fn copy_to_clipboard() {
@@ -1511,7 +1704,7 @@ mod capture_lifecycle_tests {
         fn failure(&self) -> Option<String> { None }
         fn current_level(&self) -> f32 { 0.2 }
         fn sample_count(&self) -> usize { self.samples.len() }
-        fn at_limit(&self) -> bool { self.limit }
+        fn at_limit(&self, _: usize) -> bool { self.limit }
     }
     fn begin() -> u64 {
         with_app(|app| {
@@ -1617,3 +1810,6 @@ fn release_free_pages() {
 
 #[cfg(not(target_os = "macos"))]
 fn release_free_pages() {}
+
+#[cfg(test)]
+mod speech_benchmark;

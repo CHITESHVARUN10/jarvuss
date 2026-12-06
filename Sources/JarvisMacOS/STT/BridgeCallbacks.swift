@@ -84,6 +84,7 @@ func on_transcript_ready(text: RustString, session_id: UInt64) {
             // can go stale if a previous run ended without a reset — that
             // staleness was the ⌘⇧D-executes-commands bug).
             let actionMode = STTRouter.shared.owner == .action
+            controller.recordSpeechTrial(t, isAction: actionMode)
             NSLog("[Jarvis][STT] transcript route=\(actionMode ? "action" : "pill") chars=\(pillText.count)")
             let speechSecs = get_recorded_seconds()
             StatsRecorder.shared.recordDictation(speechSecs: speechSecs, chars: pillText.count)

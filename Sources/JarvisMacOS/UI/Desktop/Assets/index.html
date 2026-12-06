@@ -113,8 +113,12 @@
 
       <div class="sidebar-footer">
         <div class="engine-chip">
-          <span>Speech</span>
-          <strong>Whisper Turbo</strong>
+          <span>Shortcuts</span>
+          <strong id="speechBadgeModel">Whisper Turbo</strong>
+        </div>
+        <div class="engine-chip hidden" id="liveSpeechBadge">
+          <span>Live speech</span>
+          <strong id="liveSpeechBadgeModel"></strong>
         </div>
         <div class="engine-chip">
           <span>Intent</span>
@@ -307,22 +311,36 @@
                 </div>
                 <select class="select" id="speechEngine" aria-label="Live speech engine">
                   <option value="apple">Apple · on device</option>
-                  <option value="whisper">Whisper Turbo · local</option>
+                  <option value="whisper">Whisper Turbo</option>
+                  <option value="moonshine" disabled>Moonshine v2 Medium</option>
                 </select>
               </div>
               <div class="row">
                 <div class="row-info">
-                  <span class="row-title">Language</span>
-                  <span class="row-desc">BCP-47 locale, e.g. en-IN, en-US, or en-GB.</span>
+                  <span class="row-title">Apple Speech language</span>
+                  <span class="row-desc">Use a locale such as en-IN, en-US, or en-GB.</span>
                 </div>
                 <input type="text" class="input mono" value="en-IN" style="width:96px; text-align:right;" id="speechLanguage" aria-label="Recognition language" />
               </div>
               <div class="row">
                 <div class="row-info">
-                  <span class="row-title">Shortcut dictation</span>
-                  <span class="row-desc">Speech recognition runs locally on this Mac.</span>
+                  <span class="row-title">Shortcut speech model</span>
+                  <span class="row-desc">Used for both ⌘⇧A commands and ⌘⇧D dictation. Install alternatives in Settings → Setup.</span>
                 </div>
-                <span class="row-meta">Whisper Turbo</span>
+                <select class="select" id="shortcutSpeechEngine" aria-label="Shortcut speech model">
+                  <option value="whisper">Whisper Turbo</option>
+                  <option value="moonshine" disabled>Moonshine v2 Medium</option>
+                  <option value="speedasr" disabled>SpeedASR v1</option>
+                  <option value="fluid" disabled>Fluid Speech Pro</option>
+                </select>
+              </div>
+              <div class="row">
+                <div class="row-info">
+                  <label class="row-title" for="modelIdleMinutes">Whisper idle timeout (min)</label>
+                  <span class="row-desc" id="modelIdleDetails">Free Whisper memory after inactivity. Enter 0 to keep it loaded.</span>
+                </div>
+                <input class="input" id="modelIdleMinutes" type="number" min="0" max="1440" step="1" value="15"
+                       aria-describedby="modelIdleDetails">
               </div>
             </div>
 
@@ -738,7 +756,7 @@
                 <span class="status-badge" id="setupReady">Checking…</span>
               </div>
               <div class="progress-track" style="margin:10px 0 8px;"><div class="progress-fill" id="setupProgress" style="width:0%;"></div></div>
-              <span class="row-desc">Microphone, accessibility, and the speech model are the only required steps.</span>
+              <span class="row-desc">Set up microphone access, text insertion, and your shortcut speech model.</span>
             </div>
 
             <div class="section-label">Setup Checklist</div>
@@ -758,6 +776,8 @@
               <div class="row"><div class="row-info"><span class="row-title">Local helper</span><span class="row-desc">For voice authentication and native integrations.</span></div><button class="btn btn-sm" id="setup-helper" onclick="native('setupDetails', {topic:'helper'})">Details</button></div>
               <div class="row"><div class="row-info"><span class="row-title">Spotify</span><span class="row-desc">For voice-controlled music playback.</span></div><button class="btn btn-sm" id="setup-spotify" onclick="native('setupDetails', {topic:'spotify'})">Details</button></div>
             </div>
+            <div class="section-label">Optional speech models</div>
+            <div class="group-card" id="setupSpeechModels"></div>
           </div>
 
           <!-- ABOUT TAB -->

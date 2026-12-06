@@ -53,11 +53,26 @@ before tap delivery. Partial results replace overlapping hypotheses. A pause
 one command handoff. Continuous speech is bounded at 45 seconds; failed or
 stuck sessions produce an error rather than partial command execution.
 
-Voice & speech → Recognition selects Apple/Whisper and the locale; restart listening
-to apply it. The Whisper fallback keeps its existing VAD path. Shortcut
-recordings continue through Rust/Whisper, with `STTRouter` owning their separate
-dictation/action roles. A modal shortcut cancels any live Apple session first.
-No Moonshine runtime or weights were installed.
+Voice & Speech → Recognition has independent live and shortcut model settings. Restart
+live listening to switch between Apple Speech, Whisper Turbo and Moonshine v2
+Medium. Moonshine uses the existing mic tap and pre-roll, with a local streaming
+helper for partials and finalization. The Whisper option uses its VAD path.
+
+Both shortcuts share one model setting. Rust owns microphone capture, silence
+detection and recording generations for all four shortcut models. Whisper
+uses six-second chunks and can preload once the capture contains speech. The
+inference worker schedules its idle release using a monotonic deadline.
+The idle timeout defaults to 15 minutes and can be changed under Voice & Speech
+→ Recognition. Moonshine, SpeedASR and
+Fluid Speech Pro start decoding during recording at 20 seconds of new audio,
+with one second of lookback on subsequent chunks. The helper starts loading as
+capture begins, keeps the model between chunks, and releases it after Stop.
+Jarvis merges overlapping text and decodes the remaining audio at Stop.
+Their PCM travels over private pipes. Cancellation invalidates the recording
+generation and stops the external decoder. The final transcript still enters
+the existing `STTRouter` path for formatting or voice verification and command
+execution. Setup downloads and verifies model files locally. Installers can
+also include the same pinned weights.
 
 Rules formatting is the dictation default. Optional AI formatting is explicitly
 enabled in System and passes the existing lexical preservation guard. Model

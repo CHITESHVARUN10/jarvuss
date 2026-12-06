@@ -343,6 +343,7 @@ final class AppState: ObservableObject {
                 guard let self, self.isLiveListening, !self.isStoppingMicrophone else { return }
                 self.appendLog("[Speech][Whisper] FINAL: '\(text)'")
                 let trace = WhisperCommandListener.shared.takeTrace(for: text)
+                CommandTestHarness.shared.finishSpeechTrial(mode: "live", model: "whisper", transcript: text)
                 PipelineTrace.$current.withValue(trace) { self.handleTranscript(text, isFinal: true) }
             }
         }
@@ -373,14 +374,19 @@ final class AppState: ObservableObject {
         AppleStreamingRecognizer.shared.onFinal = { [weak self] text, trace in
             guard let self, self.isLiveListening, !self.isStoppingMicrophone,
                   !STTRouter.shared.pillSuppressesCommandVAD else { return }
+            CommandTestHarness.shared.finishSpeechTrial(mode: "live", model: self.activeLiveSpeechModel.rawValue, transcript: text)
             PipelineTrace.$current.withValue(trace) { self.handleTranscript(text, isFinal: true) }
         }
         AppleStreamingRecognizer.shared.onError = { [weak self] message in
             guard let self else { return }
+            CommandTestHarness.shared.finishSpeechTrial(mode: "live", model: self.activeLiveSpeechModel.rawValue, error: message)
             self.stopMicrophone(cancelPill: false)
-            self.appendLog("[Speech][Apple] \(message)")
+            self.appendLog("[Speech][\(self.activeLiveSpeechModel.rawValue)] \(message)")
             self.microphoneError = message
         }
+        MoonshineStreamingRecognizer.shared.onPartial = AppleStreamingRecognizer.shared.onPartial
+        MoonshineStreamingRecognizer.shared.onFinal = AppleStreamingRecognizer.shared.onFinal
+        MoonshineStreamingRecognizer.shared.onError = AppleStreamingRecognizer.shared.onError
         // Wire TTS echo suppression: track every text we speak so the mic
         // ignores transcripts that mirror our own output.
         // Also set isTTSSpeaking flag to block all command processing during speech.
@@ -674,13 +680,20 @@ final class AppState: ObservableObject {
             resetVoicePipelineState()
             WhisperCommandListener.shared.reset()
             AppleStreamingRecognizer.shared.cancel()
+            MoonshineStreamingRecognizer.shared.stop()
             micManager.stopListening()
 
-            if presentsUI && AppleStreamingRecognizer.preferred {
+            activeLiveSpeechModel = presentsUI ? LiveSpeechModel.selected : .whisper
+            switch activeLiveSpeechModel {
+            case .apple:
                 appendLog("Preparing Apple on-device speech…")
                 try await AppleStreamingRecognizer.shared.prepare()
-                guard microphoneSessionID == sessionID, !Task.isCancelled else { return }
+            case .moonshine:
+                appendLog("Preparing Moonshine v2 Medium…")
+                try await MoonshineStreamingRecognizer.shared.prepare()
+            case .whisper: break
             }
+            guard microphoneSessionID == sessionID, !Task.isCancelled else { return }
 
             try await micManager.startListeningWithPermission(
                 onLevelUpdate: { [weak self] level in
@@ -694,7 +707,7 @@ final class AppState: ObservableObject {
                     // Acoustic wake-word engine (inert without SDK + key):
                     // tap-thread ingest, internally locked.
                     WakeWordDetector.shared.ingest(buffer: buffer)
-                    AppleSpeechAudioBridge.shared.ingest(buffer)
+                    LiveSpeechAudioBridge.shared.ingest(buffer)
                 }
             )
 
@@ -717,7 +730,7 @@ final class AppState: ObservableObject {
 
             micActive = true
             assistantState = .listening
-            appendLog(AppleStreamingRecognizer.preferred ? "Microphone + Apple on-device streaming speech started." : "Microphone + Whisper recognizer started.")
+            appendLog("Microphone started with \(activeLiveSpeechModel.rawValue) recognition.")
             // Surface the auto-paste grant in the app's own log: a stale
             // grant (toggle ON, binary replaced by a rebuild) reads as
             // "paste does nothing" with no other clue.
@@ -726,6 +739,7 @@ final class AppState: ObservableObject {
                 : "[AX] Auto-paste permission: MISSING — dictation will copy instead. Remove + re-add Jarvis in Privacy & Security → Accessibility.")
         } catch {
             guard microphoneSessionID == sessionID else { return }
+            MoonshineStreamingRecognizer.shared.stop()
             micManager.stopListening()
             micActive = false
             micTransientAutoStart = false
@@ -750,6 +764,7 @@ final class AppState: ObservableObject {
         pendingWakeWordDetected = false
         WhisperCommandListener.shared.reset()
         AppleStreamingRecognizer.shared.cancel()
+        MoonshineStreamingRecognizer.shared.stop()
         micManager.stopListening()
         micActive = false
         if enrollmentActive { stopEnrollment() }
@@ -767,6 +782,8 @@ final class AppState: ObservableObject {
     /// True when the USER has listening on — not when a one-shot hotkey pill
     /// (⌘⇧D / ⌘⇧A) borrowed the mic for its recording. The main-window orb
     /// and stage text key off this, so a pill never lights up the live UI.
+    private(set) var activeLiveSpeechModel: LiveSpeechModel = .apple
+
     var isLiveListening: Bool { micActive && !micTransientAutoStart }
 
     /// Called by the hotkey path right before it starts the mic for a pill.
@@ -1222,7 +1239,7 @@ final class AppState: ObservableObject {
 
         let now = Date()
 
-        if AppleStreamingRecognizer.preferred, AppleStreamingRecognizer.shared.available {
+        if activeLiveSpeechModel != .whisper {
             let voice = smoothedAudioLevelDB > (previousVoiceDetected ? voiceContinueThresholdDB : voiceStartThresholdDB)
             if voice {
                 lastVoiceTimestamp = now
@@ -1230,17 +1247,20 @@ final class AppState: ObservableObject {
                     previousVoiceDetected = true; recordingStartedAt = now
                     assistantState = .recording
                 }
-                AppleStreamingRecognizer.shared.begin()
+                if activeLiveSpeechModel == .moonshine { MoonshineStreamingRecognizer.shared.begin() }
+                else { AppleStreamingRecognizer.shared.begin() }
             } else if previousVoiceDetected, now.timeIntervalSince(lastVoiceTimestamp) >= 0.65 {
                 previousVoiceDetected = false
-                AppleStreamingRecognizer.shared.end()
+                if activeLiveSpeechModel == .moonshine { MoonshineStreamingRecognizer.shared.end() }
+                else { AppleStreamingRecognizer.shared.end() }
                 if assistantState != .executing { assistantState = .listening }
             }
             // Streaming sessions retain context during uninterrupted speech.
             // A bounded 45-second segment avoids an unlimited command buffer.
             if previousVoiceDetected, now.timeIntervalSince(recordingStartedAt) >= 45 {
                 previousVoiceDetected = false
-                AppleStreamingRecognizer.shared.end()
+                if activeLiveSpeechModel == .moonshine { MoonshineStreamingRecognizer.shared.end() }
+                else { AppleStreamingRecognizer.shared.end() }
             }
             return
         }

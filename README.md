@@ -34,6 +34,30 @@ Spotify uses the native desktop app; no Spotify API key or OAuth setup is needed
 Ollama handles optional local language-model requests. PostgreSQL provides
 configured activity storage. No Jarvis account is required.
 
+## Speech models
+
+Install alternatives under **Settings → Setup → Optional speech models**.
+Under **Voice & Speech → Recognition**, choose a **Shortcut speech model** for both
+**⌘⇧A** and **⌘⇧D**, and choose **Live speech** separately. Restart live
+listening after changing its model. Set **Whisper idle timeout** on the same
+screen to release the loaded model after 15 minutes by default. Enter 0 to
+disable timed unloading. The three alternatives release memory at the end of
+each shortcut recording.
+
+| Model | Shortcuts | Live listening |
+| --- | --- | --- |
+| Whisper Large v3 Turbo | Yes, default | Yes |
+| Moonshine v2 Medium | Yes | Yes |
+| SpeedASR v1 65M | Yes | |
+| Fluid Speech Pro | Yes | |
+| Apple Speech | | Yes, default |
+
+Moonshine and SpeedASR use English. Fluid Speech Pro by FluidVoice uses a
+multilingual ONNX model. The alternatives run locally on Apple silicon.
+The shortcut alternatives transcribe long recordings in 20-second chunks
+with one second of overlap. They can show partial text while recording.
+Moonshine also provides partial transcripts during live listening.
+
 ## Build
 
 Development requires Xcode with a matching macOS SDK, Rust, CMake, and
@@ -45,6 +69,10 @@ to run the packaged app.
 ```
 
 This builds, signs, installs, and opens `/Applications/Jarvis.app`.
+Pass `--speech-models=all` to bundle the three alternatives, or pass a
+comma-separated list such as `--speech-models=moonshine,fluid`.
+Together the optional weights add about 1.4 GB.
+
 For a UI refresh using existing native speech components:
 
 ```zsh
@@ -70,4 +98,6 @@ swift test --build-system native
 
 The app also provides **Settings → About → Command testing** for repeatable
 intent, planning, execution, and dictation checks. Execution mode performs real
-actions; planning and intent modes do not.
+actions. Planning and intent modes are read-only. Open **Speech model
+comparison** in the runner to read the same passages into each model, inspect
+raw transcripts, and export word errors and shortcut transcription timings.

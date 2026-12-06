@@ -105,6 +105,7 @@ final class STTRouter {
     func claimForPill() -> Bool {
         guard owner == .none else { return false }
         AppleStreamingRecognizer.shared.cancel()
+        MoonshineStreamingRecognizer.shared.cancelSegment()
         owner = .pill
         return true
     }
@@ -128,6 +129,7 @@ final class STTRouter {
     func claimForAction() -> Bool {
         guard owner == .none else { return false }
         AppleStreamingRecognizer.shared.cancel()
+        MoonshineStreamingRecognizer.shared.cancelSegment()
         owner = .action
         return true
     }

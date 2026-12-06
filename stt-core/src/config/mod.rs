@@ -5,7 +5,7 @@
 //! - `JARVIS_STT_MODEL_DIR` — model directory
 //! - `JARVIS_STT_IDLE_SECONDS` — idle unload timeout
 //!
-//! Model lifecycle contract (see lib.rs idle_watchdog):
+//! Model lifecycle contract:
 //! mic stop / cancel NEVER unloads — only `idle_unload_seconds` of no
 //! dictation activity unloads; the next use reloads transparently.
 //!
@@ -16,6 +16,9 @@ use serde::{Deserialize, Serialize};
 
 /// User preference: 1 minute through 1 hour; default 5 minutes.
 pub fn clamp_recording_seconds(seconds: u64) -> u64 { seconds.clamp(60, 3600) }
+
+/// Zero keeps the model resident. Bound overrides to a full day.
+pub fn clamp_idle_seconds(seconds: u64) -> u64 { seconds.min(24 * 60 * 60) }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -69,7 +72,7 @@ impl AppConfig {
         if let Ok(secs) = std::env::var("JARVIS_STT_IDLE_SECONDS") {
             if let Ok(parsed) = secs.trim().parse::<u64>() {
                 tracing::info!(parsed, "Overriding STT idle unload timeout from JARVIS_STT_IDLE_SECONDS");
-                cfg.model.idle_unload_seconds = parsed;
+                cfg.model.idle_unload_seconds = clamp_idle_seconds(parsed);
             }
         }
         cfg
@@ -93,9 +96,9 @@ impl AppConfig {
                 directory: Self::default_model_dir(),
                 filename: "ggml-large-v3-turbo.bin".into(),
                 auto_download: true,
-                // 5 min of no dictation activity → unload from RAM.
+                // 15 min of no dictation activity → unload from RAM.
                 // Mic stop / cancel never unloads (see cancel_recording).
-                idle_unload_seconds: 300,
+                idle_unload_seconds: 900,
             },
             audio: AudioSection {
                 sample_rate: 16000,

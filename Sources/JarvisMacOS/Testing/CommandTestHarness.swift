@@ -7,6 +7,18 @@ final class CommandTestHarness: ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var message = "Test mode is off."
     @Published private(set) var runs: [CommandTestRun] = []
+    struct SpeechTrial: Codable {
+        let id: UUID
+        let mode: String
+        let reference: String
+        var model: String?
+        var transcript: String?
+        var processingMs: Int?
+        var error: String?
+    }
+
+    private(set) var armedSpeechTrial: SpeechTrial?
+    private(set) var speechTrials: [SpeechTrial] = []
     private(set) var port: UInt16 = 0
     private(set) var token = ""
     private weak var app: AppState?
@@ -55,10 +67,34 @@ final class CommandTestHarness: ObservableObject {
     }
     func stop() {
         cancelActive()
+        armedSpeechTrial = nil
+        speechTrials.removeAll()
         server?.stop(); server = nil
         isRunning = false; port = 0; token = ""
         try? FileManager.default.removeItem(at: sessionURL)
         message = "Test mode is off."
+    }
+
+    func armSpeechTrial(mode: String, reference: String) throws {
+        guard isRunning, armedSpeechTrial == nil else { throw TestError("Cancel the current speech trial before arming another.") }
+        guard ["dictation", "command", "live"].contains(mode),
+              !reference.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              reference.utf8.count <= 2048 else { throw TestError("Choose a speech mode and a reference of up to 2,048 bytes.") }
+        armedSpeechTrial = SpeechTrial(id: UUID(), mode: mode, reference: reference)
+    }
+
+    func cancelSpeechTrial() { armedSpeechTrial = nil }
+
+    func finishSpeechTrial(mode: String, model: String, transcript: String? = nil,
+                           processingMs: Int? = nil, error: String? = nil) {
+        guard var trial = armedSpeechTrial, trial.mode == mode else { return }
+        armedSpeechTrial = nil
+        trial.model = model
+        trial.transcript = transcript.map { String($0.prefix(16_000)) }
+        trial.processingMs = processingMs
+        trial.error = error
+        speechTrials.append(trial)
+        if speechTrials.count > 100 { speechTrials.removeFirst() }
     }
 
     func submit(command: String, mode: String) throws -> CommandTestRun {

@@ -120,8 +120,18 @@ const toggles = {
 for (const [id, key] of Object.entries(toggles)) {
     byId(id).onchange = event => native('setting', {key, value: event.target.checked});
 }
-for (const [id, key] of Object.entries({speechEngine:'engine', speechLanguage:'locale', recordLimit:'recordLimit', resultDuration:'resultDuration'})) {
-    byId(id).onchange = event => native('setting', {key, value: event.target.value});
+const speechControls = {
+    speechEngine: 'engine', shortcutSpeechEngine: 'shortcutEngine', speechLanguage: 'locale',
+    modelIdleMinutes: 'modelIdle', recordLimit: 'recordLimit', resultDuration: 'resultDuration'
+};
+for (const [id, key] of Object.entries(speechControls)) {
+    byId(id).onchange = ({target}) => {
+        if (key === 'modelIdle' && (!target.value || !target.validity.valid)) {
+            target.value = currentState?.preferences.modelIdle ?? 15;
+            return;
+        }
+        native('setting', {key, value: target.value});
+    };
 }
 for (const [id, key] of Object.entries({
     orbStyleSelect:'orb', animateOrbToggle:'motion', textScaleSelect:'scale', glassOpacitySlider:'glass', borderContrastSlider:'contrast'
@@ -301,6 +311,50 @@ function closeSettingsSub() {
     byId('settingsGeneralSub').classList.add('hidden');
 }
 let currentState;
+function drawSpeechModels(models) {
+    for (const model of models) {
+        for (const select of ['speechEngine', 'shortcutSpeechEngine']) {
+            const option = byId(select).querySelector(`option[value="${model.id}"]`);
+            if (option) option.disabled = !model.installed;
+        }
+
+        const rowId = `speech-model-${model.id}`;
+        let row = byId(rowId);
+        if (!row) {
+            row = document.createElement('div');
+            row.id = rowId;
+            row.className = 'row';
+            const info = document.createElement('div');
+            info.className = 'row-info';
+            const title = document.createElement('span');
+            title.className = 'row-title';
+            title.textContent = model.name;
+            const detail = document.createElement('span');
+            detail.className = 'row-desc';
+            detail.textContent = `${model.detail} · ${model.source}`;
+            const status = document.createElement('span');
+            status.className = 'row-desc';
+            status.setAttribute('role', 'status');
+            info.append(title, detail, status);
+            const button = document.createElement('button');
+            button.className = 'btn btn-sm';
+            button.type = 'button';
+            row.append(info, button);
+            byId('setupSpeechModels').append(row);
+        }
+        const status = row.querySelector('[role="status"]');
+        const message = model.installed && !model.busy ? '' : model.status;
+        if (status.textContent !== message) status.textContent = message;
+        status.hidden = !message;
+        const button = row.querySelector('button');
+        const label = model.busy ? 'Cancel' : model.installed ? 'Installed' : 'Install';
+        if (button.textContent !== label) button.textContent = label;
+        button.setAttribute('aria-label', `${label} ${model.name}`);
+        button.disabled = !model.busy && (!model.available || model.installed);
+        button.onclick = () => native(model.busy ? 'cancelSpeechModel' : 'installSpeechModel', {id: model.id});
+    }
+}
+
 function renderSettingsSub() {
     if (!currentState || !settingsGroup) return;
     const target = byId('settingsSubContent');
@@ -448,8 +502,13 @@ function updateDesktop(state) {
     byId('presenceWave').classList.toggle('active', assistant.live);
     byId('micStatusDot').classList.toggle('standby', !assistant.live && !assistant.mic);
     drawText('micStatusText', assistant.footer);
+    const engineName = (select, id) => Array.from(byId(select).options)
+        .find(option => option.value === id)?.textContent || '—';
+    drawText('speechBadgeModel', engineName('shortcutSpeechEngine', preferences.shortcutEngine));
+    byId('liveSpeechBadge').classList.toggle('hidden', !assistant.live);
+    if (assistant.live) drawText('liveSpeechBadgeModel', engineName('speechEngine', assistant.liveEngine));
     for (const [id, key] of Object.entries(toggles)) byId(id).checked = preferences[key];
-    for (const [id, key] of Object.entries({speechEngine:'engine', speechLanguage:'locale', recordLimit:'recordLimit', resultDuration:'resultDuration'})) controlValue(id, preferences[key]);
+    for (const [id, key] of Object.entries(speechControls)) controlValue(id, preferences[key]);
     byId('simThreshSlider').value = voice.threshold;
     drawText('simThreshVal', voice.threshold.toFixed(2));
     paintRange(byId('simThreshSlider'));
@@ -517,6 +576,7 @@ function updateDesktop(state) {
     byId('stopRunnerBtn').classList.toggle('hidden', !state.testRunning);
     drawText('setupIntentBtn', model.downloading ? `Downloading · ${model.progress}%` : model.installed ? 'Update' : 'Download');
     for (const topic of ['microphone', 'accessibility', 'whisper', 'postgres', 'helper', 'spotify', 'ollama']) drawText('setup-' + topic, setup[topic]);
+    drawSpeechModels(setup.speechModels || []);
     const progress = setup.essentials;
     drawText('setupTitle', progress === 3 ? 'Your essentials are ready' : 'Set up Jarvis');
     drawText('setupReady', progress === 3 ? '✓ Ready to dictate' : `${progress} of 3 ready`);
