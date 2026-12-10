@@ -4,14 +4,7 @@ import Combine
 @MainActor
 final class IntentModelSetup: ObservableObject {
     static let shared = IntentModelSetup(runtimeStatus: {
-        if NativeIntentRuntime.enabled { return await NativeIntentRuntime.updateWarning() }
-        guard await BackendServiceManager.isBackendResponding() else { return nil }
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:8000/intent_model/status")!)
-        request.timeoutInterval = 2
-        guard let (data, response) = try? await BackendAccess.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return object["update_error"] as? String
+        await NativeIntentRuntime.updateWarning()
     })
     @Published private(set) var installedVersion: String?
     @Published private(set) var latestVersion: String?

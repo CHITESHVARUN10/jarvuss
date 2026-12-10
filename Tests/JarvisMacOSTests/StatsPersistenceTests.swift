@@ -101,7 +101,7 @@ final class StatsPersistenceTests: XCTestCase {
         let recorder = StatsRecorder(buffer: store, retryInterval: 0)
         let upload = StatsUpload()
         let started = expectation(description: "first batch uploading")
-        recorder.onFlush = { await upload.accept($0, started: started) }
+        recorder.onFlush = { await upload.accept($0[0], started: started) }
         recorder.recordCommand(success: true)
         recorder.flush()
         await fulfillment(of: [started], timeout: 1)
@@ -140,12 +140,5 @@ final class StatsPersistenceTests: XCTestCase {
         XCTAssertEqual(recorder.bufferedDays().first?.commandsRun, 1)
     }
 
-    func testDatabaseRetryUsesSameBatchIDAndAtomicAcceptance() {
-        let batch = StatsBatch(bucket: DayBucket(day: "2026-10-15"))
-        let sql = DBManager.dailyStatsSQL
-        XCTAssertEqual(DBManager.dailyStatsBindings(batch).first!, batch.id.uuidString)
-        XCTAssertTrue(sql.contains("$1::uuid"))
-        XCTAssertTrue(sql.contains("ON CONFLICT (id) DO NOTHING RETURNING id"))
-        XCTAssertTrue(sql.contains("FROM accepted"))
-    }
+
 }

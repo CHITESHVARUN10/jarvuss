@@ -30,6 +30,43 @@ pub fn polish_preserves_content(reference: String, candidate: String, directive:
     tokens(&expected) == tokens(&actual)
 }
 
+/// Apply only casing and punctuation changes to the original dictated words.
+#[uniffi::export]
+pub fn apply_dictation_punctuation(proposal: String, original: String) -> Option<String> {
+    apply_punctuation(&proposal, &original)
+}
+
+pub(crate) fn apply_punctuation(proposal: &str, original: &str) -> Option<String> {
+    fn split_mark(word: &str) -> (&str, &str) {
+        let base = word.trim_end_matches(['.', ',', '?', '!', ':', ';']);
+        (base, &word[base.len()..])
+    }
+
+    let mut expected = original.split_whitespace();
+    let mut offered = proposal.split_whitespace();
+    let mut output = String::with_capacity(original.len());
+    for word in &mut expected {
+        let (base, original_suffix) = split_mark(word);
+        let (candidate, suggested_suffix) = split_mark(offered.next()?);
+        if base.is_empty() || !base.to_lowercase().nfc().eq(candidate.to_lowercase().nfc()) { return None; }
+        if !output.is_empty() { output.push(' '); }
+        let plain = base.chars().all(char::is_alphabetic);
+        if plain && !base.chars().any(char::is_uppercase) && candidate.starts_with(char::is_uppercase) {
+            let mut chars = base.chars();
+            output.extend(chars.next()?.to_uppercase());
+            output.push_str(chars.as_str());
+        } else {
+            output.push_str(base);
+        }
+        if !original_suffix.is_empty() {
+            output.push_str(original_suffix);
+        } else if plain && suggested_suffix.len() == 1 {
+            output.push_str(suggested_suffix);
+        }
+    }
+    (!output.is_empty() && offered.next().is_none()).then_some(output)
+}
+
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FormattedTranscript {
     pub text: String,

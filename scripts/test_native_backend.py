@@ -41,9 +41,6 @@ class NativeBackendTests(unittest.TestCase):
             + header.encode() + struct.pack("<" + "f" * (63 * 256), *([0.1] * (63 * 256))))
         for path in (ROOT / "backend").glob("*.py"):
             shutil.copy2(path, cls.backend / path.name)
-        # Share dependencies read-only; all mutable data stays in the temp root.
-        venv = ROOT / ".build/Jarvis.app/Contents/Resources/backend/venv"
-        (cls.backend / "venv").symlink_to(venv, target_is_directory=True)
         native = cls.root / "native"
         native.mkdir()
         (native / "voice").symlink_to(VOICE_ASSETS, target_is_directory=True)
@@ -69,8 +66,7 @@ class NativeBackendTests(unittest.TestCase):
         env = {"PATH": os.environ["PATH"], "HOME": str(Path.home()),
                "JARVIS_DATA_DIR": str(cls.data), "JARVIS_BACKEND_PORT": "0",
                "JARVIS_CREDENTIAL_SOCKET": str(cls.root / "broker.sock"),
-               "JARVIS_CREDENTIAL_TOKEN": "synthetic-broker-token",
-               "PYTHONDONTWRITEBYTECODE": "1"}
+               "JARVIS_CREDENTIAL_TOKEN": "synthetic-broker-token"}
         cls.log = (cls.root / "helper.log").open("w+")
         cls.process = subprocess.Popen([str(ROOT / "rust-core/target/release/jarvis-backend"),
                                         "--backend-dir", str(cls.backend)], env=env,
@@ -103,6 +99,7 @@ class NativeBackendTests(unittest.TestCase):
         self.assertTrue((self.backend / "embeddings.npy").exists())
         self.assertFalse((self.data / "embeddings.npy").exists())
         self.assertEqual(self.request("GET", "/stats"), (200, {"enrolled_count": 0}))
+        self.assertEqual(self.request("POST", "/voice/warmup"), (200, {"ready": False}))
 
     def request(self, method, path, payload=None, authenticated=True, content_type="application/json"):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
@@ -119,7 +116,7 @@ class NativeBackendTests(unittest.TestCase):
     def test_unauthenticated_requests_cannot_read_or_mutate(self):
         for method, path in [("GET", "/health"), ("GET", "/spotify/token"),
                              ("POST", "/postgres/credentials"), ("POST", "/reset"),
-                             ("POST", "/parse_intent")]:
+                             ("POST", "/parse_intent"), ("POST", "/voice/warmup")]:
             self.assertEqual(self.request(method, path, {}, False)[0], 401)
 
     def test_health_runs_without_python_worker(self):
@@ -184,6 +181,7 @@ class NativeBackendTests(unittest.TestCase):
             connection.close()
             return status, result
         try:
+            self.assertEqual(self.request("POST", "/voice/warmup"), (200, {"ready": True}))
             status, result = audio_request("verify", "daniel-normal.wav")
             self.assertEqual(status, 200, result)
             self.assertEqual(result["confidence"], comparison["reference"]["confidence"])

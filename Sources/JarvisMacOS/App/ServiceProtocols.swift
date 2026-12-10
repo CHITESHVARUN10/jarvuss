@@ -39,11 +39,16 @@ extension ActionPlanner: ActionPlanning {}
 
 /// Voiceprint enroll / verify / reset / stats. Production: VoiceAuthClient.
 protocol SpeakerVerifying {
+    func warmUp() async
     func enroll(audio: VoiceAudioSample) async throws -> Int
     func verify(audio: VoiceAudioSample) async throws -> Double
     func verifyDetailed(audio: VoiceAudioSample) async throws -> VoiceVerificationResult
     func reset() async throws
     func enrolledCount() async throws -> Int
+}
+
+extension SpeakerVerifying {
+    func warmUp() async {}
 }
 
 extension VoiceAuthClient: SpeakerVerifying {}
@@ -105,7 +110,7 @@ protocol EventLogging: AnyObject {
         executionResult: String?,
         metadata: [String: String]?
     )
-    func upsertDailyStats(_ batch: StatsBatch) async -> Bool
+    func upsertDailyStats(_ batches: [StatsBatch]) async -> Bool
     func fetchDailyStats(sinceDays: Int) async -> [DayBucket]
     func hasEnrollmentCompletionEvent() async -> Bool
 }

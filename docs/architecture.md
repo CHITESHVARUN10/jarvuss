@@ -10,11 +10,11 @@ Apple speech asset installation and service startup.
 
 ## Commands and inference
 
-`ActionPlanner` coordinates asynchronous model calls. Its policy helpers and
-`FastPathRouter` are adapters to Rust, including post-model fallback selection
-and Ollama response parsing. Both former routing modes use this policy. Swift
-presentation enums adapt the generated Rust actions; an unadaptable action
-rejects the entire plan instead of dropping individual steps.
+`ActionPlanner` coordinates asynchronous model calls. One Rust call prepares
+each plan by applying safety policy, preserving literal arguments and routing
+explicit commands. Rust also selects post-model fallbacks and parses Ollama
+plans. Swift adapts the generated actions and rejects a plan if any step
+cannot be adapted.
 
 Native parsing precedes model admission for explicit commands. The learned
 mapper re-parses supported families and obtains names from original clauses.
@@ -37,10 +37,8 @@ total memory.
 
 `MemoryGuard` observes both app footprint and system memory-pressure signals.
 Before its existing hard backstop, it suppresses optional work and requests
-unloading idle intent and Whisper contexts. Active capture/inference is not
-unloaded. Voice inference already runs in a bounded, separate Rust helper.
-Additional process isolation of intent/STT remains a conditional future change;
-there is no evidence here that another IPC hop improves normal performance.
+unloading idle intent, Whisper and punctuation contexts. Active inference
+continues. Voice inference runs in a bounded, separate Rust helper.
 
 ## Live speech and dictation
 
@@ -52,7 +50,7 @@ serial format-conversion queue to a bounded analyzer stream. Unsupported audio
 layouts fail before entering Apple's trapping initializer. Pre-roll is queued
 before tap delivery. Partial results replace overlapping hypotheses. The live
 endpoint waits 650 ms by default. A stable, complete transport command with
-wake context can end at 300 ms. A trailing connector extends the wait to at
+wake context can end at 250 ms. A trailing connector extends the wait to at
 least 850 ms. Finalization drains accepted audio and results before command
 handoff. Continuous speech is bounded at 45 seconds; failed or
 stuck sessions produce an error rather than partial command execution.
@@ -80,18 +78,22 @@ also include the same pinned weights.
 
 Rules formatting is the dictation default. Optional AI formatting uses the
 bundled English punctuation model for prose, and Qwen for lists and
-self-corrections. Jarvis applies the punctuation model's edits to the original
-words. It can reuse a completed sentence if the final transcript agrees with
+self-corrections. Rust loads the punctuation model on demand and makes it
+eligible for release after 60 seconds idle or under memory pressure. Rust
+applies the model's edits to the original words. Qwen warm-up and formatting
+share a stable Ollama chat system message. Jarvis can reuse a completed
+sentence if the final transcript agrees with
 the earlier text. The insertion adapter checks editable focus, posts Paste
 to the target process, and checks the updated field text before dismissing the
 pill. A copy card stays available when Jarvis cannot confirm the paste.
 Dismissing a session invalidates pending formatting and insertion.
 
-Command verification uses audio sealed to the recording generation. It can
-run while transcription finalizes, and planning can run alongside verification.
-Execution still requires the final transcript and an accepted result from the
-current enrollment. The native helper accepts mono 16 kHz float PCM through
-the authenticated loopback API and also handles older multipart clients.
+When live commands require voice verification, Jarvis can load the speaker
+encoder during speech. It verifies audio sealed to the recording generation.
+Verification can overlap transcription finalization and planning. Execution
+requires the final transcript and an accepted result from the current
+enrollment. The native helper accepts mono 16 kHz float PCM through the
+authenticated loopback API and also handles older multipart clients.
 
 ## Effects and routines
 
@@ -134,8 +136,9 @@ risk/coverage with sample-size bounds and never changes thresholds. Existing
 model integrity, audit evidence and rollback checks remain required. Run 6
 weights and the serving threshold are unchanged.
 
-Statistics retain their serialized persistence and UUID-deduplicated PostgreSQL
-outbox. The native helper retains local-token authentication, signed Keychain
+Statistics persist a serialized outbox. Rust sends up to 64 batches in one
+PostgreSQL statement that deduplicates submission IDs and applies daily totals
+atomically. The native helper retains local-token authentication, signed Keychain
 brokerage and atomic voice-profile storage. Stable signing and clean bundle
 verification remain packaging requirements.
 

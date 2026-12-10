@@ -1,5 +1,4 @@
-//! Local compatibility transport. Rust owns app-facing services; a private,
-//! lazily launched Python worker temporarily retains voice/legacy endpoints.
+//! Authenticated local transport for the native voice and connection helper.
 use jarvis_core::{
     backend_config::{Broker, Config},
     backend_services::{random_token, ApiError, Services},
@@ -7,231 +6,53 @@ use jarvis_core::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
     fs,
     io::{Read, Write},
-    net::TcpListener,
-    os::{
-        fd::AsRawFd,
-        unix::{fs::PermissionsExt, process::CommandExt},
-    },
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    },
-    time::{Duration, Instant},
+    sync::{atomic::{AtomicBool, Ordering}, Arc},
+    time::Duration,
 };
 use subtle::ConstantTimeEq;
 use tiny_http::{Header, Request, Response, Server, StatusCode};
 
-struct VoiceWorker {
-    child: Option<Child>,
-    url: Option<String>,
-}
-impl VoiceWorker {
-    fn stop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        self.url = None;
-    }
-    fn start(
-        &mut self,
-        backend: &Path,
-        token: &str,
-        client: &reqwest::blocking::Client,
-    ) -> Result<String, ApiError> {
-        if let Some(child) = self.child.as_mut() {
-            if matches!(child.try_wait(), Ok(None)) {
-                return self
-                    .url
-                    .clone()
-                    .ok_or_else(|| ApiError::new(503, "Voice helper unavailable"));
-            }
-        }
-        self.stop();
-        let python = backend.join("venv/bin/python");
-        if !python.is_file() {
-            return Err(ApiError::new(
-                503,
-                "Voice dependencies are unavailable. Prepare the helper in Setup.",
-            ));
-        }
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .map_err(|_| ApiError::new(503, "Could not reserve voice helper port"))?;
-        let port = listener
-            .local_addr()
-            .map_err(|_| ApiError::new(503, "Could not reserve voice helper port"))?
-            .port();
-        let fd = listener.as_raw_fd();
-        let mut command = Command::new(python);
-        command
-            .current_dir(backend)
-            .args([
-                "-m",
-                "uvicorn",
-                "voice_auth_service:app",
-                "--fd",
-                "3",
-                "--workers",
-                "1",
-                "--no-access-log",
-            ])
-            .env("JARVIS_VOICE_ONLY", "1")
-            .env("JARVIS_HELPER_AUTH_TOKEN", token)
-            .env("PYTHONDONTWRITEBYTECODE", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit());
-        // Only async-signal-safe operations between fork and exec. The reserved
-        // loopback socket is passed directly, avoiding a port-allocation race.
-        unsafe {
-            command.pre_exec(move || {
-                if fd != 3 && libc::dup2(fd, 3) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                if libc::fcntl(3, libc::F_SETFD, 0) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        self.child = Some(
-            command
-                .spawn()
-                .map_err(|_| ApiError::new(503, "Could not start voice helper"))?,
-        );
-        drop(listener);
-        let url = format!("http://127.0.0.1:{port}");
-        self.url = Some(url.clone());
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while Instant::now() < deadline {
-            if matches!(self.child.as_mut().unwrap().try_wait(), Ok(Some(_))) {
-                self.stop();
-                return Err(ApiError::new(503, "Voice helper exited during startup"));
-            }
-            if let Ok(response) = client
-                .get(format!("{url}/health"))
-                .header("X-Jarvis-Token", token)
-                .timeout(Duration::from_millis(250))
-                .send()
-            {
-                if response.status().is_success() {
-                    return Ok(url);
-                }
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        self.stop();
-        Err(ApiError::new(503, "Voice helper startup timed out"))
-    }
-}
-impl Drop for VoiceWorker {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
 struct App {
     services: Services<Broker>,
     backend: PathBuf,
     data: PathBuf,
     token: String,
-    voice: Mutex<VoiceWorker>,
     native_voice: jarvis_core::voice_service::VoiceService,
-    client: reqwest::blocking::Client,
     owner: u32,
     keep_warm: AtomicBool,
 }
 struct Reply {
     status: u16,
     body: Vec<u8>,
-    location: Option<String>,
 }
 impl Reply {
     fn json(value: Value) -> Self {
         Self {
             status: 200,
             body: value.to_string().into_bytes(),
-            location: None,
         }
     }
     fn error(error: ApiError) -> Self {
         Self {
             status: error.status,
             body: json!({"detail":error.detail}).to_string().into_bytes(),
-            location: None,
         }
     }
 }
 fn authorized(expected: &str, supplied: Option<&str>) -> bool {
     supplied.is_some_and(|s| !s.is_empty() && bool::from(expected.as_bytes().ct_eq(s.as_bytes())))
 }
-fn query(url: &str) -> (String, HashMap<String, String>) {
-    let (path, q) = url.split_once('?').unwrap_or((url, ""));
-    (
-        path.to_owned(),
-        url::form_urlencoded::parse(q.as_bytes())
-            .into_owned()
-            .collect(),
-    )
-}
-
 impl App {
-    fn native_voice_enabled(&self) -> bool {
-        std::env::var("JARVIS_VOICE_RUNTIME")
-            .unwrap_or_else(|_| "native".into())
-            .to_lowercase()
-            != "python"
-    }
-    fn proxy(
-        &self,
-        method: &str,
-        path: &str,
-        body: Vec<u8>,
-        content_type: &str,
-    ) -> Result<Reply, ApiError> {
-        let base = self
-            .voice
-            .lock()
-            .map_err(|_| ApiError::new(503, "Voice helper busy"))?
-            .start(&self.backend, &self.token, &self.client)?;
-        let method = reqwest::Method::from_bytes(method.as_bytes())
-            .map_err(|_| ApiError::new(405, "Unsupported method"))?;
-        let response = self
-            .client
-            .request(method, format!("{base}{path}"))
-            .header("X-Jarvis-Token", &self.token)
-            .header("Content-Type", content_type)
-            .body(body)
-            .timeout(Duration::from_secs(60))
-            .send()
-            .map_err(|_| ApiError::new(503, "Voice helper unavailable"))?;
-        let status = response.status().as_u16();
-        let mut data = Vec::new();
-        response
-            .take(2_000_001)
-            .read_to_end(&mut data)
-            .map_err(|_| ApiError::new(503, "Voice helper response failed"))?;
-        if data.len() > 2_000_000 {
-            return Err(ApiError::new(502, "Helper response exceeds limit"));
-        }
-        Ok(Reply {
-            status,
-            body: data,
-            location: None,
-        })
-    }
     fn route(
         &self,
         method: &str,
         path: &str,
-        _q: &HashMap<String, String>,
         body: Vec<u8>,
         content_type: &str,
-        original: &str,
     ) -> Result<Reply, ApiError> {
         let payload = || -> Result<Value, ApiError> {
             serde_json::from_slice(&body).map_err(|_| ApiError::new(422, "Invalid JSON request"))
@@ -246,12 +67,7 @@ impl App {
             ("GET", "/intent_model/status") => {
                 serde_json::from_str(&native_intent::status()).unwrap_or(Value::Null)
             }
-            ("POST", "/parse_intent")
-                if std::env::var("JARVIS_INTENT_RUNTIME")
-                    .unwrap_or_default()
-                    .to_lowercase()
-                    != "python" =>
-            {
+            ("POST", "/parse_intent") => {
                 let v = payload()?;
                 let text = v["text"]
                     .as_str()
@@ -271,18 +87,16 @@ impl App {
                 serde_json::from_str(&raw)
                     .map_err(|_| ApiError::new(500, "Invalid native intent response"))?
             }
-            // Compatibility endpoints stay behind the same authenticated Rust
-            // boundary until their Python implementations are retired.
-            ("GET", "/stats") if self.native_voice_enabled() => self.native_voice.stats()?,
-            ("POST", "/reset") if self.native_voice_enabled() => {
+            ("GET", "/stats") => self.native_voice.stats()?,
+            ("POST", "/reset") => {
                 self.native_voice.run("reset", &[])?
             }
-            ("POST", "/enroll" | "/verify") if self.native_voice_enabled()
-                && content_type == jarvis_core::voice_service::PCM_CONTENT_TYPE =>
+            ("POST", "/enroll" | "/verify")
+                if content_type == jarvis_core::voice_service::PCM_CONTENT_TYPE =>
             {
                 self.native_voice.run_pcm(path.trim_start_matches('/'), &body)?
             }
-            ("POST", "/enroll" | "/verify") if self.native_voice_enabled() => {
+            ("POST", "/enroll" | "/verify") => {
                 let boundary = multer::parse_boundary(content_type)
                     .map_err(|_| ApiError::new(422, "Missing audio upload boundary"))?;
                 let audio: Result<Vec<u8>, ApiError> = futures_executor::block_on(async {
@@ -315,22 +129,13 @@ impl App {
                 self.native_voice
                     .run(path.trim_start_matches('/'), &audio?)?
             }
-            ("GET", "/stats")
-            | (
-                "POST",
-                "/enroll"
-                | "/verify"
-                | "/reset"
-                | "/parse_intent"
-,
-            ) => return self.proxy(method, original, body, content_type),
+            ("POST", "/voice/warmup") => self.native_voice.warm_up()?,
             _ => return Err(ApiError::new(404, "Not Found")),
         };
         Ok(Reply::json(value))
     }
     fn handle(&self, mut request: Request) {
-        let original = request.url().to_owned();
-        let (path, q) = query(&original);
+        let path = request.url().split('?').next().unwrap_or("").to_owned();
         let method = request.method().as_str().to_owned();
         let header = request
             .headers()
@@ -395,21 +200,16 @@ impl App {
             return;
         }
         let reply = self
-            .route(&method, &path, &q, body, &content_type, &original)
+            .route(&method, &path, body, &content_type)
             .unwrap_or_else(Reply::error);
         respond(request, reply);
     }
 }
 fn respond(request: Request, reply: Reply) {
-    let mut response = Response::from_data(reply.body)
+    let response = Response::from_data(reply.body)
         .with_status_code(StatusCode(reply.status))
         .with_header(Header::from_bytes("Content-Type", "application/json").unwrap())
         .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
-    if let Some(location) = reply.location {
-        if let Ok(header) = Header::from_bytes("Location", location) {
-            response.add_header(header);
-        }
-    }
     let _ = request.respond(response);
 }
 fn write_token(directory: &Path, token: &str) -> Result<(), Box<dyn std::error::Error>> {
@@ -449,10 +249,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let services = Services::new(
         Config::from_environment(&backend, data.clone())
     );
-    let client = reqwest::blocking::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(60))
-        .build()?;
     let native_dir = backend.parent().unwrap_or(&backend).join("native");
     let native_voice = jarvis_core::voice_service::VoiceService::new(
         native_dir.join("voice"),
@@ -464,12 +260,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         backend,
         data,
         token,
-        voice: Mutex::new(VoiceWorker {
-            child: None,
-            url: None,
-        }),
         native_voice,
-        client,
         owner,
         keep_warm: AtomicBool::new(false),
     });
@@ -509,9 +300,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     running.store(false, Ordering::SeqCst);
-    if let Ok(mut voice) = app.voice.lock() {
-        voice.stop();
-    }
     Ok(())
 }
 

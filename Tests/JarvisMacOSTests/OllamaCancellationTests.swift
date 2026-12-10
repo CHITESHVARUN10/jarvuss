@@ -21,7 +21,11 @@ private final class ModelProtocol: URLProtocol {
         let response = HTTPURLResponse(url: request.url!, statusCode: missing ? 404 : 200,
                                        httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data((missing ? #"{"error":"model not found"}"# : #"{"response":"ready"}"#).utf8))
+        let body: String
+        if missing { body = #"{"error":"model not found"}"# }
+        else if request.url?.path == "/chat" { body = #"{"message":{"role":"assistant","content":"Polished."}}"# }
+        else { body = #"{"response":"ready"}"# }
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 
@@ -55,6 +59,13 @@ final class OllamaCancellationTests: XCTestCase {
         let result = await client.generate(prompt: "hello", timeout: 1)
         XCTAssertEqual(result, "ready")
         await fulfillment(of: [recovery], timeout: 1)
+    }
+
+    func testFormattingUsesOllamaChatResponse() async {
+        let client = OllamaClient(endpoint: URL(string: "http://model.test/generate")!,
+                                  session: session, gate: InferenceGate())
+        let result = await client.generate(prompt: "polished", timeout: 1, system: "Add punctuation.")
+        XCTAssertEqual(result, "Polished.")
     }
 
     func testMissingModelDoesNotStartOllama() async {

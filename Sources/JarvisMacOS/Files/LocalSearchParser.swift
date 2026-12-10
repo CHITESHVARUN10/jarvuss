@@ -3,11 +3,7 @@ import Foundation
 /// Rust interprets search/filter/result requests. Spotlight and native execution stay in Swift.
 enum LocalSearchParser {
     static func route(_ text: String) -> PlannedAction? {
-        let cleaned = clean(text)
-        if let pane = SystemSettingsPane.parse(cleaned) { return .openSettings(pane) }
-        if let selection = selection(cleaned) { return .fileResult(selection) }
-        if let request = search(cleaned) { return .searchFiles(request) }
-        return nil
+        coreLocalSearchAction(raw: text).flatMap(RustPipeline.map)
     }
     static func clean(_ text: String) -> String { coreCleanSearchText(raw: text) }
     static func selection(_ text: String) -> FileResultSelection? {

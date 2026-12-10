@@ -1,7 +1,7 @@
 import Foundation
 
 /// Learned parser client. Native inference is the default; explicit backend
-/// URLs and JARVIS_INTENT_RUNTIME=python retain the previous HTTP transport.
+/// URLs retain the HTTP transport.
 final class IntentModelClient {
 
     struct ParsedResponse {
@@ -37,7 +37,7 @@ final class IntentModelClient {
         let override = ProcessInfo.processInfo.environment["JARVIS_BACKEND_URL"]
             ?? ProcessInfo.processInfo.environment["BACKEND_BASE_URL"]
         let configured = override ?? "http://127.0.0.1:8000"
-        self.nativeParse = nativeParse ?? (NativeIntentRuntime.enabled && baseURL == nil && override == nil && backendIsRunning == nil
+        self.nativeParse = nativeParse ?? (baseURL == nil && override == nil && backendIsRunning == nil
             ? { try await NativeIntentRuntime.parse($0) } : nil)
         self.baseURL = baseURL ?? URL(string: configured) ?? URL(string: "http://127.0.0.1:8000")!
         let config = URLSessionConfiguration.ephemeral

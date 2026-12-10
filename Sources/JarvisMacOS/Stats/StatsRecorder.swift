@@ -115,9 +115,9 @@ final class StatsRecorder: @unchecked Sendable {
     private let viewLock = NSLock()
     private var cachedToday: DayBucket
     private var cachedDays: [String: DayBucket] = [:]
-    private var upload: (@Sendable (StatsBatch) async -> Bool)?
+    private var upload: (@Sendable ([StatsBatch]) async -> Bool)?
 
-    var onFlush: (@Sendable (StatsBatch) async -> Bool)? {
+    var onFlush: (@Sendable ([StatsBatch]) async -> Bool)? {
         get { viewLock.withLock { upload } }
         set { viewLock.withLock { upload = newValue } }
     }
@@ -247,25 +247,26 @@ final class StatsRecorder: @unchecked Sendable {
         lastUploadAt = now()
         let submitted = batches
         Task { [weak self] in
-            for batch in submitted {
-                guard await upload(batch) else { break }
-                await self?.acknowledge(batch.id)
+            for start in stride(from: 0, to: submitted.count, by: 64) {
+                let group = Array(submitted[start..<min(start + 64, submitted.count)])
+                guard await upload(group) else { break }
+                await self?.acknowledge(Set(group.map(\.id)))
             }
             self?.queue.async { [weak self] in self?.uploadInProgress = false }
         }
     }
 
-    private func acknowledge(_ id: UUID) async {
+    private func acknowledge(_ ids: Set<UUID>) async {
         await withCheckedContinuation { continuation in
             queue.async { [self] in
-                let acknowledged = batches.first { $0.id == id }
-                let remaining = batches.filter { $0.id != id }
+                let acknowledged = batches.filter { ids.contains($0.id) }
+                let remaining = batches.filter { !ids.contains($0.id) }
                 do {
                     try buffer.save(remaining)
                     batches = remaining
-                    if let acknowledged {
-                        viewLock.withLock {
-                            let delta = acknowledged.bucket
+                    viewLock.withLock {
+                        for batch in acknowledged {
+                            let delta = batch.bucket
                             if var day = cachedDays[delta.day] {
                                 day.add(delta.negated)
                                 if day.isEmpty { cachedDays.removeValue(forKey: delta.day) }

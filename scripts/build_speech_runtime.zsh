@@ -53,8 +53,7 @@ SOURCE="$ROOT_DIR/scripts/speech-runtime/recognize.cpp"
 cp "$ROOT_DIR/scripts/speech-runtime/cpu-session.conf" "$OUT/"
 cp "$SHERPA/lib/libsherpa-onnx-c-api.dylib" "$SHERPA/lib/libonnxruntime.dylib" "$OUT/"
 cp "$CACHE/"{Moonshine,Sherpa-ONNX}-LICENSE.txt "$OUT/"
-"$CXX" -std=c++17 -O2 -I"$CACHE" "$ROOT_DIR/scripts/speech-runtime/punctuate.cpp" \
-  -L"$SHERPA/lib" -lsherpa-onnx-c-api -Wl,-rpath,@loader_path -o "$OUT/JarvisPunctuation"
+rm -f "$OUT/JarvisPunctuation"
 punct_dir=./sherpa-onnx-online-punct-en-2024-08-06
 tar -xjf "$CACHE/edge-punct.tar.bz2" -C "$CACHE" "$punct_dir/model.int8.onnx" "$punct_dir/bpe.vocab" "$punct_dir/README.md"
 mkdir -p "$ROOT_DIR/.build/punctuation-model"

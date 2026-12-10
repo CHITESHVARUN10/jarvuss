@@ -207,6 +207,10 @@ impl PostgresSession {
         Self { host, port, database, user, password, connection: Mutex::new(None) }
     }
 
+    pub fn upsert_usage_batches(&self, payload: String) -> PostgresQuery {
+        self.query(crate::stats::UPSERT_USAGE_BATCHES.into(), vec![Some(payload)])
+    }
+
     pub fn query(&self, sql: String, bindings: Vec<Option<String>>) -> PostgresQuery {
         let run = || {
             let sql = CString::new(sql).map_err(|_| "Invalid SQL text")?;

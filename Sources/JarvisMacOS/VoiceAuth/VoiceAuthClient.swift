@@ -81,6 +81,13 @@ final class VoiceAuthClient {
         self.baseURL = baseURL
     }
 
+    func warmUp() async {
+        var request = URLRequest(url: baseURL.appendingPathComponent("voice/warmup"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 5
+        _ = try? await BackendAccess.data(for: request)
+    }
+
     func enroll(audio: VoiceAudioSample) async throws -> Int {
         let data = try await sendAudio(endpoint: "enroll", audio: audio)
         let decoded = try JSONDecoder().decode(VoiceAuthEnrollResponse.self, from: data)

@@ -237,6 +237,7 @@ final class AppState: ObservableObject {
     private let voiceContinueThresholdDB: Float = -50.0
     private let minimumRecordingDuration: TimeInterval = 0.8
     private let requiredSilenceDuration: TimeInterval = 1.2
+    private var warmedVoiceForUtterance = false
     private var endpointPartial = ""
     private var endpointPartialChangedAt = Date.distantPast
     private var partialPlan: (text: String, steps: [PlannedAction])?
@@ -788,6 +789,7 @@ final class AppState: ObservableObject {
         pendingWakeWordDetected = false
         previousVoiceDetected = false
         endpointPartial = ""
+        warmedVoiceForUtterance = false
         partialPlan = nil
         // Stopping a transient pill mic leaves its separate Rust capture
         // alive until the sealed audio is handed off.
@@ -1311,8 +1313,22 @@ final class AppState: ObservableObject {
         // Only exact, target-free commands can close early. A partial is
         // never supplied to the executor or used to authorize a command.
         switch command {
-        case "pause", "pause music", "mute", "unmute", "next song", "previous song": return (0.3, command)
+        case "pause", "pause music", "mute", "unmute", "next song", "previous song": return (0.25, command)
         default: return (fallback, nil)
+        }
+    }
+
+    private func warmVoiceDuringUtterance(now: Date) {
+        guard !warmedVoiceForUtterance, voiceModeEnabled, voiceModeRequiresVerify,
+              voiceProfileReady, !enrollmentActive, !voiceProfileResetting, !isTTSSpeaking,
+              now.timeIntervalSince(recordingStartedAt) >= 1.6,
+              TranscriptSanitizer.containsWakeWord(endpointPartial) ||
+                (voiceSessionState == .active && (sessionExpiresAt ?? .distantPast) >= now)
+        else { return }
+        warmedVoiceForUtterance = true
+        Task(priority: .utility) { [weak self] in
+            guard let self, await BackendServiceManager.ensureRunningForFeature() else { return }
+            await self.voiceAuthClient.warmUp()
         }
     }
 
@@ -1364,9 +1380,11 @@ final class AppState: ObservableObject {
                 if !previousVoiceDetected {
                     previousVoiceDetected = true; recordingStartedAt = now
                     endpointPartial = ""
+                    warmedVoiceForUtterance = false
                     partialPlan = nil
                     assistantState = .recording
                 }
+                warmVoiceDuringUtterance(now: now)
                 if activeLiveSpeechModel == .moonshine { MoonshineStreamingRecognizer.shared.begin() }
                 else { AppleStreamingRecognizer.shared.begin() }
             } else if previousVoiceDetected, now.timeIntervalSince(lastVoiceTimestamp) >= liveSilenceDuration(now: now, fallback: 0.65) {
@@ -1428,9 +1446,11 @@ final class AppState: ObservableObject {
 
         if voiceDetected {
             lastVoiceTimestamp = now
+            if previousVoiceDetected { warmVoiceDuringUtterance(now: now) }
             if !previousVoiceDetected {
                 previousVoiceDetected = true
                 endpointPartial = ""
+                warmedVoiceForUtterance = false
                 partialPlan = nil
                 recordingStartedAt = now
                 assistantState = .recording

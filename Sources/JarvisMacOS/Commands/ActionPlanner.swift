@@ -56,124 +56,11 @@ final class ActionPlanner {
 
     private func plan(from raw: String, requestID: UUID, allowOllama: Bool) async -> [PlannedAction] {
         guard !Task.isCancelled else { return [] }
-        let rawVerdict = SafetyGuard.validate(rawCommand: raw)
-        if case .allowed = rawVerdict, let native = coreNativeCommand(raw: raw), !native.isEmpty {
+        let preparation = corePrepareCommandPlan(raw: raw)
+        let cleaned = preparation.text
+        if let native = preparation.actions {
             let actions = RustPipeline.map(native)
-            logPlanEvent(branch: "native", text: raw, requestID: requestID, actions: actions)
-            return actions
-        }
-        if let actions = WorkspaceCommandParser.plan(raw), case .allowed = rawVerdict {
-            logPlanEvent(branch: "workspace", text: raw, requestID: requestID, actions: actions)
-            return actions
-        }
-        // Filename/content literals must survive legacy wake-word cleanup:
-        // a file can legitimately contain "Jarvis", "okay", or "now".
-        if let action = LocalSearchParser.route(raw),
-           case .allowed = rawVerdict {
-            logPlanEvent(branch: "native_search", text: raw, requestID: requestID, actions: [action])
-            return [action]
-        }
-        // 1. Strip wake word and trailing noise before anything else
-        let cleaned = TranscriptSanitizer.normalizeMisheardTargets(in: stripWakeWord(stripTrailingNoise(raw)))
-        let lower   = cleaned.lowercased()
-        if cleaned != raw, let actions = WorkspaceCommandParser.plan(cleaned), case .allowed = rawVerdict {
-            logPlanEvent(branch: "workspace", text: cleaned, requestID: requestID, actions: actions)
-            return actions
-        }
-
-        NSLog("[Plan] Input cleaned: '%@'", cleaned)
-
-        // Parse exact volume semantics before legacy wake-word cleaning or
-        // Rust local-state rules can discard punctuation or spoken tens.
-        if let volume = SystemVolumeParser.route(raw),
-           case .allowed = rawVerdict {
-            logPlanEvent(branch: "rule", text: raw, requestID: requestID, actions: [volume])
-            return [volume]
-        }
-
-        // Native file search and fixed settings panes must precede generic
-        // app/“Bluetooth status” rules, including when Rust routing is enabled.
-        if cleaned != raw, let action = LocalSearchParser.route(cleaned) {
-            if case .allowed = SafetyGuard.validate(rawCommand: cleaned) {
-                logPlanEvent(branch: "native_search", text: cleaned, requestID: requestID, actions: [action])
-                return [action]
-            }
-        }
-
-        // 1b. Local state reads — "what is the current brightness/volume
-        // level" is answered from hardware, NEVER sent to Ollama (the
-        // code-dump bug: Qwen answered a hardware question with Java).
-        if JarvisFlags.useRustPipeline {
-            if let rustLocal = coreResolveLocalState(cleaned: cleaned) {
-                let local = RustPipeline.map(rustLocal)
-                logPlanEvent(branch: "local", text: cleaned, requestID: requestID, actions: local)
-                return local
-            }
-        } else if let local = answerLocalStateQuery(cleaned: cleaned, lower: lower) {
-            logPlanEvent(branch: "local", text: cleaned, requestID: requestID, actions: local)
-            return local
-        }
-
-        // 2. Safety pre-check on the full input (runs BEFORE the routers
-        // so destructive/sudo/install input never executes unchecked).
-        switch cleaned == raw ? rawVerdict : SafetyGuard.validate(rawCommand: cleaned) {
-        case .blocked(let reason):
-            let blocked = [PlannedAction.aiQuery("blocked: \(reason)")]
-            logPlanEvent(branch: "blocked", text: cleaned, requestID: requestID, actions: blocked)
-            return blocked
-        case .installPreview(let cmd, let src):
-            let preview = [PlannedAction.installPreview(package: cmd, source: src)]
-            logPlanEvent(branch: "install", text: cleaned, requestID: requestID, actions: preview)
-            return preview
-        case .allowed:
-            break
-        }
-
-        if let volume = SystemVolumeParser.route(cleaned) {
-            logPlanEvent(branch: "rule", text: cleaned, requestID: requestID, actions: [volume])
-            return [volume]
-        }
-
-        if let shuffle = SpotifyShuffleParser.parse(cleaned) {
-            let actions = [PlannedAction.mediaControl(shuffle)]
-            logPlanEvent(branch: "rule", text: cleaned, requestID: requestID, actions: actions)
-            return actions
-        }
-        if let name = coreSpotifyPlaylistName(raw: cleaned) {
-            let actions = [PlannedAction.mediaControl(.playPlaylist(name))]
-            logPlanEvent(branch: "rule", text: cleaned, requestID: requestID, actions: actions)
-            return actions
-        }
-
-        // 2. File-exploration questions ("how many folders do I have") are
-        // answered from the filesystem by pure Swift rules. They must never
-        // reach the LLM, and the Rust core has no fileQuery action yet — so
-        // this runs in BOTH pipeline modes, before any router. Without it,
-        // the Rust cut-over flag sent every file question to Qwen, and with
-        // Ollama down the transport error surfaced as the "answer".
-        if let files = parseFileQuery(lower) {
-            NSLog("[Plan] File query (local): %@", files.description)
-            logPlanEvent(branch: "rule", text: cleaned, requestID: requestID, actions: [files])
-            RustPipeline.shadowCompare(cleaned: cleaned, swiftActions: [files],
-                                       swiftBranch: "rule", requestID: requestID)
-            return [files]
-        }
-
-        // Unambiguous single actions never wait for model admission, loading,
-        // or a backend timeout. Compound/ambiguous input still uses the model.
-        if actionVerbCount(cleaned) <= 1, splitByConjunction(cleaned).count <= 1,
-           !QuickInfoMatcher.looksCompound(lower),
-           mediaContentTokens(lower).isEmpty,
-           let media = parseMediaCommand(lower), case .mediaControl(.play) = media {
-            logPlanEvent(branch: "rule", text: cleaned, requestID: requestID, actions: [media])
-            return [media]
-        }
-        if actionVerbCount(cleaned) <= 1, splitByConjunction(cleaned).count <= 1,
-           !QuickInfoMatcher.looksCompound(lower),
-           case .execute(let actions) = FastPathRouter.route(cleaned),
-           !actions.isEmpty,
-           !actions.contains(where: { if case .aiQuery = $0 { return true }; return false }) {
-            logPlanEvent(branch: "rule", text: cleaned, requestID: requestID, actions: actions)
+            logPlanEvent(branch: preparation.branch, text: cleaned, requestID: requestID, actions: actions)
             return actions
         }
 
@@ -194,7 +81,7 @@ final class ActionPlanner {
             //
             // "open youtube and search for X" legitimately collapses to ONE
             // web.search, so each search in the answer forgives one verb.
-            let verbCount = actionVerbCount(cleaned)
+            let verbCount = Int(preparation.verbCount)
             if verbCount >= 2 {
                 let searches = learned.filter {
                     if case .searchWeb = $0 { return true }

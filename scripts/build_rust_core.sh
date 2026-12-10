@@ -128,6 +128,12 @@ TYPES = [
          "FormattedTranscript", "SanitizeResult", "OpenTarget",
          "ProjectLocationInput", "ProjectMatch", "ProjectLookupResult", "FileQuery"]
 FUNCS = {"commandParts": "coreCommandParts", "commandVerbCount": "coreCommandVerbCount", "mediaContentWords": "coreMediaContentWords", "parseMediaCommand": "coreParseMediaCommand", "ruleCommand": "coreRuleCommand", "cleanCommand": "coreCleanCommand", "parseToolActions": "coreParseToolActions", "nativeIntentParseCancellable": "coreNativeIntentParseCancellable", "findIndexedProjects": "coreFindIndexedProjects", "invalidateProjectIndex": "coreInvalidateProjectIndex", "compileRoutineAction": "coreCompileRoutineAction", "mapIntentsWithSource": "coreMapIntentsWithSource", "nativeCommand": "coreNativeCommand", "fastCommand": "coreFastCommand", "parseFileQuery": "coreParseFileQuery", "parseSettings": "coreParseSettings", "normalizeCompact": "coreNormalizeCompact",
+         "prepareCommandPlan": "corePrepareCommandPlan",
+         "commandSafety": "coreCommandSafety",
+         "localSearchAction": "coreLocalSearchAction",
+         "applyDictationPunctuation": "coreApplyDictationPunctuation",
+         "punctuateDictation": "corePunctuateDictation",
+         "punctuationUnloadIfIdle": "corePunctuationUnloadIfIdle",
          "nativeIntentParse": "coreNativeIntentParse",
          "nativeIntentStatus": "coreNativeIntentStatus",
          "nativeIntentUnloadIfIdle": "coreNativeIntentUnloadIfIdle",

@@ -134,12 +134,23 @@ pub fn native_command(raw: String) -> Option<Vec<A>> {
     if !matches!(crate::safety::validate_raw(&raw), crate::safety::SafetyVerdict::Allowed) { return None; }
     let parts = workspace::workspace_parts(raw.clone());
     if parts.iter().any(|p| p.request.is_some()) {
-        return parts.into_iter().map(|p| {
-            if let Some(command) = p.request { Some(vec![A::Workspace { command }]) }
-            else { crate::planner::fast_path_route(&p.text).filter(|a| !a.is_empty() && !a.iter().any(|x| matches!(x, A::AiQuery { .. }))) }
-        }).collect::<Option<Vec<_>>>().map(|a| a.into_iter().flatten().collect());
+        return workspace_actions(parts);
     }
     native_single(&raw).map(|a| vec![a])
+}
+
+fn workspace_command_plan(raw: &str) -> Option<Vec<A>> {
+    let parts = workspace::workspace_parts(raw.to_owned());
+    if !parts.iter().any(|part| part.request.is_some()) { return None; }
+    workspace_actions(parts)
+}
+
+fn workspace_actions(parts: Vec<workspace::WorkspacePart>) -> Option<Vec<A>> {
+    parts.into_iter().map(|part| {
+        if let Some(command) = part.request { Some(vec![A::Workspace { command }]) }
+        else { crate::planner::fast_path_route(&part.text)
+            .filter(|a| !a.is_empty() && !a.iter().any(|x| matches!(x, A::AiQuery { .. }))) }
+    }).collect::<Option<Vec<_>>>().map(|a| a.into_iter().flatten().collect())
 }
 
 #[uniffi::export]
@@ -249,4 +260,101 @@ mod shared_policy_tests {
         let missing = std::path::Path::new("/nonexistent-test-model");
         assert_eq!(crate::native_intent::parse_cancellable("pause", missing, missing, missing, Some(&cancellation)).unwrap_err(), "intent inference cancelled");
     }
+}
+
+#[uniffi::export]
+pub fn local_search_action(raw: String) -> Option<A> {
+    let cleaned = local_search::clean_search_text(raw);
+    settings(&cleaned).map(|pane| A::OpenSettings { pane })
+        .or_else(|| local_search::selection(&cleaned).map(|selection| A::FileResult { selection }))
+        .or_else(|| local_search::search(&cleaned).map(|request| A::SearchFiles { request }))
+}
+
+/// An entire local-search request treats its text as data. Filesystem scopes
+/// still receive the ordinary safety check.
+#[uniffi::export]
+pub fn command_safety(raw: String) -> crate::SafetyVerdict {
+    use crate::SafetyVerdict;
+    if let Some(A::SearchFiles { request }) = local_search_action(raw.clone()) {
+        for scope in request.scopes.iter().filter(|scope| scope.starts_with('/') || scope.starts_with("~/")) {
+            let verdict = crate::safety::validate_raw(scope);
+            if !matches!(verdict, SafetyVerdict::Allowed) { return verdict; }
+        }
+        return SafetyVerdict::Allowed;
+    }
+    crate::safety::validate_raw(&raw)
+}
+
+#[derive(uniffi::Record)]
+pub struct PlanPreparation {
+    pub text: String,
+    pub actions: Option<Vec<A>>,
+    pub branch: String,
+    pub verb_count: u32,
+}
+
+#[uniffi::export]
+pub fn prepare_command_plan(raw: String) -> PlanPreparation {
+    use crate::{planner, SafetyVerdict};
+    fn ready(text: String, branch: &str, actions: Vec<A>) -> PlanPreparation {
+        PlanPreparation { text, branch: branch.into(), actions: Some(actions), verb_count: 0 }
+    }
+
+    let raw_verdict = command_safety(raw.clone());
+    if matches!(&raw_verdict, SafetyVerdict::Allowed) {
+        if let Some(actions) = native_command(raw.clone()).filter(|actions| !actions.is_empty()) {
+            return ready(raw, "native", actions);
+        }
+        if let Some(action) = local_search_action(raw.clone()) {
+            return ready(raw, "native_search", vec![action]);
+        }
+    }
+    let text = crate::transcript::normalize_misheard_targets(clean_command(raw.clone()));
+    let lower = text.to_lowercase();
+    if text != raw {
+        if matches!(&raw_verdict, SafetyVerdict::Allowed) {
+            if let Some(actions) = workspace_command_plan(&text) {
+                return ready(text, "workspace", actions);
+            }
+        }
+        if let Some(action) = local_search_action(text.clone()) {
+            if matches!(command_safety(text.clone()), SafetyVerdict::Allowed) {
+                return ready(text, "native_search", vec![action]);
+            }
+        }
+    }
+
+    if let Some(actions) = planner::answer_local_state_query(&text, &lower) {
+        return ready(text, "local", actions);
+    }
+    match if text == raw { raw_verdict } else { command_safety(text.clone()) } {
+        SafetyVerdict::Blocked { reason } => {
+            return ready(text, "blocked", vec![A::AiQuery { query: format!("blocked: {reason}") }]);
+        }
+        SafetyVerdict::InstallPreview { command, source } => {
+            return ready(text, "install", vec![A::InstallPreview { package: command, source }]);
+        }
+        SafetyVerdict::Allowed => {}
+    }
+    let explicit = crate::system_volume::parse(&text)
+        .or_else(|| shuffle_action(&text))
+        .or_else(|| shuffle::spotify_playlist_name(text.clone())
+            .map(|name| A::MediaControl { action: MediaAction::PlayPlaylist { name } }))
+        .or_else(|| file_query(&lower));
+    if let Some(action) = explicit { return ready(text, "rule", vec![action]); }
+
+    let verb_count = planner::action_verb_count(&text);
+    if verb_count <= 1 && !lower.contains(" and ") && !lower.contains(" then ")
+        && planner::split_by_conjunction(&text).len() <= 1 {
+        if planner::media_content_tokens(&lower).is_empty() {
+            if let Some(action @ A::MediaControl { action: MediaAction::Play }) = parse_media_command(lower) {
+                return ready(text, "rule", vec![action]);
+            }
+        }
+        if let Some(actions) = planner::fast_path_route(&text)
+            .filter(|actions| !actions.is_empty() && !actions.iter().any(|action| matches!(action, A::AiQuery { .. }))) {
+            return ready(text, "rule", actions);
+        }
+    }
+    PlanPreparation { text, actions: None, branch: "learned".into(), verb_count }
 }

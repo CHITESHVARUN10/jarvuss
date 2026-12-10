@@ -146,8 +146,8 @@ final class MicrophoneLifecycleTests: XCTestCase {
         func endpoint(_ text: String, stable: Double = 0.25, inSession: Bool = false) -> Double {
             AppState.liveSilenceDuration(partial: text, stableFor: stable, inSession: inSession, fallback: 0.65)
         }
-        XCTAssertEqual(endpoint("Jarvis, pause."), 0.3)
-        XCTAssertEqual(endpoint("next song", inSession: true), 0.3)
+        XCTAssertEqual(endpoint("Jarvis, pause."), 0.25)
+        XCTAssertEqual(endpoint("next song", inSession: true), 0.25)
         XCTAssertEqual(endpoint("pause"), 0.65)
         XCTAssertEqual(endpoint("Jarvis pause", stable: 0.1), 0.65)
         XCTAssertEqual(endpoint("Jarvis pause and"), 0.85)

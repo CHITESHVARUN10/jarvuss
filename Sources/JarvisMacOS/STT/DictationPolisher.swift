@@ -161,13 +161,13 @@ enum DictationPolisher {
         // paragraph must not be cancelled at 4 s (measured: a faithful pass
         // needs ~2.4 s of generation at 84 tok/s).
         let budget = Self.timeoutBudget(forWords: words)
-        let prompt = promptText(for: rulesOutput.text, directive: directive)
+        let user = userMessage(for: rulesOutput.text, directive: directive)
         let client = OllamaClient(model: model)
 
         // The client enforces this budget across queue waiting and HTTP work.
         let raw: String
-        if let generate { raw = await generate(prompt, budget) }
-        else { raw = await client.generate(prompt: prompt, timeout: budget, kind: .optional) }
+        if let generate { raw = await generate(promptText(for: rulesOutput.text, directive: directive), budget) }
+        else { raw = await client.generate(prompt: user, timeout: budget, kind: .optional, system: systemPrompt) }
 
         let elapsed = Date().timeIntervalSince(started)
 
@@ -285,12 +285,12 @@ enum DictationPolisher {
     /// speaker never says that line, and without it the prompt forbids the
     /// model from imposing list structure on prose.
     static func promptText(for transcript: String, directive: TranscriptFormatter.ListDirective?) -> String {
-        var turn = ""
-        if let directive {
-            turn += directive.rawValue + "\n"
-        }
-        turn += transcript
-        return systemPrompt + "\n\nU: " + turn + "\nA:"
+        systemPrompt + "\n\nU: " + userMessage(for: transcript, directive: directive) + "\nA:"
+    }
+
+    private static func userMessage(for transcript: String, directive: TranscriptFormatter.ListDirective?) -> String {
+        guard let directive else { return transcript }
+        return directive.rawValue + "\n" + transcript
     }
 
     // MARK: - Plumbing
@@ -307,7 +307,8 @@ enum DictationPolisher {
     static func warmUp() -> Task<Void, Never> {
         Task(priority: .utility) {
             _ = await OllamaClient(model: model).generate(
-                prompt: promptText(for: "warm up", directive: nil), timeout: minimumTimeoutSeconds, kind: .optional, maxTokens: 1)
+                prompt: "warm up", timeout: minimumTimeoutSeconds, kind: .optional,
+                maxTokens: 1, system: systemPrompt)
         }
     }
 

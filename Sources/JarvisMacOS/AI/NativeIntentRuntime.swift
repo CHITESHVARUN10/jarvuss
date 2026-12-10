@@ -1,7 +1,7 @@
 import Foundation
 
 /// In-process inference. Every heavy operation runs off the UI executor; the
-/// Python transport remains selectable for rollback and custom backend URLs.
+/// HTTP remains available through IntentModelClient for explicit backend URLs.
 enum NativeIntentRuntime {
     private static let idleTimer: DispatchSourceTimer = {
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
@@ -16,10 +16,6 @@ enum NativeIntentRuntime {
         timer.resume()
         return timer
     }()
-    static var enabled: Bool {
-        (ProcessInfo.processInfo.environment["JARVIS_INTENT_RUNTIME"] ?? "native").lowercased() == "native"
-    }
-
     static func parse(_ text: String) async throws -> String {
         try Task.checkCancellation()
         _ = idleTimer

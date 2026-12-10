@@ -10,7 +10,8 @@ or keyboard. Speech and intent recognition run on your Mac.
   dictation pill. If Jarvis cannot insert or confirm the text, a copy card keeps
   the result available.
 - Enable optional AI formatting for local English punctuation and casing.
-  Qwen handles list and self-correction formatting.
+  Jarvis reuses the bundled punctuation model across dictations. Qwen handles
+  list and self-correction formatting.
 - Control apps, browser tabs, files, projects, Spotify, volume, and displays.
 - Combine commands into routines triggered by a phrase.
 - Use Apple Speech, Moonshine v2 Medium, or Whisper Turbo for live listening.

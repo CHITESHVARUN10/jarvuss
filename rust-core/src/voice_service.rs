@@ -3,6 +3,7 @@
 use crate::{backend_services::ApiError, native_voice::VoiceEngine, voice_profiles};
 use serde_json::{json, Value};
 use std::{
+    borrow::Cow,
     path::PathBuf,
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -56,8 +57,7 @@ impl VoiceService {
             return Err(ApiError::new(400, "Invalid PCM sample length"));
         }
         self.run_with(operation, audio.len(), |engine| {
-            let samples: Vec<_> = audio.chunks_exact(4)
-                .map(|bytes| f32::from_le_bytes(bytes.try_into().expect("four bytes"))).collect();
+            let samples = pcm_samples(audio);
             if samples.iter().any(|s| !s.is_finite() || s.abs() > 8.0) {
                 return Err("invalid PCM samples".into());
             }
@@ -99,12 +99,7 @@ impl VoiceService {
         if byte_count > 10 * 1024 * 1024 {
             return Err(ApiError::new(413, "Audio file exceeds 10 MB"));
         }
-        if loaded.engine.is_none() {
-            loaded.engine = Some(
-                VoiceEngine::load(&self.model, &self.runtime)
-                    .map_err(|_| ApiError::new(503, "Voice model unavailable"))?,
-            );
-        }
+        self.load_if_needed(&mut loaded)?;
         let result = embed(loaded.engine.as_mut().unwrap()).map_err(|_| {
             ApiError::new(
                 400,
@@ -132,6 +127,27 @@ impl VoiceService {
             Err(ApiError::new(404, "Unknown voice operation"))
         }
     }
+    fn load_if_needed(&self, loaded: &mut Loaded) -> Result<(), ApiError> {
+        if loaded.engine.is_none() {
+            loaded.engine = Some(VoiceEngine::load(&self.model, &self.runtime)
+                .map_err(|_| ApiError::new(503, "Voice model unavailable"))?);
+        }
+        Ok(())
+    }
+
+    /// Warming has no scoring or profile mutation authority. Skip if a
+    /// verification is already using the engine or no profile is enrolled.
+    pub fn warm_up(&self) -> Result<Value, ApiError> {
+        let Ok(mut loaded) = self.loaded.try_lock() else { return Ok(json!({"ready":false})); };
+        if loaded.engine.is_none() && voice_profiles::load(&self.profile)
+            .map_err(|_| ApiError::new(500, "Invalid voice profile"))?.is_empty() {
+            return Ok(json!({"ready":false}));
+        }
+        self.load_if_needed(&mut loaded)?;
+        loaded.last_activity = Instant::now();
+        Ok(json!({"ready":true}))
+    }
+
     pub fn unload_if_idle(&self) {
         if let Ok(mut loaded) = self.loaded.try_lock() {
             if loaded.last_activity.elapsed() >= Duration::from_secs(300) {
@@ -140,9 +156,31 @@ impl VoiceService {
         }
     }
 }
+fn pcm_samples(audio: &[u8]) -> Cow<'_, [f32]> {
+    #[cfg(target_endian = "little")]
+    {
+        // Every bit pattern is a valid f32. Borrow only an entirely aligned
+        // slice. Nonfinite or excessive values are rejected by the caller.
+        let (prefix, samples, suffix) = unsafe { audio.align_to::<f32>() };
+        if prefix.is_empty() && suffix.is_empty() { return Cow::Borrowed(samples); }
+    }
+    Cow::Owned(audio.chunks_exact(4)
+        .map(|bytes| f32::from_le_bytes(bytes.try_into().expect("four bytes"))).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pcm_can_borrow_aligned_bytes_and_decode_unaligned_bytes() {
+        let words = [0.5_f32, -0.25_f32];
+        let bytes: Vec<_> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        assert_eq!(pcm_samples(&bytes).as_ref(), words);
+        let mut unaligned = [0_u8; 12];
+        unaligned[1..9].copy_from_slice(&bytes);
+        assert_eq!(pcm_samples(&unaligned[1..9]).as_ref(), words);
+    }
+
     #[test]
     fn admits_only_one_running_and_one_waiting_job() {
         let dir = tempfile::tempdir().unwrap();

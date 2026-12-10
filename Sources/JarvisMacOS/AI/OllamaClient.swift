@@ -120,7 +120,7 @@ final class OllamaClient {
     /// Both branches cooperate with cancellation; no unstructured inference
     /// task can keep the task-group scope alive after its deadline.
     func generate(prompt: String, timeout: TimeInterval, kind: InferenceBudget.Kind = .interactive,
-                  stream: Bool = false, maxTokens: Int? = nil) async -> String {
+                  stream: Bool = false, maxTokens: Int? = nil, system: String? = nil) async -> String {
         guard timeout > 0 else { return Self.timeoutMessage }
         do {
             return try await withThrowingTaskGroup(of: String.self) { group in
@@ -130,7 +130,7 @@ final class OllamaClient {
                         try Task.checkCancellation()
                         let text = try await InferenceBudget.shared.run(kind) {
                             try await self.runGenerate(prompt: prompt, timeout: timeout, stream: stream, maxTokens: maxTokens,
-                                                       canRecover: kind == .interactive)
+                                                       canRecover: kind == .interactive, system: system)
                         }
                         await gate.release()
                         return text
@@ -161,8 +161,9 @@ final class OllamaClient {
     }
 
     private func runGenerate(prompt: String, timeout: TimeInterval, stream: Bool, maxTokens: Int?,
-                             canRecover: Bool) async throws -> String {
-        var request = URLRequest(url: endpoint)
+                             canRecover: Bool, system: String?) async throws -> String {
+        let url = system == nil ? endpoint : endpoint.deletingLastPathComponent().appendingPathComponent("chat")
+        var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = timeout
@@ -170,19 +171,21 @@ final class OllamaClient {
         // keep_alive unloads the model 60 s after last use so VRAM returns
         // to the system instead of sitting resident between commands.
         let payload = OllamaGenerateRequest(
-            model: model, prompt: prompt, stream: stream,
+            model: model,
+            prompt: system == nil ? prompt : nil,
+            messages: system.map { [.init(role: "system", content: $0), .init(role: "user", content: prompt)] },
+            stream: stream && system == nil,
             keepAliveSeconds: JarvisModel.unloadAfterIdleSeconds,
             options: maxTokens.map { ["num_predict": $0] }
         )
-
         request.httpBody = try JSONEncoder().encode(payload)
         let raw: String
         do {
-            raw = try await readResponse(request, stream: stream)
+            raw = try await readResponse(request, stream: payload.stream, chat: system != nil)
         } catch let error as URLError where error.code == .cannotConnectToHost && canRecover {
             guard await recoverConnection() else { throw error }
             try Task.checkCancellation()
-            raw = try await readResponse(request, stream: stream)
+            raw = try await readResponse(request, stream: payload.stream, chat: system != nil)
         }
         try Task.checkCancellation()
         let response = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -190,12 +193,16 @@ final class OllamaClient {
         return response
     }
 
-    private func readResponse(_ request: URLRequest, stream: Bool) async throws -> String {
+    private func readResponse(_ request: URLRequest, stream: Bool, chat: Bool) async throws -> String {
         if stream { return try await readConversation(request) }
         let (data, response) = try await session.data(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200...299).contains(code) else { throw GenerationError.upstream(code, Self.httpFailureDetail(data)) }
-        return try JSONDecoder().decode(OllamaGenerateResponse.self, from: data).response
+        let decoded = try JSONDecoder().decode(OllamaGenerateResponse.self, from: data)
+        guard let output = chat ? decoded.message?.content : decoded.response else {
+            throw GenerationError.upstream(code, "Response is missing the generated text")
+        }
+        return output
     }
 
     private func readConversation(_ request: URLRequest) async throws -> String {
@@ -227,19 +234,26 @@ final class OllamaClient {
 
 private struct OllamaGenerateRequest: Codable {
     let model: String
-    let prompt: String
+    let prompt: String?
+    let messages: [OllamaMessage]?
     let stream: Bool
     let keepAliveSeconds: Int
     let options: [String: Int]?
 
     enum CodingKeys: String, CodingKey {
-        case model, prompt, stream, options
+        case model, prompt, messages, stream, options
         case keepAliveSeconds = "keep_alive"
     }
 }
 
-private struct OllamaGenerateResponse: Codable {
-    let response: String
+private struct OllamaMessage: Codable {
+    let role: String
+    let content: String
+}
+
+private struct OllamaGenerateResponse: Decodable {
+    let response: String?
+    let message: OllamaMessage?
 }
 
 

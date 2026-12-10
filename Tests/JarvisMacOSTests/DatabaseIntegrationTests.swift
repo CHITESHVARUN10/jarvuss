@@ -88,12 +88,13 @@ final class DatabaseIntegrationTests: XCTestCase {
         var day = DayBucket(day: DayBucket.dayString())
         day.commandsRun = 3
         let batch = StatsBatch(bucket: day)
-        let first = await manager.upsertDailyStats(batch)
-        let retry = await manager.upsertDailyStats(batch)
+        let anotherBatch = StatsBatch(bucket: day)
+        let first = await manager.upsertDailyStats([batch, anotherBatch, batch])
+        let retry = await manager.upsertDailyStats([anotherBatch, batch])
         XCTAssertTrue(first)
         XCTAssertTrue(retry)
         let rows = await manager.fetchDailyStats(sinceDays: 0)
-        XCTAssertEqual(rows.first?.commandsRun, 3)
+        XCTAssertEqual(rows.first?.commandsRun, 6)
 
         manager.saveEvent(eventType: "enrollment_completed", transcript: "quotes ' and\nnewlines\0suffix",
                           metadata: ["line": "first\nsecond\0suffix", "quote": "a\"b\\c"])
@@ -101,7 +102,7 @@ final class DatabaseIntegrationTests: XCTestCase {
         XCTAssertTrue(eventSaved, "event metadata must be valid JSON even with control characters")
 
         manager.loggingEnabled = false
-        let disabled = await manager.upsertDailyStats(StatsBatch(bucket: day))
+        let disabled = await manager.upsertDailyStats([StatsBatch(bucket: day)])
         XCTAssertFalse(disabled, "disabled writes must not acknowledge pending usage")
     }
 
