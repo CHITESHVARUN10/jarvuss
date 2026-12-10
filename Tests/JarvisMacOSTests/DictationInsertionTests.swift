@@ -12,8 +12,44 @@ final class DictationInsertionTests: XCTestCase {
                                                        current: "new", currentSelection: nil))
     }
 
+    func testReadbackConfirmsRichTextParagraphsAndNonBreakingSpaces() {
+        XCTAssertTrue(DictationInsertion.confirmsPaste(
+            " First line.\nSecond line.", previous: "Draft: placeholder", selection: NSRange(location: 6, length: 12),
+            current: "Draft:\u{00a0}First line.\n\nSecond line.", currentSelection: nil
+        ))
+        XCTAssertTrue(DictationInsertion.confirmsPaste(
+            "First\r\nSecond", previous: "", selection: nil,
+            current: "First\u{2029}Second", currentSelection: nil
+        ))
+        XCTAssertFalse(DictationInsertion.confirmsPaste(
+            "First\nSecond", previous: "Draft: ", selection: NSRange(location: 7, length: 0),
+            current: "Draft: First\n\n", currentSelection: nil
+        ))
+    }
+
+    func testReadbackFindsInsertionWhenTheEditorOmitsOrMisreportsTheSelection() {
+        for selection in [nil, NSRange(location: 0, length: 0), NSRange(location: 40, length: 0)] {
+            XCTAssertTrue(DictationInsertion.confirmsPaste(
+                "new ", previous: "📝 old", selection: selection, current: "📝 new old", currentSelection: nil
+            ))
+        }
+        // The inserted text can overlap the matching prefix and suffix.
+        XCTAssertTrue(DictationInsertion.confirmsPaste(
+            "ab", previous: "aba", selection: nil, current: "ababa", currentSelection: nil
+        ))
+        XCTAssertFalse(DictationInsertion.confirmsPaste(
+            "new ", previous: "📝 new old", selection: nil, current: "📝 new old", currentSelection: nil
+        ))
+        XCTAssertFalse(DictationInsertion.confirmsPaste(
+            "new ", previous: "📝 old", selection: nil, current: "📝 new OLD", currentSelection: nil
+        ))
+        XCTAssertFalse(DictationInsertion.confirmsPaste(
+            "new", previous: "abcd", selection: nil, current: "axnewyd", currentSelection: nil
+        ))
+    }
+
     func testConfirmedInsertDismissesAndMissingFocusShowsCopyCard() async throws {
-        for outcome in [DictationInsertion.Outcome.confirmed, .noEditableFocus, .unconfirmed] {
+        for outcome in [DictationInsertion.Outcome.confirmed, .noEditableFocus, .permissionRequired, .unconfirmed] {
             let suite = "jarvis-dictation-insert-\(UUID())"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             var phase = AppPhase.Ready

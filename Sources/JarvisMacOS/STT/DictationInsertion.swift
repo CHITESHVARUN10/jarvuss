@@ -38,7 +38,22 @@ enum DictationInsertion {
             return Target(pid: app.processIdentifier, field: field)
         }
 
-        var text: String? { Self.attribute(field, kAXValueAttribute) as? String }
+        var text: String? {
+            let value = Self.attribute(field, kAXValueAttribute)
+            if let text = value as? String { return text }
+            if let text = value as? NSAttributedString { return text.string }
+            guard let length = Self.attribute(field, kAXNumberOfCharactersAttribute) as? Int,
+                  length >= 0 else { return nil }
+            if length == 0 { return "" }
+            // Some editors expose text only through the range API.
+            var range = CFRange(location: 0, length: length)
+            guard let parameter = AXValueCreate(.cfRange, &range) else { return nil }
+            var result: CFTypeRef?
+            guard AXUIElementCopyParameterizedAttributeValue(
+                field, kAXStringForRangeParameterizedAttribute as CFString, parameter, &result
+            ) == .success else { return nil }
+            return result as? String
+        }
 
         var selection: NSRange? {
             guard let raw = Self.attribute(field, kAXSelectedTextRangeAttribute),
@@ -85,32 +100,70 @@ enum DictationInsertion {
         down.postToPid(target.pid)
         up.postToPid(target.pid)
 
-        for delay in [20, 40, 80, 160] {
+        // Wait for an editor's asynchronous paste handler and AX readback
+        // while returning as soon as the destination confirms insertion.
+        for delay in [20, 40, 80, 160, 240, 360] {
             do { try await Task.sleep(for: .milliseconds(delay)) }
             catch { return .unconfirmed }
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid else { return .unconfirmed }
             if Self.confirmsPaste(text, previous: previous, selection: selection,
                                   current: target.text, currentSelection: target.selection) {
                 return .confirmed
             }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid else { return .unconfirmed }
         }
         return .unconfirmed
     }
 
     static func confirmsPaste(_ text: String, previous: String?, selection: NSRange?,
                              current: String?, currentSelection: NSRange?) -> Bool {
-        guard let previous, let current else { return false }
-        if let selection {
-            let original = previous as NSString
-            guard selection.location <= original.length,
-                  selection.length <= original.length - selection.location else { return false }
+        guard !text.isEmpty, let previous, let current else { return false }
+        let original = previous as NSString
+        let validSelection = selection.flatMap { range in
+            range.location >= 0 && range.location <= original.length &&
+                range.length >= 0 && range.length <= original.length - range.location ? range : nil
+        }
+        if let selection = validSelection {
             let expected = original.replacingCharacters(in: selection, with: text)
             let expectedCaret = NSRange(location: selection.location + text.utf16.count, length: 0)
-            return current == expected && (current != previous || (currentSelection == expectedCaret && currentSelection != selection))
+            if current == expected {
+                return current != previous || (currentSelection == expectedCaret && currentSelection != selection)
+            }
         }
-        // Some controls expose their value but omit the selection. A newly
-        // entered value in an empty field is still attributable to this paste.
-        return previous.isEmpty && current == text
+        guard current != previous else { return false }
+
+        let value = normalizedReadback(current)
+        let pasted = normalizedReadback(text)
+        // Rich text editors can expose each pasted line as a paragraph.
+        let paragraphs = pasted.replacingOccurrences(of: "\n", with: "\n\n")
+        let candidates = paragraphs == pasted ? [pasted] : [pasted, paragraphs]
+        if let selection = validSelection {
+            let prefix = normalizedReadback(original.substring(to: selection.location))
+            let suffix = normalizedReadback(original.substring(from: selection.location + selection.length))
+            if candidates.contains(where: { value == prefix + $0 + suffix }) { return true }
+        }
+
+        // Web and rich text controls can omit the selection. Confirm an
+        // insertion if removing the pasted text reconstructs the prior value.
+        let before = normalizedReadback(previous)
+        let addedLength = value.utf16.count - before.utf16.count
+        let matchingLengths = candidates.filter { $0.utf16.count == addedLength }
+        guard !matchingLengths.isEmpty else { return false }
+        let prefixLength = zip(before.utf16, value.utf16).prefix { $0 == $1 }.count
+        let suffixLength = zip(before.utf16.reversed(), value.utf16.reversed()).prefix { $0 == $1 }.count
+        let firstInsertion = before.utf16.count - suffixLength
+        guard firstInsertion <= prefixLength else { return false }
+        let possibleInsertions = NSRange(location: firstInsertion, length: prefixLength - firstInsertion + addedLength)
+        return matchingLengths.contains {
+            (value as NSString).range(of: $0, options: .literal, range: possibleInsertions).location != NSNotFound
+        }
+    }
+
+    private static func normalizedReadback(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\u{2028}", with: "\n")
+            .replacingOccurrences(of: "\u{2029}", with: "\n")
+            .replacingOccurrences(of: "\u{00a0}", with: " ")
     }
 
     private static func writePasteboard(_ text: String) -> Bool {
