@@ -39,6 +39,10 @@ final class DesktopWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKScr
 
     required init?(coder: NSCoder) { nil }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        ["panel.html", "recording.html"].contains(document.lastPathComponent) || super.acceptsFirstMouse(for: event)
+    }
+
     func deliver(_ method: String, _ data: Any = NSNull()) {
         callAsyncJavaScript(
             "window.jarvisUI?.[method]?.(data)", arguments: ["method": method, "data": data],
@@ -86,6 +90,13 @@ final class DesktopWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKScr
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         if let window {
+            if document.lastPathComponent == "index.html" {
+                window.isOpaque = false
+                window.backgroundColor = .clear
+                for button: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                    window.standardWindowButton(button)?.isHidden = true
+                }
+            }
             let events: [Notification.Name] = [
                 NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
                 NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeKeyNotification

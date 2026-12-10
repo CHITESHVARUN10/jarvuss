@@ -80,11 +80,12 @@ struct DictationHUDView: View {
 // MARK: - Card chrome
 
 private struct DictationCard<Content: View>: View {
+    var inset = DictationHUDLayout.inset
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         content()
-            .padding(DictationHUDLayout.inset)
+            .padding(inset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(
                 GlassPanelBackground()
@@ -114,8 +115,8 @@ struct DictationRecordingPillView: View {
 
     var body: some View {
         let size = DictationHUDLayout.recordingSize(showingPreview: showsPreview)
-        DictationCard {
-            VStack(alignment: .leading, spacing: 10) {
+        DictationCard(inset: 12) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 7) {
                     Image(systemName: isAction ? "bolt" : "mic")
                         .font(.system(size: 11))
@@ -131,7 +132,7 @@ struct DictationRecordingPillView: View {
                 .foregroundStyle(DictationCardPalette.accent)
                 .frame(height: 18)
 
-                NoirWaveform(level: audioLevel, active: !isStarting)
+                NoirWaveform(level: audioLevel, active: !isStarting).frame(height: 34).clipped()
 
                 if showsPreview {
                     Text(livePreview)

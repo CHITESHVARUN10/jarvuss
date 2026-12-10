@@ -4,6 +4,7 @@ import Combine
 import SwiftUI
 
 struct DesktopCommandResult {
+    let id: UUID
     let command: String
     let outcome: String
     let message: String
@@ -11,7 +12,7 @@ struct DesktopCommandResult {
     let milliseconds: Int
 
     var values: [String: Any] {
-        ["command": command, "outcome": outcome, "message": message, "steps": steps, "ms": milliseconds]
+        ["id": id.uuidString, "command": command, "outcome": outcome, "message": message, "steps": steps, "ms": milliseconds]
     }
 }
 
@@ -61,7 +62,7 @@ final class DesktopSession {
     }
 
     func makeView() -> DesktopWebView {
-        let web = DesktopWebView(document: "index")
+        let web = DesktopWebView(document: "index", transparent: true)
         view = web
         web.handle = { [weak self] action, arguments in
             guard let self else { throw DesktopUIError("The window has closed.") }
@@ -187,6 +188,7 @@ final class DesktopSession {
     private func snapshot() -> [String: Any] {
         let preferences: [String: Any] = [
             "verifyAction": app.actionPillRequiresVerify, "verifyLive": app.voiceModeRequiresVerify,
+            "handsFree": app.voiceModeEnabled,
             "spoken": app.voiceResponseEnabled, "rust": app.useRustPipeline, "login": login.isEnabled,
             "format": dictation.aiFormattingEnabled, "paste": dictation.insertAtCursorEnabled,
             "original": dictation.copyOriginalEnabled, "recordLimit": dictation.recordingLimitMinutes,
@@ -219,6 +221,9 @@ final class DesktopSession {
         }
         let assistant: [String: Any] = [
             "live": live, "mic": app.micActive, "liveEngine": app.activeLiveSpeechModel.rawValue,
+            "handsFree": app.voiceModeEnabled, "canUseVoiceMode": app.canUseVoiceMode,
+            "working": app.assistantState == .processing || app.assistantState == .executing,
+            "error": app.microphoneError != nil,
             "title": title,
             "subtitle": app.microphoneError ?? subtitle,
             "footer": app.enrollmentActive ? "Voice enrollment · microphone on"
@@ -257,7 +262,9 @@ final class DesktopSession {
         let level: Any = sound.snapshot?.level.map { Int(($0 * 100).rounded()) as Any } ?? NSNull()
         let volume: [String: Any] = ["level": level, "writable": sound.snapshot?.canSetVolume == true]
         return [
-            "nav": navigation(app.activeSection), "preferences": preferences, "voice": voice, "assistant": assistant,
+            "nav": navigation(app.activeSection),
+            "preferences": preferences,
+            "voice": voice, "assistant": assistant,
             "model": modelValues, "setup": setup, "build": buildValues, "volume": volume,
             "testRunning": CommandTestHarness.shared.isRunning,
             "dictation": ["formatted": dictation.lastPolished.isEmpty ? dictation.lastOriginal : dictation.lastPolished,
@@ -318,12 +325,29 @@ final class DesktopSession {
                 if let selected = RailSection(rawValue: section) { app.activeSection = selected }
             }
         case "command":
-            guard let input = args["text"] as? String, input.utf8.count <= 4096,
-                  CommandValidator.validate(input) != nil || DisplaySafety.isRecoveryRequest(input) else {
+            guard let input = args["text"] as? String, input.utf8.count <= 4096 else {
                 throw DesktopUIError("Enter a supported command of up to 4,096 bytes.")
             }
-            app.commandInput = input
-            app.executeTypedCommand()
+            if app.recoverDisplayIfRequested(input) { return "recovery" }
+            guard let command = CommandValidator.validate(input) else {
+                throw DesktopUIError("Enter a supported command of up to 4,096 bytes.")
+            }
+            let id = (args["id"] as? String).flatMap(UUID.init(uuidString:)) ?? UUID()
+            app.appendLog("[Typed] Received: '\(command)'")
+            guard app.enqueueTypedCommand(command, deliveryID: id) else {
+                throw DesktopUIError("Jarvis already has too many commands queued.")
+            }
+            return "queued"
+        case "formatText":
+            guard let text = args["text"] as? String, !text.isEmpty, text.utf8.count <= 4096 else {
+                throw DesktopUIError("Enter text to format, up to 4,096 bytes.")
+            }
+            let rules = TranscriptFormatter.format(text)
+            let directive = TranscriptFormatter.listDirective(for: text)
+            if dictation.aiFormattingEnabled, TranscriptFormatter.shouldUseLLM(rules, directive: directive) {
+                return await DictationPolisher.polish(rulesOutput: rules, directive: directive).text
+            }
+            return rules.text
         case "newSession":
             sessionResults.removeAll()
             app.resetDesktopSession()
@@ -336,6 +360,24 @@ final class DesktopSession {
             } else {
                 app.stopMicrophone()
             }
+        case "handsFree":
+            setPreference("handsFree", args["enabled"])
+        case "window":
+            guard let window = view?.window else { return nil }
+            switch args["operation"] as? String {
+            case "close": window.performClose(nil)
+            case "minimize": window.miniaturize(nil)
+            case "zoom": window.zoom(nil)
+            default: break
+            }
+        case "correction":
+            guard let heard = args["heard"] as? String, !heard.isEmpty, heard.utf8.count <= 4096,
+                  let intended = args["intended"] as? String, !intended.isEmpty, intended.utf8.count <= 4096 else {
+                throw DesktopUIError("Enter a correction of up to 4,096 bytes.")
+            }
+            let requestID = (args["requestID"] as? String).flatMap(UUID.init(uuidString:))
+            try await CommandCorrection(requestID: requestID, heard: heard, intended: intended, cause: .unknown).save()
+            return true
         case "record":
             PillShortcutCoordinator.shared.press(args["mode"] as? String == "command" ? .action : .dictate)
         case "copy":
@@ -374,10 +416,13 @@ final class DesktopSession {
             default: break
             }
         case "nextPhrase": app.advanceEnrollmentPhrase()
+        case "advancedSearch": search.showAdvancedSearch()
         case "searchState", "search", "closeSearch", "cancelSearch", "selectFile", "fileAction":
             return try await search.handleDesktopSearch(action, args)
         case "saveRoutine", "deleteRoutine", "toggleRoutine", "runRoutine":
             try await changeRoutine(action, args)
+            pushState()
+            return true
         case "checkModel": model.checkForUpdates()
         case "installModel": model.installLatest()
         case "installSpeechModel": try speechModels.install(args["id"] as? String ?? "")
@@ -411,6 +456,8 @@ final class DesktopSession {
             case "verifyAction": app.actionPillRequiresVerify = enabled
             case "verifyLive": app.voiceModeRequiresVerify = enabled
             case "spoken": app.voiceResponseEnabled = enabled
+            case "handsFree":
+                if app.voiceModeEnabled != enabled, !enabled || app.canUseVoiceMode { app.toggleVoiceMode() }
             case "rust": app.useRustPipeline = enabled
             case "login":
                 login.setEnabled(enabled)
@@ -426,6 +473,10 @@ final class DesktopSession {
         }
         guard let text = value as? String else { return }
         switch key {
+        case "threshold":
+            if let threshold = Double(text), threshold.isFinite, app.voiceProfileReady {
+                app.voiceVerificationThreshold = min(0.95, max(0.50, threshold))
+            }
         case "engine":
             if let engine = LiveSpeechModel(rawValue: text),
                engine != .moonshine || (try? speechModels.runtime(text)) != nil {
@@ -561,7 +612,7 @@ final class DesktopSession {
         let peak = max(1, sums.map(\.talkSecs).max() ?? 1)
         return zip(keys, sums).map { label, summary in
             ["date": label.count == 10 ? String(label.suffix(5)) : label,
-             "pct": summary.talkSecs / peak * 100, "speak": duration(summary.talkSecs),
+             "pct": summary.talkSecs / peak * 100, "seconds": summary.talkSecs, "speak": duration(summary.talkSecs),
              "sess": summary.sessions, "words": summary.chars / 5]
         }
     }

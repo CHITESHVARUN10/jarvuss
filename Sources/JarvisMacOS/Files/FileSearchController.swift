@@ -179,8 +179,14 @@ final class FileSearchController: NSObject, ObservableObject, NSWindowDelegate {
 
     private func presentResults() {
         guard presentsUI else { return }
+        if panel?.isKeyWindow == true { present(); return }
         if presentResultsInDesktop?() == true { panel?.orderOut(nil) }
         else { present() }
+    }
+
+    func showAdvancedSearch() {
+        present()
+        panel?.makeKeyAndOrderFront(nil)
     }
 
     private func present() {

@@ -1,0 +1,21 @@
+/* Native controls use the reference's existing layout and materials. */
+.traffic button {
+  appearance: none; padding: 0; border: 0; width: 12px; height: 12px;
+  border-radius: 50%; box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .35);
+}
+.traffic button:nth-child(1) { background: #ff5f57; }
+.traffic button:nth-child(2) { background: #febc2e; }
+.traffic button:nth-child(3) { background: #28c840; }
+.spot-list .spot-empty { white-space: pre-line; }
+.dict-text, .reply-text { white-space: pre-wrap; }
+
+.floating-surface { background: transparent; }
+.floating-surface .answer,
+.floating-surface .hud {
+  position: relative; inset: auto; transform: none; width: 100%; max-width: none;
+}
+.floating-surface .answer strong { overflow-wrap: anywhere; }
+.floating-surface .answer small:first-of-type { display: block; padding-right: 28px; }
+.floating-surface .hud-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.floating-surface .hud-notice { margin: 0; color: var(--ink-3); font-size: .88rem; }
+.floating-surface .hud-partial { max-height: 2.5em; overflow: hidden; margin: 0; color: var(--ink-2); }

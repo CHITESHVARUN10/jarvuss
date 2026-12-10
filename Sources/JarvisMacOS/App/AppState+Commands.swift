@@ -129,7 +129,7 @@ extension AppState {
             if testTrace == nil {
                 statsRecorder.recordCommand(success: outcome == .success)
                 let elapsed = startedAt.duration(to: .now).components
-                commandResults.send(DesktopCommandResult(command: command, outcome: outcome.rawValue,
+                commandResults.send(DesktopCommandResult(id: requestID, command: command, outcome: outcome.rawValue,
                     message: outcome == .cancelled ? "Command cancelled." : resultMessage, steps: resultSteps,
                     milliseconds: Int(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)))
             }

@@ -249,7 +249,10 @@ final class AppState: ObservableObject {
     /// segment carries a live partial before the split fires.
     private static let maxContinuousSpeechSeconds: TimeInterval = 8.0
     let enrollmentAcceptCooldown: TimeInterval = 1.4
-    let voiceVerificationThreshold = 0.70
+    @Published var voiceVerificationThreshold = (UserDefaults.standard.object(forKey: "jarvis.voice.threshold") as? Double)
+        .map { $0.isFinite ? min(0.95, max(0.50, $0)) : 0.70 } ?? 0.70 {
+        didSet { UserDefaults.standard.set(voiceVerificationThreshold, forKey: "jarvis.voice.threshold") }
+    }
     /// How long after hearing "Jarvis" a follow-up without the wake word is
     /// still accepted as its command ("Jarvis" … pause … "open Spotify").
     private static let pendingWakeWordGraceSeconds: TimeInterval = 4.0
@@ -949,9 +952,10 @@ final class AppState: ObservableObject {
         enqueueTypedCommand(command)
     }
 
-    func enqueueTypedCommand(_ command: String, routine: VoiceAutomation? = nil) {
+    @discardableResult
+    func enqueueTypedCommand(_ command: String, routine: VoiceAutomation? = nil, deliveryID: UUID = UUID()) -> Bool {
         let priority = CommandPriority.classify(command)
-        commandQueue.enqueue(text: command, priority: priority) { [weak self] in
+        return commandQueue.enqueue(text: command, priority: priority, deliveryID: deliveryID) { [weak self] in
             guard let self else { return }
             if let routine, !self.automations.contains(where: { $0.id == routine.id && $0.isDisabled != true }) { return }
             await self.runCommand(command, routine: routine)

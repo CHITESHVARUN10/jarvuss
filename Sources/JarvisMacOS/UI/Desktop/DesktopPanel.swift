@@ -14,7 +14,7 @@ final class DesktopPanelSurface: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 14
+        layer?.cornerRadius = 20
         layer?.masksToBounds = true
         material.material = .hudWindow
         material.blendingMode = .behindWindow

@@ -4,12 +4,20 @@ struct ContentView: View {
     let appState: AppState
     @State private var detail: DesktopDetail?
     @StateObject private var toasts = ToastCenter()
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         DesktopInterface(appState: appState) { detail = $0 }
+            .background {
+                if !reduceTransparency {
+                    NativeGlassMaterial(behindWindow: true)
+                        .clipShape(.rect(cornerRadius: 26))
+                        .allowsHitTesting(false)
+                }
+            }
             .overlay(alignment: .top) {
                 Color.clear
-                    .frame(width: 174, height: 52)
+                    .frame(width: 174, height: 22)
                     .contentShape(Rectangle())
                     .gesture(WindowDragGesture())
                     .accessibilityHidden(true)

@@ -29,3 +29,12 @@ function paintRange(range) {
 document.addEventListener('input', event => {
     if (event.target.matches('input[type="range"]')) paintRange(event.target);
 });
+
+function applyGlassMaterial({hex, rgb, glass, contrast, scale}) {
+    const style = document.documentElement.style;
+    style.setProperty('--accent', hex);
+    style.setProperty('--accent-rgb', rgb);
+    style.setProperty('--glass', glass);
+    style.setProperty('--contrast', contrast);
+    style.setProperty('--scale', scale);
+}

@@ -10,17 +10,14 @@ final class DesktopInterfaceTests: XCTestCase {
         let state = AppState(activateServices: false)
         let session = DesktopSession(app: state) { _ in }
         let web = session.makeView()
-        web.frame = NSRect(x: 0, y: 0, width: 1240, height: 790)
-        try await waitForDesktop(web, condition: "document.getElementById('workspaceFolders').children.length >= 3")
-
-        let folderCount = try await web.evaluateJavaScript("document.getElementById('workspaceFolders').children.length") as? Int
-        XCTAssertGreaterThanOrEqual(folderCount ?? 0, 3)
+        web.frame = NSRect(x: 0, y: 0, width: 1324, height: 890)
+        try await waitForDesktop(web, condition: "document.getElementById('folders').children.length >= 4")
 
         let speech = try await web.callAsyncJavaScript("""
             return {
-                shortcuts: Array.from(document.getElementById('shortcutSpeechEngine').options, option => option.value),
-                live: Array.from(document.getElementById('speechEngine').options, option => option.value),
-                catalog: Array.from(document.getElementById('setupSpeechModels').children, row => row.id)
+                shortcuts: Array.from(document.getElementById('shortcutModel').options, option => option.value),
+                live: Array.from(document.getElementById('liveModel').options, option => option.value),
+                catalog: Array.from(document.getElementById('speechModels').children, row => row.id)
             };
             """, arguments: [:], in: nil, contentWorld: .page) as? [String: [String]]
         XCTAssertEqual(speech?["shortcuts"], ["whisper", "moonshine", "speedasr", "fluid"])
@@ -28,87 +25,98 @@ final class DesktopInterfaceTests: XCTestCase {
         XCTAssertEqual(speech?["catalog"], ["speech-model-moonshine", "speech-model-speedasr", "speech-model-fluid"])
 
         let badges = try await web.callAsyncJavaScript("""
-            const initial = currentState;
-            const text = () => document.getElementById('speechBadgeModel').textContent;
-            updateDesktop({...initial, preferences: {...initial.preferences, shortcutEngine: 'fluid'}});
-            const shortcut = text();
-            updateDesktop({...initial, assistant: {...initial.assistant, live: true, liveEngine: 'moonshine'}});
-            const activeLive = document.getElementById('liveSpeechBadgeModel').textContent;
-            updateDesktop(initial);
-            return [shortcut, activeLive];
-            """, arguments: [:], in: nil, contentWorld: .page) as? [String]
-        XCTAssertEqual(badges, ["Fluid Speech Pro", "Moonshine v2 Medium"])
-
-        let timeoutControl = try await web.callAsyncJavaScript("""
-            const input = document.getElementById('modelIdleMinutes');
-            updateDesktop({...currentState, preferences: {...currentState.preferences, modelIdle: 0}});
-            return {
-                value: input.value,
-                min: input.min,
-                max: input.max,
-                label: input.labels[0].textContent
-            };
+            const {state} = await native('ready');
+            window.jarvisUI.state({...state, preferences: {...state.preferences, shortcutEngine: 'fluid', modelIdle: 0},
+                assistant: {...state.assistant, live: true, liveEngine: 'moonshine'}});
+            const input = document.querySelector('[data-pref="modelIdle"]');
+            const result = {shortcut:document.querySelector('#engShortcut').textContent,
+              live:document.querySelector('#engLive').textContent, value:input.value, min:input.min, max:input.max,
+              label:input.getAttribute('aria-label')};
+            window.jarvisUI.state(state);
+            return result;
             """, arguments: [:], in: nil, contentWorld: .page) as? [String: String]
-        XCTAssertEqual(timeoutControl, ["value": "0", "min": "0", "max": "1440",
-                                        "label": "Whisper idle timeout (min)"])
+        XCTAssertEqual(badges, ["shortcut": "Fluid Speech Pro", "live": "Moonshine v2 Medium",
+                               "value": "0", "min": "0", "max": "1440", "label": "Whisper idle timeout in minutes"])
 
-        let initialTitle = try await web.evaluateJavaScript("document.getElementById('presenceTitle').textContent") as? String
-        XCTAssertEqual(initialTitle, "Ready for a command")
-        let emptyStream = try await web.evaluateJavaScript("document.querySelector('.empty-session-msg').textContent") as? String
-        XCTAssertEqual(emptyStream, "No commands in this session.")
+        let initialTitle = try await web.evaluateJavaScript("document.getElementById('presTitle').textContent") as? String
+        XCTAssertEqual(initialTitle, "Ready when you are")
+        let emptyStream = try await web.evaluateJavaScript("document.getElementById('stream').childElementCount") as? Int
+        XCTAssertEqual(emptyStream, 0)
+
+        _ = try await web.evaluateJavaScript("""
+            document.querySelector('#modeSeg [data-mode="dictation"]').click();
+            document.getElementById('cmdInput').value = 'meeting starts soon';
+            document.getElementById('composer').dispatchEvent(new Event('submit', {cancelable:true}));
+            """)
+        try await waitForDesktop(web, condition: "Boolean(document.querySelector('#stream .reply-text'))")
+        let formattedDraft = try await web.evaluateJavaScript("document.querySelector('#stream .reply-text').textContent") as? String
+        XCTAssertEqual(formattedDraft, "Meeting starts soon.")
+        let canCorrelate = try await web.evaluateJavaScript("typeof crypto.randomUUID === 'function'") as? Bool
+        XCTAssertEqual(canCorrelate, true)
 
         let result = try await web.callAsyncJavaScript("""
             const search = await native('searchState');
-            switchView('appearance');
-            document.getElementById('orbStyleSelect').value = 'halo';
-            currentOrb = 'halo';
-            syncOrb();
-            const recordingBars = document.querySelectorAll('#inlinePreviewHud .hud-bar').length;
-            document.getElementById('previewHudPhase').value = 'result';
-            document.getElementById('previewHudPhase').dispatchEvent(new Event('change'));
-            const dictationTitle = document.querySelector('#inlinePreviewHud .hud-label').textContent;
-            document.getElementById('previewHudPhase').value = 'recording';
-            document.getElementById('previewHudMode').value = 'command';
-            document.getElementById('previewHudMode').dispatchEvent(new Event('change'));
+            document.querySelector('.nav [data-view="appearance"]').click();
+            document.querySelector('#orbGrid [data-o="halo"]').click();
+            await new Promise(resolve => setTimeout(resolve, 120));
+            const orb = document.querySelector('#orbName').textContent;
+            await native('appearance', {key:'orb', value:oldOrb});
+            const recordingBars = document.querySelectorAll('#hudPreview .wave i').length;
+            const phase = document.getElementById('pvPhase');
+            phase.value = 'result';
+            phase.dispatchEvent(new Event('change'));
+            const dictationTitle = document.querySelector('#hudPreview .lbl').textContent;
+            phase.value = 'recording';
+            const mode = document.getElementById('pvMode');
+            mode.value = 'command';
+            mode.dispatchEvent(new Event('change'));
+            const win = document.getElementById('win');
             return {
-                files: search.files.length,
-                orb: document.getElementById('orbPreview').dataset.style,
-                recordingBars,
-                dictationTitle,
-                commandTitle: document.querySelector('#inlinePreviewHud .hud-label').textContent,
-                commandBars: document.querySelectorAll('#inlinePreviewHud .hud-bar').length,
-                width: document.querySelector('.app-shell').clientWidth
+                files: search.files.length, orb, recordingBars, dictationTitle,
+                commandTitle: document.querySelector('#hudPreview .lbl').textContent,
+                commandBars: document.querySelectorAll('#hudPreview .wave i').length,
+                width: win.offsetWidth, height: win.offsetHeight, radius: getComputedStyle(win).borderRadius,
+                x: win.getBoundingClientRect().x, y: win.getBoundingClientRect().y,
+                hasPrototypeFrame: Boolean(document.querySelector('.wallpaper, .menubar, .stage'))
             };
-            """, arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
+            """, arguments: ["oldOrb": AppAppearance.shared.orbStyle.rawValue], in: nil, contentWorld: .page) as? [String: Any]
         XCTAssertEqual(result?["files"] as? Int, 0)
-        XCTAssertEqual(result?["orb"] as? String, "halo")
-        XCTAssertEqual(result?["recordingBars"] as? Int, 64)
-        XCTAssertEqual(result?["dictationTitle"] as? String, "Dictation ready")
-        XCTAssertEqual(result?["commandTitle"] as? String, "Command · listening")
-        XCTAssertEqual(result?["commandBars"] as? Int, 64)
-        XCTAssertEqual(result?["width"] as? Int, 1240)
+        XCTAssertEqual(result?["orb"] as? String, "Halo")
+        XCTAssertEqual(result?["recordingBars"] as? Int, 56)
+        XCTAssertEqual(result?["dictationTitle"] as? String, "Pasted into Notes")
+        XCTAssertEqual(result?["commandTitle"] as? String, "Listening for a command")
+        XCTAssertEqual(result?["commandBars"] as? Int, 56)
+        XCTAssertEqual(result?["width"] as? Int, 1324)
+        XCTAssertEqual(result?["height"] as? Int, 890)
+        XCTAssertEqual(result?["x"] as? Int, 0)
+        XCTAssertEqual(result?["y"] as? Int, 0)
+        XCTAssertEqual(result?["hasPrototypeFrame"] as? Bool, false)
+        XCTAssertEqual(result?["radius"] as? String, "26px")
 
+        _ = try await web.evaluateJavaScript("""
+            document.querySelector('.sidebar').style.transition = 'none';
+            """)
         web.frame.size = CGSize(width: 480, height: 540)
         let compact = try await web.callAsyncJavaScript("""
             await new Promise(resolve => setTimeout(resolve, 100));
             return {
-                width: document.querySelector('.app-shell').clientWidth,
+                width: document.querySelector('#win').offsetWidth,
                 scrollWidth: document.documentElement.scrollWidth,
-                height: document.querySelector('.app-shell').clientHeight,
-                sidebar: document.querySelector('.sidebar').clientWidth
+                height: document.querySelector('#win').offsetHeight,
+                sidebar: document.querySelector('.sidebar').offsetWidth
             };
             """, arguments: [:], in: nil, contentWorld: .page) as? [String: Int]
-        XCTAssertEqual(compact?["width"], 480)
-        XCTAssertEqual(compact?["scrollWidth"], 480)
-        XCTAssertEqual(compact?["height"], 540)
-        XCTAssertLessThanOrEqual(compact?["sidebar"] ?? 100, 42)
+        XCTAssertEqual(compact, ["width": 480, "scrollWidth": 480, "height": 540, "sidebar": 62])
+        let compactRadius = try await web.evaluateJavaScript("getComputedStyle(document.getElementById('win')).borderRadius") as? String
+        XCTAssertEqual(compactRadius, "26px")
 
         let searchReady = try await web.callAsyncJavaScript("""
-            openFileSearch();
+            document.getElementById('sideSearch').click();
             await new Promise(resolve => setTimeout(resolve, 120));
-            return document.getElementById('fileSearchModal').classList.contains('open')
-                && document.activeElement === document.getElementById('fileSearchInput')
-                && document.querySelector('#fileSearchModal .modal-foot .btn-primary').disabled;
+            const modal = document.getElementById('spotScrim');
+            return modal.classList.contains('open')
+                && document.activeElement === document.getElementById('spotInput')
+                && document.getElementById('win').inert;
             """, arguments: [:], in: nil, contentWorld: .page) as? Bool
         XCTAssertEqual(searchReady, true)
     }
@@ -135,6 +143,36 @@ final class DesktopInterfaceTests: XCTestCase {
     }
 
     @MainActor
+    func testGlassRecordingPanelUsesLiveTextAndNativeActions() async throws {
+        let web = DesktopWebView(document: "recording", transparent: true)
+        web.frame = NSRect(x: 0, y: 0, width: 460, height: 200)
+        let copy = expectation(description: "Original transcript copied through the native bridge")
+        web.handle = { action, arguments in
+            if action == "copy", arguments["original"] as? Bool == true { copy.fulfill() }
+            return nil
+        }
+        try await waitForDesktop(web)
+        let result = try await web.callAsyncJavaScript("""
+            const panel = window.jarvisUI;
+            const common = {mode:'dictation', session:'test', layout:'dictation', level:0.5};
+            panel.recording({...common, phase:'recording', limit:5, elapsed:8});
+            const bars = document.querySelectorAll('.wave i').length;
+            const timer = document.querySelector('[data-timer]').textContent;
+            panel.recording({...common, phase:'result', message:'<b>Formatted</b>', original:'raw words'});
+            const formatted = document.querySelector('.hud-text').textContent;
+            document.querySelector('[data-hud="orig"]').click();
+            const original = document.querySelector('.hud-text').textContent;
+            document.querySelector('[data-hud="copy"]').click();
+            return {bars, timer, formatted, original};
+            """, arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
+        XCTAssertEqual(result?["bars"] as? Int, 56)
+        XCTAssertEqual(result?["timer"] as? String, "0:08 of 5:00")
+        XCTAssertEqual(result?["formatted"] as? String, "<b>Formatted</b>")
+        XCTAssertEqual(result?["original"] as? String, "raw words")
+        await fulfillment(of: [copy], timeout: 1)
+    }
+
+    @MainActor
     func testDictationUsesNativePanelAndCleansRepeatedWordsBeforeDisplayingResult() throws {
         let app = NSApplication.shared
         let existingWindows = Set(app.windows.map(ObjectIdentifier.init))
@@ -158,7 +196,7 @@ final class DesktopInterfaceTests: XCTestCase {
         controller.toggleDictation()
         window = app.windows.first { $0 is NSPanel && !existingWindows.contains(ObjectIdentifier($0)) }
         let panel = try XCTUnwrap(window)
-        let host = try XCTUnwrap(panel.contentView as? NSHostingView<DictationHUDView>)
+        let host = try XCTUnwrap(panel.contentView as? DesktopRecordingPanel)
         XCTAssertEqual(panel.frame.size, DictationHUDLayout.recordingSize)
         controller.livePreviewEnabled = true
         controller.partialTranscript = "Check the API"

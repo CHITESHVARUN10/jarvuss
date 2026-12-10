@@ -35,7 +35,7 @@ enum FloatPanel {
     }
 
     private static func prepare() {
-        let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 122),
+        let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 122),
                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         let surface = DesktopPanelSurface(frame: .zero)
         window.isFloatingPanel = true
@@ -49,7 +49,7 @@ enum FloatPanel {
         window.contentView = surface
         surface.onResize = { [weak window] height in
             guard let window, window.isVisible else { return }
-            let size = NSSize(width: 300, height: min(300, max(75, height)))
+            let size = NSSize(width: 260, height: min(300, max(75, height)))
             if window.frame.size != size { window.setContentSize(size); position() }
         }
         surface.onAction = { [weak window] action in

@@ -15,6 +15,7 @@ extension FileSearchController {
             "hasContext": hasContext, "draft": desktopDraft,
             "files": results.map {
                 ["id": $0.id, "name": $0.name, "folder": $0.url.deletingLastPathComponent().lastPathComponent,
+                 "path": $0.url.path, "directory": $0.isDirectory,
                  "size": $0.isDirectory ? "—" : ByteCountFormatter.string(fromByteCount: $0.size, countStyle: .file),
                  "date": $0.modified.formatted(date: .abbreviated, time: .omitted)]
             }
@@ -50,6 +51,10 @@ extension FileSearchController {
             let name = args["operation"] as? String ?? ""
             guard let operation = FileResultOperation(rawValue: name == "finder" ? "reveal" : name),
                   let index = args["index"] as? Int else { throw DesktopUIError("Choose a result first.") }
+            if let id = args["id"] as? String,
+               (index <= 0 || !results.indices.contains(index - 1) || results[index - 1].id != id) {
+                throw DesktopUIError("Search results changed. Choose a result again.")
+            }
             let result = act(FileResultSelection(operation: operation, index: index))
             return ["success": result.success, "message": result.message]
         default: throw DesktopUIError("Unknown file search action.")

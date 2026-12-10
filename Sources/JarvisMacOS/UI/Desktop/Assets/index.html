@@ -1,941 +1,540 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
-<title>Jarvis</title>
-<link rel="stylesheet" href="interface.css">
-<link rel="stylesheet" href="desktop.css">
-
+<meta name="color-scheme" content="dark">
+<title>Jarvis Glass</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'">
+<link rel="stylesheet" href="glass.css">
+<link rel="stylesheet" href="glass-native.css">
 </head>
-<body>
-<div class="app-shell">
+<body class="desktop-surface">
 
-  <!-- =======================================================================
-       UNIFIED 48px macOS TOOLBAR
-       ======================================================================= -->
-  <header class="titlebar">
-    <div class="titlebar-left">
-      <div class="traffic-lights" aria-hidden="true">
+<!-- Icon sprite -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-assistant" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2.5 4.5 13.5H11l-1 8 8.5-11H12l1-8Z"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" stroke="none" opacity=".35"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M21.5 12h-3M5.5 12h-3M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1M18.7 18.7l-2.1-2.1M7.4 7.4 5.3 5.3"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M9.5 4.5v15"/></symbol>
+    <symbol id="i-inspector" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M14.5 4.5v15"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5v14l12-7Z"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4Z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.5h7.5A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></symbol>
+    <symbol id="i-app" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4.5"/><path d="M9 12h6M12 9v6"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5v14l-4.5-4.5H4Z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 1 1 8 0v3"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v6c0 4.5 3.2 7.8 7.5 9 4.3-1.2 7.5-4.5 7.5-9V6Z"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/></symbol>
+    <symbol id="i-text" viewBox="0 0 24 24"><path d="M4 6h16M4 11h11M4 16h16M4 21h9"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 12h2M7 8v8M11 4v16M15 8v8M19 10.5v3M21 12h.01"/></symbol>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.5"/><path d="M4.5 5.5v13c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5v-13M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="14" r="4.5"/><path d="m11.5 11 8.5-8.5M17 5.5l2.5 2.5M14.5 8l2 2"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+    <symbol id="i-restore" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2.5"/><path d="M8 20.5h8M12 16.5v4"/><path d="m9.5 10.5 2 2 3.5-4"/></symbol>
+  </defs>
+</svg>
 
-      </div>
-      <button class="toolbar-btn" id="toggleSidebarBtn" aria-expanded="true" title="Toggle Sidebar">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-          <rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/>
-        </svg>
-      </button>
+<div class="window spec" id="win">
+
+  <!-- ========================= SIDEBAR ========================= -->
+  <aside class="sidebar spec" aria-label="Sidebar">
+    <div class="traffic" role="group" aria-label="Window controls"><button type="button" data-window="close" aria-label="Close" title="Close"></button><button type="button" data-window="minimize" aria-label="Minimize" title="Minimize"></button><button type="button" data-window="zoom" aria-label="Zoom" title="Zoom"></button></div>
+    <button class="side-search" id="sideSearch" title="Search files (⌘K)">
+      <svg class="i"><use href="#i-search"/></svg><span>Search files</span><span class="kbd">⌘K</span>
+    </button>
+
+    <div class="side-label">Workspace</div>
+    <nav class="nav" aria-label="Workspace">
+      <button data-view="assistant" aria-current="page"><svg class="i"><use href="#i-assistant"/></svg><span class="t">Assistant</span><span class="kc">⌘1</span></button>
+      <button data-view="voice"><svg class="i"><use href="#i-mic"/></svg><span class="t">Voice &amp; Speech</span><span class="kc">⌘2</span></button>
+      <button data-view="routines"><svg class="i"><use href="#i-bolt"/></svg><span class="t">Routines</span><span class="kc">⌘3</span></button>
+      <button data-view="activity"><svg class="i"><use href="#i-chart"/></svg><span class="t">Activity</span><span class="kc">⌘4</span></button>
+    </nav>
+    <div class="side-label">System</div>
+    <nav class="nav" aria-label="System">
+      <button data-view="appearance"><svg class="i"><use href="#i-palette"/></svg><span class="t">Appearance</span><span class="kc">⌘5</span></button>
+      <button data-view="settings"><svg class="i"><use href="#i-gear"/></svg><span class="t">Settings</span><span class="kc">⌘6</span></button>
+    </nav>
+
+    <div class="side-foot">
+      <div class="engine"><span class="dot ok"></span><small>Shortcut speech</small><strong id="engShortcut">Whisper Turbo</strong></div>
+      <div class="engine hidden" id="engLiveWrap"><span class="dot live"></span><small>Live speech</small><strong id="engLive">Apple Speech</strong></div>
+      <div class="engine"><span class="dot ok"></span><small>Intent</small><strong id="engIntent">t5-small on Rust</strong></div>
     </div>
+  </aside>
 
-    <div class="titlebar-center">
-      <strong>Jarvis</strong>
-      <span>/</span>
-      <span id="toolbarViewTitle">Assistant</span>
-    </div>
+  <!-- ========================= MAIN ========================= -->
+  <div class="main">
+    <header class="toolbar">
+      <div class="traffic main-traffic" role="group" aria-label="Window controls"><button type="button" data-window="close" aria-label="Close" title="Close"></button><button type="button" data-window="minimize" aria-label="Minimize" title="Minimize"></button><button type="button" data-window="zoom" aria-label="Zoom" title="Zoom"></button></div>
+      <button class="tb-btn" id="tglSidebar" aria-pressed="true" title="Toggle sidebar"><svg class="i"><use href="#i-sidebar"/></svg></button>
+      <h1 id="viewTitle">Assistant</h1>
+      <span class="sp"></span>
+      <span class="mic-pill" id="micPill"><span class="dot" id="micDot"></span><span id="micText">Microphone off</span></span>
+      <button class="tb-btn" id="tbSearch" title="Search files (⌘K)"><svg class="i"><use href="#i-search"/></svg></button>
+      <button class="tb-btn" id="tglInspector" aria-pressed="true" title="Toggle session panel"><svg class="i"><use href="#i-inspector"/></svg></button>
+    </header>
 
-    <div class="titlebar-right">
-      <button class="toolbar-btn" id="openFileSearchBtn" title="Spotlight File Search (⌘K)">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-          <circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/>
-        </svg>
-        <span>Search</span>
-        <span class="kbd">⌘K</span>
-      </button>
-      <span class="pill-status"><span class="dot"></span>On device</span>
-      <button class="toolbar-btn active" id="toggleInspectorBtn" aria-expanded="true" title="Toggle Session Inspector">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-          <rect x="3" y="4" width="18" height="16" rx="2"/><line x1="15" y1="4" x2="15" y2="20"/>
-        </svg>
-      </button>
-    </div>
-  </header>
+    <div class="views">
 
-  <div class="workspace">
-
-    <!-- =====================================================================
-         COLLAPSIBLE NATIVE SOURCE-LIST SIDEBAR (216px)
-         ===================================================================== -->
-    <aside class="sidebar" id="sidebar">
-      <button class="sidebar-search-btn" id="sidebarSearchBtn">
-        <span>Search files…</span>
-        <span class="kbd">⌘K</span>
-      </button>
-
-      <div class="nav-group-label">Workspace</div>
-      <nav class="nav-list" aria-label="Workspace">
-        <button class="nav-item active" data-view="assistant" aria-label="Assistant" title="Assistant" aria-current="page">
-          <span class="nav-item-left">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/></svg>
-            Assistant
-          </span>
-          <span class="kbd">⌘1</span>
-        </button>
-        <button class="nav-item" data-view="voice" aria-label="Voice & Speech" title="Voice & Speech">
-          <span class="nav-item-left">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
-            Voice &amp; Speech
-          </span>
-          <span class="kbd">⌘2</span>
-        </button>
-        <button class="nav-item" data-view="routines" aria-label="Routines" title="Routines">
-          <span class="nav-item-left">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-            Routines
-          </span>
-          <span class="kbd">⌘3</span>
-        </button>
-        <button class="nav-item" data-view="activity" aria-label="Activity" title="Activity">
-          <span class="nav-item-left">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/></svg>
-            Activity
-          </span>
-          <span class="kbd">⌘4</span>
-        </button>
-      </nav>
-
-      <div class="nav-group-label">System</div>
-      <nav class="nav-list" aria-label="System">
-        <button class="nav-item" data-view="appearance" aria-label="Appearance" title="Appearance">
-          <span class="nav-item-left">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" opacity="0.2"/></svg>
-            Appearance
-          </span>
-          <span class="kbd">⌘5</span>
-        </button>
-        <button class="nav-item" data-view="settings" aria-label="Settings" title="Settings">
-          <span class="nav-item-left">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
-            Settings
-          </span>
-          <span class="kbd">⌘6</span>
-        </button>
-      </nav>
-
-      <div class="sidebar-footer">
-        <div class="engine-chip">
-          <span>Shortcuts</span>
-          <strong id="speechBadgeModel">Whisper Turbo</strong>
-        </div>
-        <div class="engine-chip hidden" id="liveSpeechBadge">
-          <span>Live speech</span>
-          <strong id="liveSpeechBadgeModel"></strong>
-        </div>
-        <div class="engine-chip">
-          <span>Intent</span>
-          <strong>t5-small · Rust</strong>
-        </div>
-      </div>
-    </aside>
-
-    <!-- =====================================================================
-         MAIN STAGE
-         ===================================================================== -->
-    <main class="main-stage">
-
-      <!-- ===================================================================
-           VIEW 1: ASSISTANT COMMAND CENTER
-           =================================================================== -->
-      <section class="view active" id="view-assistant">
-        <div class="assistant-layout">
-          <div class="assistant-main">
-
-            <!-- Compact High-Craft Presence Header -->
-            <div class="presence-bar">
-              <div class="presence-left">
-                <button class="orb-trigger" id="orbListenBtn" type="button" aria-pressed="false" title="Toggle live listening" aria-label="Start live listening">
-                  <span class="orb-pulse-ring" aria-hidden="true"></span>
-                  <span id="orbMain" class="orb-optic" data-style="liquid" aria-hidden="true"><span class="orb-art"></span></span>
-                </button>
-                <div class="presence-text">
-                  <h2>
-                    <span id="presenceTitle">Ready for a command</span>
-                    <span class="live-wave" id="presenceWave" aria-hidden="true">
-                      <span></span><span></span><span></span><span></span>
-                    </span>
-                  </h2>
-                  <p id="presenceSubtitle">Run a command, find a file, or dictate at your cursor.</p>
-                </div>
-              </div>
-              <button class="btn btn-sm" id="newSessionBtn">+ New session</button>
-            </div>
-
-            <!-- Structured Command Execution Stream -->
-            <div class="command-stream" id="commandStream" role="log" aria-label="Command stream">
-              <div class="empty-session-msg">No commands in this session.</div>
-            </div>
-
-            <!-- Interactive Command / Dictation Composer -->
-            <div class="composer-wrap">
-              <div class="composer-box">
-                <div class="composer-top">
-                  <input type="text" class="composer-input" id="commandInput" placeholder="Type a command or ask Jarvis…" aria-label="Command input" />
-                  <button class="btn btn-primary btn-sm" id="sendCommandBtn">Run ↵</button>
-                </div>
-                <div class="composer-bottom">
-                  <div style="display:flex; align-items:center; gap:8px;">
-                    <div class="segmented" id="composerModeSeg">
-                      <button class="seg-btn active" data-mode="command">Command</button>
-                      <button class="seg-btn" data-mode="dictation">Dictation</button>
-                    </div>
-                    <button class="btn btn-sm" id="recordHudBtn">Record</button>
-                  </div>
-                  <div class="composer-shortcuts" style="font-size:11px; color:var(--text-tertiary);">
-                    <span class="kbd">⌘⇧A</span> command &nbsp;·&nbsp; <span class="kbd">⌘⇧D</span> dictation
-                  </div>
-                </div>
-              </div>
-              <div class="composer-chips">
-                <button class="chip" onclick="openSettingsSub('files')">Open project</button>
-                <button class="chip" onclick="runCommand('New tab in Brave')">New tab in Brave</button>
-                <button class="chip" onclick="prefill('Play song ')">Play a song</button>
-                <button class="chip" onclick="runCommand('List files in downloads')">List files in downloads</button>
-                <button class="chip" onclick="runCommand('What\'s the time?')">What's the time?</button>
-              </div>
-            </div>
+      <!-- ===== ASSISTANT ===== -->
+      <section class="view active" id="view-assistant" aria-label="Assistant">
+        <div class="presence" id="presence">
+          <button class="orb-btn" id="orbBtn" aria-pressed="false" aria-label="Start live listening" title="Toggle live listening">
+            <canvas id="orbMain" width="352" height="352"></canvas>
+          </button>
+          <div class="presence-copy">
+            <h2 id="presTitle">Ready when you are</h2>
+            <p id="presSub">Run a command, find a file, or dictate at your cursor. Tap the orb to listen hands-free.</p>
           </div>
+          <button class="btn sm quiet new-session" id="newSession"><svg class="i"><use href="#i-plus"/></svg>New session</button>
+        </div>
 
-          <!-- Collapsible Right-Hand Session Inspector (264px) -->
-          <aside class="inspector" id="sessionInspector">
-            <div class="inspector-head">
-              <span>Session</span>
+        <div class="stream" id="stream" role="log" aria-label="Session"></div>
+
+        <div class="composer-wrap">
+          <div class="chips" id="chips">
+            <button class="chip" data-run="Open project jarvis_code">Open project</button>
+            <button class="chip" data-run="New tab in Brave">New tab in Brave</button>
+            <button class="chip" data-fill="Play ">Play a song</button>
+            <button class="chip" data-run="List files in Downloads">List files in Downloads</button>
+            <button class="chip" data-run="What's the time?">What’s the time?</button>
+          </div>
+          <form class="composer" id="composer" autocomplete="off">
+            <div class="composer-top">
+              <button type="button" class="mic-btn" id="recordBtn" title="Record a voice command (⌘⇧A)" aria-label="Record"><svg class="i"><use href="#i-mic"/></svg></button>
+              <input id="cmdInput" placeholder="Type a command or ask Jarvis" aria-label="Command">
+              <button type="submit" class="send-btn" id="sendBtn" disabled aria-label="Run"><svg class="i"><use href="#i-up"/></svg></button>
             </div>
-
-            <div class="inspector-sec">
-              <div class="inspector-sec-title">Input</div>
-              <div class="inspector-row">
-                <span>Live listening</span>
-                <label class="switch"><input type="checkbox" id="liveListenToggle" aria-label="Live listening"><span class="switch-track"></span></label>
+            <div class="composer-bottom">
+              <div class="seg sm" id="modeSeg" role="group" aria-label="Mode">
+                <button type="button" data-mode="command" aria-pressed="true">Command</button>
+                <button type="button" data-mode="dictation" aria-pressed="false">Dictation</button>
               </div>
-              <div class="row-desc mono" style="font-size:11px;">Microphone level</div>
-              <div class="input-meter" id="inputLevelMeter" aria-hidden="true"></div>
+              <div class="composer-hint"><span class="kbd">⌘⇧A</span> voice command <span class="kbd">⌘⇧D</span> dictate anywhere</div>
             </div>
-
-            <div class="inspector-sec">
-              <div class="inspector-sec-title">Quick Controls</div>
-              <div class="inspector-row">
-                <span>Output volume</span>
-                <span class="mono tabular" id="volLabel" style="font-size:11.5px;">—</span>
-              </div>
-              <input type="range" min="0" max="100" value="0" id="volSlider" disabled aria-label="Output volume" />
-              <div class="inspector-row" style="margin-top:4px;">
-                <span>Verify commands</span>
-                <label class="switch"><input type="checkbox" id="verifyCmdToggle"><span class="switch-track"></span></label>
-              </div>
-              <div class="inspector-row">
-                <span>Spoken replies</span>
-                <label class="switch"><input type="checkbox" id="spokenReplyToggle" checked><span class="switch-track"></span></label>
-              </div>
-            </div>
-
-            <div class="inspector-sec">
-              <div class="inspector-sec-title">Workspace Folder</div>
-              <div class="folder-picker-list" id="workspaceFolders">
-              </div>
-            </div>
-
-            <div class="inspector-sec">
-              <div class="inspector-sec-title">Voice &amp; Behavior</div>
-              <div class="inspector-row">
-                <span>Voice profile</span>
-                <span class="status-badge" id="inspectorVoiceBadge">Not set</span>
-              </div>
-              <button class="stream-action-link" style="text-align:left;" onclick="switchView('voice')">Manage voice profile →</button>
-              <button class="stream-action-link" style="text-align:left;" onclick="openSettingsSub('behavior')">Assistant preferences →</button>
-            </div>
-
-            <div class="inspector-sec">
-              <div class="inspector-sec-title">Recent Commands</div>
-              <div id="recentCmdList" style="display:flex; flex-direction:column; gap:5px;"></div>
-          </aside>
+          </form>
         </div>
       </section>
 
-      <!-- ===================================================================
-           VIEW 2: VOICE & SPEECH
-           =================================================================== -->
-      <section class="view" id="view-voice">
-        <div class="view-scroll">
-          <div class="view-header">
-            <div>
-              <h1 class="view-title">Voice &amp; Speech</h1>
-              <p class="view-subtitle">Your local voice profile, recognition engine, and dictation preferences.</p>
-            </div>
-            <div class="segmented" id="voiceTabSeg">
-              <button class="seg-btn active" data-tab="recognition">Recognition</button>
-              <button class="seg-btn" data-tab="dictation">Dictation</button>
+      <!-- ===== VOICE ===== -->
+      <section class="view" id="view-voice" aria-label="Voice and speech">
+        <div class="scroll"><div class="narrow">
+          <div class="view-head">
+            <p>Your voice profile, the speech models Jarvis listens with, and how dictation lands in other apps.</p>
+            <div class="seg" id="voiceSeg" role="group" aria-label="Voice section">
+              <button data-tab="recognition" aria-pressed="true">Recognition</button>
+              <button data-tab="dictation" aria-pressed="false">Dictation</button>
             </div>
           </div>
 
-          <!-- Recognition Tab -->
-          <div id="voice-tab-recognition">
-          <!-- Interactive Voice Enrollment Card -->
-          <div class="group-card" style="margin-bottom:20px;">
-            <div class="row" style="flex-wrap:wrap;">
-              <div class="row-info">
-                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <span class="row-title">Make Jarvis familiar with your voice</span>
-                  <span class="status-badge" id="voiceProfileBadge">No voice profile yet</span>
-                </div>
-                <span class="row-desc">One phrase at a time, with three samples per phrase.</span>
-              </div>
-              <div style="display:flex; gap:8px; flex-shrink:0;">
-                <button class="btn btn-primary btn-sm" id="startEnrollBtn" onclick="startEnrollment()">Start enrollment</button>
-                <button class="btn btn-sm" id="retrainVoiceBtn" disabled onclick="startEnrollment(true)">Retrain profile</button>
-                <button class="btn btn-ghost btn-sm" id="clearVoiceBtn" disabled onclick="clearEnrollment()">Clear profile</button>
-              </div>
-            </div>
-
-            <p class="row-desc hidden" id="enrollmentStatus" role="status"></p>
-            <section class="enroll-flow hidden" id="enrollFlow" aria-label="Voice enrollment">
-              <div class="enrollment-head">
-                <strong id="enrollStepHeader"></strong>
-                <button class="btn btn-ghost btn-sm" type="button" onclick="cancelEnrollment()">Pause</button>
-              </div>
-              <div class="progress-track" id="enrollProgress" role="progressbar" aria-label="Voice samples" aria-valuemin="0" aria-valuemax="42" aria-valuenow="0">
-                <div class="progress-fill" id="enrollProgressFill"></div>
-              </div>
-              <p class="enrollment-phrase" id="enrollPhrase"></p>
-              <div class="enrollment-head">
-                <span class="row-desc" id="enrollHint" role="status"></span>
-                <button class="btn btn-primary btn-sm" id="capturePhraseBtn" type="button" onclick="native('nextPhrase')">Next phrase</button>
-              </div>
-            </section>
-          </div>
-
-            <div class="section-label">Recognition</div>
-            <div class="group-card">
-              <div class="row">
-                <div class="row-info">
-                  <span class="row-title">Live speech</span>
-                  <span class="row-desc">Applies when you restart live listening.</span>
-                </div>
-                <select class="select" id="speechEngine" aria-label="Live speech engine">
-                  <option value="apple">Apple · on device</option>
-                  <option value="whisper">Whisper Turbo</option>
-                  <option value="moonshine" disabled>Moonshine v2 Medium</option>
-                </select>
-              </div>
-              <div class="row">
-                <div class="row-info">
-                  <span class="row-title">Apple Speech language</span>
-                  <span class="row-desc">Use a locale such as en-IN, en-US, or en-GB.</span>
-                </div>
-                <input type="text" class="input mono" value="en-IN" style="width:96px; text-align:right;" id="speechLanguage" aria-label="Recognition language" />
-              </div>
-              <div class="row">
-                <div class="row-info">
-                  <span class="row-title">Shortcut speech model</span>
-                  <span class="row-desc">Used for both ⌘⇧A commands and ⌘⇧D dictation. Install alternatives in Settings → Setup.</span>
-                </div>
-                <select class="select" id="shortcutSpeechEngine" aria-label="Shortcut speech model">
-                  <option value="whisper">Whisper Turbo</option>
-                  <option value="moonshine" disabled>Moonshine v2 Medium</option>
-                  <option value="speedasr" disabled>SpeedASR v1</option>
-                  <option value="fluid" disabled>Fluid Speech Pro</option>
-                </select>
-              </div>
-              <div class="row">
-                <div class="row-info">
-                  <label class="row-title" for="modelIdleMinutes">Whisper idle timeout (min)</label>
-                  <span class="row-desc" id="modelIdleDetails">Free Whisper memory after inactivity. Enter 0 to keep it loaded.</span>
-                </div>
-                <input class="input" id="modelIdleMinutes" type="number" min="0" max="1440" step="1" value="15"
-                       aria-describedby="modelIdleDetails">
-              </div>
-            </div>
-
-            <div class="section-label">Voice Verification</div>
-            <div class="group-card">
-              <div class="row">
-                <div class="row-info">
-                  <span class="row-title">Action commands</span>
-                  <span class="row-desc">Verify your voice before carrying out a command with ⌘⇧A.</span>
-                </div>
-                <label class="switch"><input type="checkbox" id="verifyActionToggle"><span class="switch-track"></span></label>
-              </div>
-              <div class="row">
-                <div class="row-info">
-                  <span class="row-title">Live mode</span>
-                  <span class="row-desc">Verify your voice after the wake word.</span>
-                </div>
-                <label class="switch"><input type="checkbox" id="verifyLiveToggle"><span class="switch-track"></span></label>
-              </div>
-              <div class="row">
-                <div class="row-info">
-                  <span class="row-title">Similarity threshold</span>
-                  <span class="row-desc">Minimum speaker embedding match required to execute.</span>
-                </div>
-                <div style="display:flex; align-items:center; gap:10px;">
-                  <span class="row-meta tabular" id="simThreshVal">0.78</span>
-                  <input type="range" min="0.50" max="0.95" step="0.01" value="0.78" id="simThreshSlider" disabled aria-label="Similarity threshold" />
-                </div>
-              </div>
-            </div>
-            <p style="font-size:11.5px; color:var(--text-tertiary); margin-top:10px;">Your voice profile stays on this Mac.</p>
-          </div>
-
-          <!-- Dictation Tab -->
-          <div id="voice-tab-dictation" class="hidden">
-            <div class="grid-2 dictation-layout">
+          <div id="voice-recognition">
+            <div class="enroll" id="enrollCard">
+              <div class="voiceprint"><canvas id="voiceprint" width="184" height="184"></canvas></div>
               <div>
-                <div class="section-label" style="display:flex; justify-content:space-between; align-items:center;">
-                  <span>Dictation preferences</span>
-                  <button class="btn btn-sm" onclick="startOrFinishHud('dictation')">Try dictation</button>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+                  <h3 style="margin:0">Teach Jarvis your voice</h3>
+                  <span class="badge" id="profileBadge">No profile yet</span>
                 </div>
-                <div class="group-card">
-                  <div class="row">
-                    <div class="row-info">
-                      <span class="row-title">AI formatting</span>
-                      <span class="row-desc">Optional local punctuation &amp; cleanup after transcription.</span>
-                    </div>
-                    <label class="switch"><input type="checkbox" id="formatToggle"><span class="switch-track"></span></label>
-                  </div>
-                  <div class="row">
-                    <div class="row-info">
-                      <span class="row-title">Paste at the cursor</span>
-                      <span class="row-desc">Insert text directly into your active macOS application.</span>
-                    </div>
-                    <label class="switch"><input type="checkbox" id="pasteToggle"><span class="switch-track"></span></label>
-                  </div>
-                  <div class="row">
-                    <div class="row-info">
-                      <span class="row-title">Keep the original</span>
-                      <span class="row-desc">Retain the raw transcript alongside the formatted result.</span>
-                    </div>
-                    <label class="switch"><input type="checkbox" id="originalToggle"><span class="switch-track"></span></label>
-                  </div>
-                  <details class="row trace-details">
-                    <summary>Recording &amp; result panel</summary>
-                    <div class="row"><label for="recordLimit">Maximum recording time (min)</label><input class="input" id="recordLimit" type="number" min="1" max="60"></div>
-                    <div class="row"><label for="resultDuration">Copy card duration (sec)</label><input class="input" id="resultDuration" type="number" min="1" max="10"></div>
+                <p id="enrollBlurb">Read 14 short phrases, three times each. It takes about four minutes and the profile never leaves this Mac.</p>
+                <div class="enroll-actions">
+                  <button class="btn primary" id="enrollStart">Start enrollment</button>
+                  <button class="btn" id="enrollRetrain" disabled>Retrain</button>
+                  <button class="btn quiet danger" id="enrollClear" disabled>Clear profile</button>
+                </div>
+              </div>
+              <div class="enroll-flow hidden" id="enrollFlow">
+                <div class="phrase-meta"><span id="enrollStep">Phrase 1 of 14</span><button class="btn sm quiet" id="enrollPause">Pause</button></div>
+                <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="42" id="enrollBar"><div></div></div>
+                <p class="phrase" id="enrollPhrase"></p>
+                <div class="phrase-meta">
+                  <div class="samples" id="enrollSamples"><i></i><i></i><i></i></div>
+                  <span id="enrollHint" role="status">Read the phrase aloud, then record a sample.</span>
+                  <button class="btn primary sm" id="enrollRec"><svg class="i"><use href="#i-mic"/></svg>Record sample</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="group-title">Recognition</div>
+            <div class="group">
+              <div class="row"><div class="row-text"><b>Shortcut speech model</b><small>Used for ⌘⇧A commands and ⌘⇧D dictation.</small></div>
+                <select class="select" id="shortcutModel" data-pref="shortcutEngine" aria-label="Shortcut speech model">
+                  <option value="whisper">Whisper Turbo</option>
+                  <option value="moonshine">Moonshine v2 Medium</option>
+                  <option value="speedasr" disabled>SpeedASR v1 (not installed)</option>
+                  <option value="fluid" disabled>Fluid Speech Pro (not installed)</option>
+                </select></div>
+              <div class="row"><div class="row-text"><b>Live speech</b><small>Takes effect the next time live listening starts.</small></div>
+                <select class="select" id="liveModel" data-pref="engine" aria-label="Live speech model">
+                  <option value="apple">Apple Speech</option>
+                  <option value="whisper">Whisper Turbo</option>
+                  <option value="moonshine">Moonshine v2 Medium</option>
+                </select></div>
+              <div class="row"><div class="row-text"><b>Apple Speech language</b><small>A locale such as en-IN, en-US or en-GB.</small></div>
+                <input class="field num" style="width:84px" value="en-IN" data-pref="locale" aria-label="Apple Speech language"></div>
+              <div class="row"><div class="row-text"><b>Whisper idle timeout</b><small>Minutes before Whisper is unloaded from memory. Enter 0 to keep it loaded.</small></div>
+                <div class="row-end"><input class="field num" type="number" min="0" max="1440" value="15" data-pref="modelIdle" aria-label="Whisper idle timeout in minutes"><span>min</span></div></div>
+            </div>
+
+            <div class="group-title">Voice verification</div>
+            <div class="group">
+              <div class="row"><div class="row-text"><b>Verify action commands</b><small>Match your voice before running a ⌘⇧A command.</small></div>
+                <label class="switch"><input type="checkbox" id="verifyAction" data-sync="verify" data-pref="verifyAction" aria-label="Verify action commands"><span></span></label></div>
+              <div class="row"><div class="row-text"><b>Verify live mode</b><small>Match your voice after the wake word.</small></div>
+                <label class="switch"><input type="checkbox" id="verifyLive" data-pref="verifyLive" aria-label="Verify live mode"><span></span></label></div>
+              <div class="row"><div class="row-text"><b>Similarity threshold</b><small>How closely a voice must match your profile. Needs a profile.</small></div>
+                <div class="row-end"><span class="tab" id="simVal">0.78</span><input type="range" min="0.5" max="0.95" step="0.01" value="0.78" id="simSlider" disabled aria-label="Similarity threshold"></div></div>
+            </div>
+            <p class="footnote"><svg class="i" style="width:13px;height:13px"><use href="#i-lock"/></svg>Your voice profile stays on this Mac.</p>
+          </div>
+
+          <div id="voice-dictation" class="hidden">
+            <div class="cols">
+              <div>
+                <div class="group-title">Preferences <button class="btn sm" id="tryDictation"><svg class="i"><use href="#i-mic"/></svg>Try dictation</button></div>
+                <div class="group">
+                  <div class="row"><div class="row-text"><b>AI formatting</b><small>Local punctuation and casing. Qwen handles lists and self-corrections.</small></div>
+                    <label class="switch"><input type="checkbox" checked data-pref="format" aria-label="AI formatting"><span></span></label></div>
+                  <div class="row"><div class="row-text"><b>Paste at the cursor</b><small>Insert text into the app you’re using. A copy card appears if the paste can’t be confirmed.</small></div>
+                    <label class="switch"><input type="checkbox" checked data-pref="paste" aria-label="Paste at the cursor"><span></span></label></div>
+                  <div class="row"><div class="row-text"><b>Keep the original</b><small>Save the raw transcript next to the formatted one.</small></div>
+                    <label class="switch"><input type="checkbox" checked data-pref="original" aria-label="Keep the original"><span></span></label></div>
+                  <details class="disclosure">
+                    <summary><svg class="i"><use href="#i-chev"/></svg>Recording and result panel</summary>
+                    <div class="row"><div class="row-text"><b>Maximum recording time</b></div><div class="row-end"><input class="field num" type="number" value="5" min="1" max="60" data-pref="recordLimit" aria-label="Maximum recording time"><span>min</span></div></div>
+                    <div class="row"><div class="row-text"><b>Copy card duration</b></div><div class="row-end"><input class="field num" type="number" value="6" min="1" max="10" data-pref="resultDuration" aria-label="Copy card duration"><span>sec</span></div></div>
                   </details>
                 </div>
               </div>
-
               <div>
-                <div class="section-label" style="display:flex; justify-content:space-between; align-items:center;">
-                  <span id="dictationResultTitle">Last dictation</span>
-                  <span class="mono tabular" id="dictWordCount" style="text-transform:none; font-weight:400;"></span>
-                </div>
-                <div class="group-card dictation-result">
-                  <div class="dictation-tools">
-                    <div class="segmented" id="dictViewSeg">
-                      <button class="seg-btn active" data-mode="formatted">Formatted</button>
-                      <button class="seg-btn" data-mode="original">Original</button>
+                <div class="group-title">Last dictation <span class="kv" id="dictWords"></span></div>
+                <div class="group dict-result">
+                  <div class="dict-tools">
+                    <div class="seg sm" id="dictSeg" role="group" aria-label="Transcript version">
+                      <button data-v="formatted" aria-pressed="true">Formatted</button>
+                      <button data-v="original" aria-pressed="false">Original</button>
                     </div>
-                    <button class="btn btn-sm" id="copyDictBtn" onclick="copyLastDictation()">Copy</button>
+                    <button class="btn sm" id="copyDict"><svg class="i"><use href="#i-copy"/></svg>Copy</button>
                   </div>
-                  <p class="hud-transcript" id="lastDictText"></p>
-                  <div class="copy-status" id="copyDictStatus" role="status"></div>
-                  <div style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border); font-size:11.5px; color:var(--text-tertiary);">
-                    Each new dictation replaces the previous one.
-                  </div>
+                  <p class="dict-text" id="dictText"></p>
+                  <p class="footnote" style="margin:0">Each new dictation replaces this one.</p>
                 </div>
               </div>
             </div>
           </div>
-        </div>
+        </div></div>
       </section>
 
-      <!-- ===================================================================
-           VIEW 3: ROUTINES
-           =================================================================== -->
-      <section class="view" id="view-routines">
-        <div class="view-scroll">
-          <div class="view-header">
-            <div>
-              <h1 class="view-title">Routines</h1>
-              <p class="view-subtitle">Chain local macOS actions together and trigger them with a single phrase.</p>
-            </div>
-            <button class="btn btn-primary" onclick="openRoutineModal()">+ New routine</button>
+      <!-- ===== ROUTINES ===== -->
+      <section class="view" id="view-routines" aria-label="Routines">
+        <div class="scroll"><div class="narrow">
+          <div class="view-head">
+            <p>Chain actions together and run them with one phrase. Routines run in order and are stored on this Mac.</p>
+            <button class="btn primary" id="newRoutine"><svg class="i"><use href="#i-plus"/></svg>New routine</button>
           </div>
-
-          <div class="group-card" id="routinesList"></div>
-
-          <div class="section-label">How routines work</div>
-          <div class="group-card">
-            <div class="row">
-              <div class="row-info">
-                <span class="row-title">Built around your words</span>
-                <span class="row-desc">Open apps, folders, URLs, or play music in order. All routines are stored locally on this Mac and execute through the Rust command layer.</span>
-              </div>
-            </div>
-          </div>
-        </div>
+          <div class="routines" id="routineList"></div>
+        </div></div>
       </section>
 
-      <!-- ===================================================================
-           VIEW 4: ACTIVITY (INSIGHTS)
-           =================================================================== -->
-      <section class="view" id="view-activity">
-        <div class="view-scroll">
-          <div class="view-header">
-            <div>
-              <h1 class="view-title">Activity</h1>
-              <p class="view-subtitle">Usage and recent commands on this Mac.</p>
-            </div>
-            <div class="segmented" id="activityRangeSeg">
-              <button class="seg-btn" data-range="day">Day</button>
-              <button class="seg-btn active" data-range="week">Week</button>
-              <button class="seg-btn" data-range="year">Year</button>
-              <button class="seg-btn" data-range="lifetime">Lifetime</button>
+      <!-- ===== ACTIVITY ===== -->
+      <section class="view" id="view-activity" aria-label="Activity">
+        <div class="scroll">
+          <div class="view-head">
+            <p>How you’ve used Jarvis on this Mac.</p>
+            <div class="seg" id="rangeSeg" role="group" aria-label="Range">
+              <button data-range="day" aria-pressed="false">Day</button>
+              <button data-range="week" aria-pressed="true">Week</button>
+              <button data-range="year" aria-pressed="false">Year</button>
+              <button data-range="lifetime" aria-pressed="false">Lifetime</button>
             </div>
           </div>
-
-          <div class="grid-4">
-            <div class="kpi-card">
-              <div class="kpi-label">Time Talking</div>
-              <div class="kpi-val tabular" id="kpiTime"></div>
-              <div class="kpi-sub">spoken naturally</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Sessions</div>
-              <div class="kpi-val tabular" id="kpiSessions"></div>
-              <div class="kpi-sub">conversations started</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Commands</div>
-              <div class="kpi-val tabular" id="kpiCommands"></div>
-              <div class="kpi-sub">actions requested</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Success Rate</div>
-              <div class="kpi-val tabular" id="kpiSuccess"></div>
-              <div class="kpi-sub">completed successfully</div>
-            </div>
+          <div class="stats">
+            <div class="stat"><small>Time talking</small><strong id="sTime"></strong><span>spoken to Jarvis</span></div>
+            <div class="stat"><small>Sessions</small><strong id="sSessions"></strong><span>conversations started</span></div>
+            <div class="stat"><small>Commands</small><strong id="sCommands"></strong><span>actions requested</span></div>
+            <div class="stat"><small>Success rate</small><strong id="sSuccess"></strong><span>completed first time</span></div>
           </div>
-
-          <!-- Interactive 7-Day Flat Bar Chart with Hover Tooltip -->
           <div class="chart-card">
-            <div style="display:flex; justify-content:space-between; align-items:center;">
-              <span style="font-size:12.5px; font-weight:600;">Daily Activity · Time spent speaking</span>
-              <span class="status-badge" id="chartDefaultBadge">Hover a bar to inspect</span>
+            <div class="chart-head"><b id="chartTitle">Minutes spoken per day</b><small id="chartCaption">Time spoken</small></div>
+            <div class="chart" id="chart">
+              <div class="y-axis" id="yAxis"></div>
+              <div class="plot" id="plot"><div class="bars" id="bars"></div><div class="tip" id="tip"></div></div>
+              <div class="x-axis" id="xAxis"></div>
             </div>
-            <div class="chart-tooltip tabular" id="chartTooltip"></div>
-            <div class="chart-bars" id="activityBars"></div>
           </div>
-
-          <div class="grid-2">
+          <div class="cols">
             <div>
-              <div class="section-label">In a few words</div>
-              <div class="group-card">
-                <div class="row"><span class="row-title">Words spoken</span><span class="row-meta tabular" id="statWords"></span></div>
-                <div class="row"><span class="row-title">Copies</span><span class="row-meta tabular" id="statCopies"></span></div>
-                <div class="row"><span class="row-title">Failed commands</span><span class="row-meta tabular" id="statFailed"></span></div>
+              <div class="group-title">In a few words</div>
+              <div class="group">
+                <div class="row"><div class="row-text"><b>Words spoken</b></div><span class="kv" id="sWords"></span></div>
+                <div class="row"><div class="row-text"><b>Dictations copied</b></div><span class="kv" id="sCopies"></span></div>
+                <div class="row"><div class="row-text"><b>Failed commands</b></div><span class="kv" id="sFailed"></span></div>
               </div>
             </div>
             <div>
-              <div class="section-label">Behind the scenes</div>
-              <div class="group-card">
-                <div class="row"><span class="row-title">Prompt tokens</span><span class="row-meta tabular" id="statPromptTokens"></span></div>
-                <div class="row"><span class="row-title">Completion tokens</span><span class="row-meta tabular" id="statCompletionTokens"></span></div>
-                <div class="row">
-                  <div class="row-info">
-                    <span class="row-title">Time saved</span>
-                    <span class="row-desc">Compared with typing at 40 wpm</span>
-                  </div>
-                  <span class="row-meta tabular" id="statSaved"></span>
-                </div>
+              <div class="group-title">Behind the scenes</div>
+              <div class="group">
+                <div class="row"><div class="row-text"><b>Prompt tokens</b></div><span class="kv" id="sPrompt"></span></div>
+                <div class="row"><div class="row-text"><b>Completion tokens</b></div><span class="kv" id="sCompletion"></span></div>
+                <div class="row"><div class="row-text"><b>Time saved</b><small>Compared with typing at 40 wpm</small></div><span class="kv" id="sSaved"></span></div>
               </div>
             </div>
           </div>
-
-          <div class="section-label">Recent Activity Log</div>
-          <div class="group-card" id="activityLogList">
-          </div>
+          <div class="group-title">Recent activity</div>
+          <div class="group" id="logList"></div>
         </div>
       </section>
 
-      <!-- ===================================================================
-           VIEW 5: APPEARANCE
-           =================================================================== -->
-      <section class="view" id="view-appearance">
-        <div class="view-scroll">
-          <div class="view-header">
-            <div>
-              <h1 class="view-title">Appearance</h1>
-              <p class="view-subtitle">Choose an accent, orb, and glass finish.</p>
-            </div>
-            <div style="display:flex; flex-wrap:wrap; gap:6px;">
-              <button class="btn btn-sm btn-ghost" onclick="resetAppearance()">Reset</button>
-              <button class="btn btn-sm" id="jumpToGlass">Preview panels</button>
-            </div>
+      <!-- ===== APPEARANCE ===== -->
+      <section class="view" id="view-appearance" aria-label="Appearance">
+        <div class="scroll"><div class="narrow">
+          <div class="view-head">
+            <p>Jarvis is always dark. Pick the colour it glows with, the orb that represents it, and how much of your desktop shows through.</p>
+            <button class="btn quiet" id="resetLook"><svg class="i"><use href="#i-undo"/></svg>Reset to defaults</button>
           </div>
 
-          <div class="section-label">Accent Color</div>
-          <div class="swatch-grid" id="accentSwatches">
-            <button class="swatch-btn active" data-accent="#8ca5ff" data-rgb="140, 165, 255"><span class="swatch-dot" style="background:#8ca5ff"></span>Cobalt</button>
-            <button class="swatch-btn" data-accent="#a58bff" data-rgb="165, 139, 255"><span class="swatch-dot" style="background:#a58bff"></span>Violet</button>
-            <button class="swatch-btn" data-accent="#3ecf8e" data-rgb="62, 207, 142"><span class="swatch-dot" style="background:#3ecf8e"></span>Mint</button>
-            <button class="swatch-btn" data-accent="#f27983" data-rgb="242, 121, 131"><span class="swatch-dot" style="background:#f27983"></span>Coral</button>
-            <button class="swatch-btn" data-accent="#e5a93b" data-rgb="229, 169, 59"><span class="swatch-dot" style="background:#e5a93b"></span>Amber</button>
-            <button class="swatch-btn" data-accent="#c8ccd6" data-rgb="200, 204, 214"><span class="swatch-dot" style="background:#c8ccd6"></span>Silver</button>
-          </div>
+          <div class="group-title">Accent colour</div>
+          <div class="group"><div class="accents" id="accents" role="radiogroup" aria-label="Accent colour"></div></div>
 
-          <div class="section-label">Assistant Orb</div>
-          <div class="group-card">
-            <div class="row" style="flex-wrap:wrap;">
-              <div class="row-info">
-                <span class="row-title">Orb style</span>
-                <span class="row-desc">Shown in the main app, never in recording overlays.</span>
-              </div>
-              <select id="orbStyleSelect" class="select" aria-label="Assistant orb style">
-                <option value="liquid">Liquid</option>
-                <option value="halo">Halo</option>
-                <option value="aurora">Aurora</option>
-                <option value="lattice">Lattice</option>
-                <option value="prism">Prism</option>
-              </select>
-            </div>
-            <div class="orb-preview-box">
-              <div id="orbPreview" class="orb-optic" data-style="liquid" aria-hidden="true"><span class="orb-art"></span></div>
+          <div class="group-title">Assistant orb</div>
+          <div class="group">
+            <div class="orb-hero">
+              <canvas id="orbPreview" width="400" height="400" aria-hidden="true"></canvas>
               <div>
-                <div id="orbPreviewName" style="font-weight:600; font-size:14px;">Liquid</div>
-                <div id="orbPreviewDesc" style="font-size:12.5px; color:var(--text-secondary); margin-top:3px;">Reflective chrome</div>
-              </div>
-            </div>
-            <div class="row">
-              <div class="row-info">
-                <span class="row-title">Animate orb</span>
-                <span class="row-desc">Respects Reduce Motion and pauses when the window is hidden.</span>
-              </div>
-              <label class="switch"><input type="checkbox" id="animateOrbToggle" checked><span class="switch-track"></span></label>
-            </div>
-          </div>
-
-          <div class="section-label" id="interfaceHeading">Interface</div>
-          <div class="group-card">
-            <div class="row">
-              <div class="row-info">
-                <span class="row-title">Interface text</span>
-                <span class="row-desc">Choose Extra Small through Extra Large. Changes apply immediately.</span>
-              </div>
-              <select class="select" id="textScaleSelect" aria-label="Interface text scale">
-                <option value="0.86">Extra Small</option>
-                <option value="0.93">Small</option>
-                <option value="1" selected>Default</option>
-                <option value="1.08">Large</option>
-                <option value="1.16">Extra Large</option>
-              </select>
-            </div>
-            <div class="row">
-              <div class="row-info">
-                <span class="row-title">Glass opacity</span>
-                <span class="row-desc">Lower values reveal more behind dialogs and recording panels.</span>
-              </div>
-              <div style="display:flex; align-items:center; gap:10px;">
-                <span class="row-meta tabular" id="glassOpacityVal">78%</span>
-                <input type="range" min="40" max="96" value="78" id="glassOpacitySlider" aria-label="Glass opacity" />
-              </div>
-            </div>
-            <div class="row">
-              <div class="row-info">
-                <span class="row-title">Border contrast</span>
-                <span class="row-desc">Separation between controls and matte surfaces.</span>
-              </div>
-              <div style="display:flex; align-items:center; gap:10px;">
-                <span class="row-meta tabular" id="borderContrastVal">100%</span>
-                <input type="range" min="50" max="180" value="100" id="borderContrastSlider" aria-label="Border contrast" />
-              </div>
-            </div>
-          </div>
-
-          <!-- Live Recording Overlay Preview Stage -->
-          <div class="section-label hud-preview-label" id="appearancePanelHeading" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-            <span>Recording panel preview</span>
-            <div style="display:flex; gap:8px;">
-              <select class="select" id="previewHudMode" aria-label="Preview mode">
-                <option value="dictation">Dictation</option>
-                <option value="command">Command</option>
-              </select>
-              <select class="select" id="previewHudPhase" aria-label="Preview phase">
-                <option value="recording">Recording</option>
-                <option value="processing">Transcribing</option>
-                <option value="result">Result</option>
-              </select>
-            </div>
-          </div>
-          <div class="overlay-preview-stage" aria-labelledby="appearancePanelHeading">
-            <div class="desktop-wireframe" aria-hidden="true">
-              <div class="wire-bar"><span class="wire-dot"></span><span class="wire-dot"></span><span class="wire-dot"></span></div>
-              <div class="wire-body">
-                <div class="wire-side">
-                  <div class="wire-line" style="width:72%;"></div>
-                  <div class="wire-line" style="width:54%;"></div>
-                  <div class="wire-line" style="width:82%;"></div>
-                </div>
-                <div class="wire-content">
-                  <div class="wire-line" style="width:45%; height:10px;"></div>
-                  <div class="wire-line" style="width:88%;"></div>
-                  <div class="wire-line" style="width:76%;"></div>
-                  <div class="wire-line" style="width:62%;"></div>
+                <h3 id="orbName">Liquid</h3>
+                <p id="orbDesc">Polished, fluid chrome</p>
+                <div class="row" style="padding:0;min-height:0">
+                  <div class="row-text"><b>Animate orb</b><small>Pauses when the window is hidden and follows Reduce Motion.</small></div>
+                  <label class="switch"><input type="checkbox" id="animateOrb" checked aria-label="Animate orb"><span></span></label>
                 </div>
               </div>
             </div>
-            <div class="hud-card" id="inlinePreviewHud" style="position:relative; z-index:2;"></div>
+            <div class="orb-grid" id="orbGrid" role="radiogroup" aria-label="Orb style"></div>
           </div>
-        </div>
+          <p class="footnote">The orb appears in the main window only, never in recording panels.</p>
+
+          <div class="group-title">Interface</div>
+          <div class="group">
+            <div class="row"><div class="row-text"><b>Text size</b><small>Applies immediately across the app.</small></div>
+              <div class="seg sm size-seg" id="sizeSeg" role="group" aria-label="Text size">
+                <button data-s="0.86" aria-pressed="false" title="Extra small" style="font-size:10px">A</button>
+                <button data-s="0.93" aria-pressed="false" title="Small" style="font-size:11.5px">A</button>
+                <button data-s="1" aria-pressed="true" title="Default" style="font-size:13px">A</button>
+                <button data-s="1.08" aria-pressed="false" title="Large" style="font-size:14.5px">A</button>
+                <button data-s="1.16" aria-pressed="false" title="Extra large" style="font-size:16px">A</button>
+              </div></div>
+            <div class="row"><div class="row-text"><b>Glass opacity</b><small>Lower shows more of the desktop through windows and panels.</small></div>
+              <div class="row-end"><span class="tab" id="glassVal">78%</span><input type="range" min="40" max="96" value="78" id="glassSlider" aria-label="Glass opacity"></div></div>
+            <div class="row"><div class="row-text"><b>Border contrast</b><small>How strongly edges separate controls from glass.</small></div>
+              <div class="row-end"><span class="tab" id="contrastVal">100%</span><input type="range" min="50" max="180" value="100" id="contrastSlider" aria-label="Border contrast"></div></div>
+          </div>
+
+          <div class="group-title">Recording panel
+            <span style="display:flex;gap:6px">
+              <select class="select" id="pvMode" aria-label="Preview mode"><option value="dictation">Dictation</option><option value="command">Command</option></select>
+              <select class="select" id="pvPhase" aria-label="Preview phase"><option value="recording">Recording</option><option value="processing">Transcribing</option><option value="result">Result</option></select>
+            </span>
+          </div>
+          <div class="preview-stage">
+            <div class="fake-win" aria-hidden="true"><i style="width:30%"></i><i style="width:82%"></i><i style="width:74%"></i><i style="width:58%"></i></div>
+            <div class="hud preview glass-float spec" id="hudPreview"></div>
+          </div>
+        </div></div>
       </section>
 
-      <!-- ===================================================================
-           VIEW 6: SETTINGS (General + Sub-views | Setup | About)
-           =================================================================== -->
-      <section class="view" id="view-settings">
-        <div class="view-scroll">
-          <div class="view-header">
-            <div>
-              <h1 class="view-title">Settings</h1>
-              <p class="view-subtitle">Essentials, local setup checklist, and Rust engine diagnostics.</p>
-            </div>
-            <div class="segmented" id="settingsTabSeg">
-              <button class="seg-btn active" data-tab="general">General</button>
-              <button class="seg-btn" data-tab="setup">Setup</button>
-              <button class="seg-btn" data-tab="about">About</button>
+      <!-- ===== SETTINGS ===== -->
+      <section class="view" id="view-settings" aria-label="Settings">
+        <div class="scroll"><div class="narrow">
+          <div class="view-head" id="settingsHead">
+            <p>Everyday options up front. Setup checks and diagnostics when you need them.</p>
+            <div class="seg" id="settingsSeg" role="group" aria-label="Settings section">
+              <button data-tab="general" aria-pressed="true">General</button>
+              <button data-tab="setup" aria-pressed="false">Setup</button>
+              <button data-tab="about" aria-pressed="false">About</button>
             </div>
           </div>
 
-          <!-- GENERAL TAB -->
-          <div id="settings-tab-general">
-            <div id="settingsGeneralMain">
-              <div class="grid-2">
-                <div>
-                  <div class="section-label">Everyday</div>
-                  <div class="group-card">
-                    <div class="row">
-                      <div class="row-info">
-                        <span class="row-title">Start at login</span>
-                        <span class="row-desc">Ready when you sign in to macOS.</span>
-                      </div>
-                      <label class="switch"><input type="checkbox" id="loginToggle"><span class="switch-track"></span></label>
-                    </div>
-                    <div class="row">
-                      <div class="row-info">
-                        <span class="row-title">Assistant behavior</span>
-                        <span class="row-desc">Responses, session memory, and tone.</span>
-                      </div>
-                      <button class="btn btn-sm" onclick="openSettingsSub('behavior')">Configure</button>
-                    </div>
-                  </div>
+          <!-- General -->
+          <div id="set-general">
+            <div id="generalMain">
+              <div class="group-title">Everyday</div>
+              <div class="group">
+                <div class="row"><div class="row-text"><b>Start at login</b><small>Ready when you sign in to macOS.</small></div>
+                  <label class="switch"><input type="checkbox" checked data-pref="login" aria-label="Start at login"><span></span></label></div>
+                <button class="row nav-row" data-sheet="behavior"><div class="row-text"><b>Assistant behavior</b><small>Spoken replies, follow-ups and session memory.</small></div><span class="row-end"><svg class="i"><use href="#i-chev"/></svg></span></button>
+              </div>
 
-                  <div class="section-label">Model Updates</div>
-                  <div class="group-card">
-                    <div class="row">
-                      <div class="row-info">
-                        <span class="row-title">Intent command model</span>
-                        <span class="row-desc" id="modelUpdateDesc">Checking local installation…</span>
-                      </div>
-                      <div class="settings-actions"><button class="btn btn-sm" id="checkModelBtn" onclick="native('checkModel')">Check for updates</button><button class="btn btn-primary btn-sm hidden" id="installModelBtn" onclick="native('installModel')">Install update</button><button class="btn btn-sm hidden" id="cancelModelBtn" onclick="native('cancelModel')">Cancel</button></div>
-                    </div>
-                  </div>
-                </div>
+              <div class="group-title">Model updates</div>
+              <div class="group">
+                <div class="row"><div class="row-text"><b>Intent command model</b><small id="modelDesc">Checking the installed model…</small></div>
+                  <div class="row-end">
+                    <div class="progress model-progress hidden" id="modelProg"><div></div></div>
+                    <button class="btn sm" id="modelCheck">Check for updates</button>
+                    <button class="btn sm primary hidden" id="modelInstall">Install update</button>
+                  </div></div>
+              </div>
 
-                <div>
-                  <div class="section-label">More Settings</div>
-                  <div class="group-card">
-                    <button type="button" class="row row-clickable" onclick="openSettingsSub('display')"><div class="row-info"><span class="row-title">Display &amp; sound</span><span class="row-desc">Brightness, volume, and display recovery.</span></div><span class="row-meta">›</span></button>
-                    <button type="button" class="row row-clickable" onclick="openSettingsSub('files')"><div class="row-info"><span class="row-title">Files &amp; projects</span><span class="row-desc">Project roots, aliases, and Spotlight search.</span></div><span class="row-meta">›</span></button>
-                    <button type="button" class="row row-clickable" onclick="openSettingsSub('services')"><div class="row-info"><span class="row-title">Local services</span><span class="row-desc">Ollama, native helper, and PostgreSQL storage.</span></div><span class="row-meta">›</span></button>
-                    <button type="button" class="row row-clickable" onclick="openSettingsSub('safeguards')"><div class="row-info"><span class="row-title">Advanced &amp; safeguards</span><span class="row-desc">Command limits, review prompts, and diagnostics.</span></div><span class="row-meta">›</span></button>
-                  </div>
-                </div>
+              <div class="group-title">More settings</div>
+              <div class="group">
+                <button class="row nav-row" data-sub="display"><span class="row-lead"><span class="row-icon"><svg class="i"><use href="#i-sun"/></svg></span><span class="row-text"><b>Display &amp; sound</b><small>Brightness, volume and display recovery.</small></span></span><span class="row-end"><svg class="i"><use href="#i-chev"/></svg></span></button>
+                <button class="row nav-row" data-sub="files"><span class="row-lead"><span class="row-icon"><svg class="i"><use href="#i-folder"/></svg></span><span class="row-text"><b>Files &amp; projects</b><small>Project folders, aliases and file search.</small></span></span><span class="row-end"><svg class="i"><use href="#i-chev"/></svg></span></button>
+                <button class="row nav-row" data-sub="services"><span class="row-lead"><span class="row-icon"><svg class="i"><use href="#i-server"/></svg></span><span class="row-text"><b>Local services</b><small>Ollama, the native helper, PostgreSQL and Spotify.</small></span></span><span class="row-end"><svg class="i"><use href="#i-chev"/></svg></span></button>
+                <button class="row nav-row" data-sub="safeguards"><span class="row-lead"><span class="row-icon"><svg class="i"><use href="#i-shield"/></svg></span><span class="row-text"><b>Advanced &amp; safeguards</b><small>Command limits, review prompts and diagnostics.</small></span></span><span class="row-end"><svg class="i"><use href="#i-chev"/></svg></span></button>
               </div>
             </div>
-
-            <!-- Interactive Sub-View Container -->
-            <div id="settingsGeneralSub" class="hidden">
-              <button class="breadcrumb-btn" onclick="closeSettingsSub()">‹ General</button>
-              <div id="settingsSubContent"></div>
+            <div id="generalSub" class="hidden">
+              <button class="crumb" id="crumb"><svg class="i"><use href="#i-back"/></svg>General</button>
+              <div id="subContent"></div>
             </div>
           </div>
 
-          <!-- SETUP TAB -->
-          <div id="settings-tab-setup" class="hidden">
-            <div class="group-card" style="padding:16px; margin-bottom:18px;">
-              <div style="display:flex; justify-content:space-between; align-items:center;">
-                <span class="row-title" id="setupTitle">Set up Jarvis</span>
-                <span class="status-badge" id="setupReady">Checking…</span>
-              </div>
-              <div class="progress-track" style="margin:10px 0 8px;"><div class="progress-fill" id="setupProgress" style="width:0%;"></div></div>
-              <span class="row-desc">Set up microphone access, text insertion, and your shortcut speech model.</span>
+          <!-- Setup -->
+          <div id="set-setup" class="hidden">
+            <div class="group setup-hero">
+              <div class="ring"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="27" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="6"/><circle id="ringArc" cx="32" cy="32" r="27" fill="none" stroke="var(--accent)" stroke-width="6" stroke-linecap="round" stroke-dasharray="169.6" stroke-dashoffset="169.6" style="transition:stroke-dashoffset .8s var(--ease)"/></svg><b id="ringVal">0/8</b></div>
+              <div><h3 id="setupTitle">Almost ready</h3><p>Microphone access, text insertion and a speech model are all Jarvis needs. The rest adds answers, history and music.</p></div>
             </div>
-
-            <div class="section-label">Setup Checklist</div>
-            <div class="group-card">
-              <div class="row"><div class="row-info"><span class="row-title">Microphone</span><span class="row-desc">For dictation and voice commands.</span></div><button class="btn btn-sm" id="setup-microphone" onclick="native('setupDetails', {topic:'microphone'})">Details</button></div>
-              <div class="row"><div class="row-info"><span class="row-title">Accessibility</span><span class="row-desc">For inserting text at your cursor.</span></div><button class="btn btn-sm" id="setup-accessibility" onclick="native('setupDetails', {topic:'accessibility'})">Details</button></div>
-              <div class="row"><div class="row-info"><span class="row-title">Whisper speech model</span><span class="row-desc">On-device transcription · approximately 1.5 GB.</span></div><button class="btn btn-sm" id="setup-whisper" onclick="native('setupDetails', {topic:'whisper'})">Details</button></div>
-              <div class="row">
-                <div class="row-info"><span class="row-title">Intent command model</span><span class="row-desc">On-device command understanding · approximately 206 MB.</span></div>
-                <button class="btn btn-sm" id="setupIntentBtn" onclick="native('installModel')">Update</button>
-              </div>
-              <div class="row">
-                <div class="row-info"><span class="row-title">Ollama + AI model</span><span class="row-desc">For AI answers and multi-step command planning.</span></div>
-                <button class="btn btn-sm" id="setup-ollama" onclick="native('setupDetails', {topic:'ollama'})">Start it</button>
-              </div>
-              <div class="row"><div class="row-info"><span class="row-title">PostgreSQL</span><span class="row-desc">For activity history and usage insights.</span></div><button class="btn btn-sm" id="setup-postgres" onclick="native('setupDetails', {topic:'postgres'})">Details</button></div>
-              <div class="row"><div class="row-info"><span class="row-title">Local helper</span><span class="row-desc">For voice authentication and native integrations.</span></div><button class="btn btn-sm" id="setup-helper" onclick="native('setupDetails', {topic:'helper'})">Details</button></div>
-              <div class="row"><div class="row-info"><span class="row-title">Spotify</span><span class="row-desc">For voice-controlled music playback.</span></div><button class="btn btn-sm" id="setup-spotify" onclick="native('setupDetails', {topic:'spotify'})">Details</button></div>
-            </div>
-            <div class="section-label">Optional speech models</div>
-            <div class="group-card" id="setupSpeechModels"></div>
+            <div class="group-title">Checklist</div>
+            <div class="group" id="setupList"></div>
+            <div class="group-title">Optional speech models</div>
+            <div class="group" id="speechModels"></div>
           </div>
 
-          <!-- ABOUT TAB -->
-          <div id="settings-tab-about" class="hidden">
-            <div class="grid-2">
+          <!-- About -->
+          <div id="set-about" class="hidden">
+            <div class="cols">
               <div>
-                <div class="section-label">Application</div>
-                <div class="group-card">
-                  <div class="row"><span class="row-title">Version</span><span class="row-meta" id="buildVersion">—</span></div>
-                  <div class="row"><span class="row-title">Source build</span><span class="row-meta" id="buildRevision">—</span></div>
-                  <div class="row"><span class="row-title">Binary ID</span><span class="row-meta" id="buildBinary">—</span></div>
-                  <div class="row"><span class="row-title">Architecture</span><span class="row-meta" id="buildArchitecture">—</span></div>
-                  <div class="row"><span class="row-title">Speech engine</span><span class="row-meta">Whisper large-v3-turbo</span></div>
-                  <div class="row"><span class="row-title">Intent router</span><span class="row-meta">t5-small</span></div>
+                <div class="group-title">Application</div>
+                <div class="group">
+                  <div class="row"><div class="row-text"><b>Version</b></div><span class="kv" id="buildVersion"></span></div>
+                  <div class="row"><div class="row-text"><b>Source build</b></div><span class="kv" id="buildRevision"></span></div>
+                  <div class="row"><div class="row-text"><b>Binary ID</b></div><span class="kv" id="buildBinary"></span></div>
+                  <div class="row"><div class="row-text"><b>Architecture</b></div><span class="kv" id="buildArchitecture"></span></div>
+                  <div class="row"><div class="row-text"><b>Speech engine</b></div><span class="kv" id="buildSpeech"></span></div>
+                  <div class="row"><div class="row-text"><b>Intent router</b></div><span class="kv">t5-small</span></div>
                 </div>
               </div>
-
               <div>
-                <div class="section-label">Keyboard Shortcuts</div>
-                <div class="group-card">
-                  <div class="row"><span class="row-title">Dictate anywhere</span><span class="kbd">⌘⇧D</span></div>
-                  <div class="row"><span class="row-title">Run a voice command</span><span class="kbd">⌘⇧A</span></div>
-                  <div class="row"><span class="row-title">Spotlight file search</span><span class="kbd">⌘K</span></div>
-                  <div class="row"><span class="row-title">Restore display visibility</span><span class="kbd">⌘⇧R</span></div>
-                  <div class="row"><span class="row-title">Toggle verification</span><span class="kbd">⌘O</span></div>
-                  <div class="row"><span class="row-title">Submit typed command</span><span class="kbd">Return</span></div>
+                <div class="group-title">Keyboard shortcuts</div>
+                <div class="group">
+                  <div class="row"><div class="row-text"><b>Dictate anywhere</b></div><span class="kbd">⌘⇧D</span></div>
+                  <div class="row"><div class="row-text"><b>Run a voice command</b></div><span class="kbd">⌘⇧A</span></div>
+                  <div class="row"><div class="row-text"><b>Search files</b></div><span class="kbd">⌘K</span></div>
+                  <div class="row"><div class="row-text"><b>Restore display visibility</b></div><span class="kbd">⌘⇧R</span></div>
+                  <div class="row"><div class="row-text"><b>Toggle verification</b></div><span class="kbd">⌘O</span></div>
+                  <div class="row"><div class="row-text"><b>Run a typed command</b></div><span class="kbd">Return</span></div>
                 </div>
               </div>
             </div>
-
-            <div class="section-label">Engine &amp; Diagnostics</div>
-            <div class="group-card">
-              <div class="row">
-                <div class="row-info">
-                  <span class="row-title">Rust pipeline</span>
-                  <span class="row-desc">Use the native Rust core for command understanding.</span>
-                </div>
-                <label class="switch"><input type="checkbox" id="rustPipelineToggle" checked><span class="switch-track"></span></label>
-              </div>
-              <div class="row">
-                <div class="row-info">
-                  <span class="row-title">Diagnostics</span>
-                  <span class="row-desc">Session logs and macOS crash reports stay on this Mac.</span>
-                </div>
-                <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                  <button class="btn btn-sm" onclick="native('openLogs')">Open diagnostic logs</button>
-                  <button class="btn btn-sm" onclick="native('copyDiagnostics')">Copy crash summary</button>
-                </div>
-              </div>
-              <div class="row">
-                <div class="row-info">
-                  <span class="row-title">Command testing</span>
-                  <span class="row-desc">Inspect the Rust intent router plan and latency without recording.</span>
-                </div>
-                <div class="settings-actions"><button class="btn btn-primary btn-sm" id="testRunnerToggleBtn" onclick="toggleTestRunner()">Start test runner</button><button class="btn btn-sm" onclick="native('openRunner')">Open full runner</button><button class="btn btn-sm hidden" id="stopRunnerBtn" onclick="native('stopRunner')">Stop test mode</button></div>
-              </div>
-
-              <!-- Interactive Rust Command Test Runner -->
-              <div class="test-runner-panel hidden" id="testRunnerPanel">
-                <div style="display:flex; gap:8px;">
-                  <input type="text" class="input mono" id="testRunnerInput" placeholder="e.g. open spotify and play liked songs" style="flex:1; height:32px;" />
-                  <button class="btn btn-primary btn-sm" style="height:32px;" onclick="runIntentTest()">Evaluate</button>
-                </div>
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                  <span class="status-badge ok tabular" id="testRunnerStatus"></span>
-                  <span class="row-desc mono" style="font-size:11px;">dry_run=true</span>
-                </div>
-                <pre class="json-output" id="testRunnerJson"></pre>
+            <div class="group-title">Engine &amp; diagnostics</div>
+            <div class="group">
+              <div class="row"><div class="row-text"><b>Rust pipeline</b><small>Understand commands with the native Rust core.</small></div>
+                <label class="switch"><input type="checkbox" checked data-pref="rust" aria-label="Rust pipeline"><span></span></label></div>
+              <div class="row"><div class="row-text"><b>Diagnostics</b><small>Session logs and crash reports stay on this Mac.</small></div>
+                <div class="row-end"><button class="btn sm" data-native="openLogs">Open logs</button><button class="btn sm" data-native="copyDiagnostics">Copy crash summary</button></div></div>
+              <div class="row"><div class="row-text"><b>Command testing</b><small>See how the intent router plans a command, without running it.</small></div>
+                <div class="row-end"><button class="btn sm primary" id="runnerToggle">Start test runner</button><button class="btn sm" data-native="openRunner">Open full runner</button></div></div>
+              <div class="runner hidden" id="runner">
+                <div class="runner-input"><input class="field" id="runnerInput" placeholder="open spotify and play liked songs" aria-label="Command to evaluate"><button class="btn sm primary" id="runnerGo">Evaluate</button></div>
+                <div style="display:flex;justify-content:space-between;align-items:center"><span class="badge ok tab" id="runnerStatus">Waiting for a command</span><small style="color:var(--ink-4)">Dry run, nothing executes</small></div>
+                <pre class="json" id="runnerOut">{ }</pre>
               </div>
             </div>
           </div>
-        </div>
+        </div></div>
       </section>
-    </main>
+    </div>
   </div>
 
-  <!-- =======================================================================
-       BOTTOM 28px STATUS BAR
-       ======================================================================= -->
-  <footer class="statusbar">
-    <div class="tabular">Activity · <span id="statusActivityCount"></span></div>
-    <div class="statusbar-center">
-      <span class="dot standby" id="micStatusDot"></span>
-      <span id="micStatusText">Standby · microphone off</span>
-    </div>
-    <div>Local processing</div>
-  </footer>
-
-<!-- =========================================================================
-     MODAL: NEW / EDIT ROUTINE (MULTI-STEP ACTION BUILDER)
-     ========================================================================= -->
-<div class="modal-backdrop" id="routineModal">
-  <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="Routine editor">
-    <div class="modal-head">
-      <strong id="routineModalTitle">New routine</strong>
-      <button class="btn btn-ghost btn-sm" onclick="closeModal('routineModal')" aria-label="Close">✕</button>
-    </div>
-    <div class="modal-body">
-      <div>
-        <label class="field-label" for="routineTriggerInput">Trigger phrase</label>
-        <input type="text" class="input" id="routineTriggerInput" placeholder="e.g. Focus time" style="width:100%; height:34px;" />
+  <!-- ========================= INSPECTOR ========================= -->
+  <aside class="inspector spec" id="inspector" aria-label="Session">
+    <div class="insp-scroll">
+      <div class="insp-sec">
+        <h3>Input</h3>
+        <div class="insp-row"><span>Live listening</span><label class="switch"><input type="checkbox" id="liveToggle" aria-label="Live listening"><span></span></label></div>
+        <div class="meter" id="meter" aria-hidden="true"></div>
+        <div class="insp-row" style="margin-top:6px"><span>Hands-free</span>
+          <select class="select" style="height:24px;font-size:.88rem" id="handsFree" aria-label="Hands-free mode"><option value="off">On demand</option><option value="on">Always on</option></select></div>
       </div>
-      <div>
-        <label class="field-label" for="routineOffInput">Off phrase · optional</label>
-        <input type="text" class="input" id="routineOffInput" placeholder="e.g. End focus" style="width:100%; height:34px;" />
+      <div class="insp-sec">
+        <h3>Quick controls</h3>
+        <div class="insp-row"><span>Output volume</span><span class="tab" id="volVal" style="color:var(--ink-3)">42%</span></div>
+        <input type="range" class="wide" min="0" max="100" value="42" id="volSlider" aria-label="Output volume">
+        <div class="insp-row"><span>Verify commands</span><label class="switch"><input type="checkbox" id="verifyQuick" data-sync="verify" data-pref="verifyAction" aria-label="Verify commands"><span></span></label></div>
+        <div class="insp-row"><span>Spoken replies</span><label class="switch"><input type="checkbox" checked data-pref="spoken" aria-label="Spoken replies"><span></span></label></div>
       </div>
-      <div>
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-          <label class="field-label" style="margin:0;">Actions, in order</label>
-          <button class="btn btn-sm" type="button" onclick="appendRoutineActionRow()">+ Add action</button>
+      <div class="insp-sec">
+        <h3>Workspace folder</h3>
+        <div class="folders" id="folders" role="radiogroup" aria-label="Workspace folder"></div>
+      </div>
+      <div class="insp-sec">
+        <h3>Voice &amp; behavior</h3>
+        <div class="insp-row"><span>Voice profile</span><span class="badge" id="inspProfile">Not set</span></div>
+        <div style="display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:4px">
+          <button class="link" data-go="voice">Manage voice profile</button>
+          <button class="link" data-sheet="behavior">Assistant preferences</button>
         </div>
-        <div id="routineActionsContainer" style="display:flex; flex-direction:column; gap:8px;"></div>
-        <label style="display:flex; align-items:center; gap:8px; margin-top:12px; font-size:12px; color:var(--text-secondary); cursor:pointer;">
-          <input type="checkbox" id="routineConditionalCheck" /> Require success for all following steps
-        </label>
+      </div>
+      <div class="insp-sec">
+        <h3>Recent commands</h3>
+        <div class="recent" id="recent"></div>
       </div>
     </div>
-    <div class="modal-foot">
-      <span style="font-size:11.5px; color:var(--text-tertiary);">Stored locally on this Mac</span>
-      <div style="display:flex; gap:8px;">
-        <button class="btn btn-sm" onclick="closeModal('routineModal')">Cancel</button>
-        <button class="btn btn-primary btn-sm" id="saveRoutineBtn" onclick="saveRoutine()">Create routine</button>
-      </div>
+  </aside>
+</div>
+
+<!-- ========================= SPOTLIGHT ========================= -->
+<div class="scrim top" id="spotScrim" inert>
+  <div class="spotlight glass-float spec" role="dialog" aria-modal="true" aria-label="Search files">
+    <div class="spot-input"><svg class="i"><use href="#i-search"/></svg><input id="spotInput" placeholder="Search files and projects" aria-label="Search files"><span class="kbd">esc</span></div>
+    <div class="spot-body">
+      <div class="spot-list" id="spotList" role="listbox" aria-label="Results"></div>
+      <div class="spot-preview" id="spotPreview"></div>
     </div>
+    <div class="spot-foot"><span><span class="kbd">↑↓</span> move</span><span><span class="kbd">↩</span> open</span><span><span class="kbd">⌘↩</span> show in Finder</span></div>
   </div>
 </div>
 
-<!-- =========================================================================
-     MODAL: SPOTLIGHT-STYLE FILE SEARCH (⌘K)
-     ========================================================================= -->
-<div id="searchMount"></div>
-
-<!-- =========================================================================
-     FLOATING DICTATION / COMMAND HUD OVERLAY
-     ========================================================================= -->
-
-
-<!-- =========================================================================
-     QUICK ANSWER POPOVER
-     ========================================================================= -->
-<div class="quick-answer hidden" id="quickAnswerPopover" role="status" aria-live="polite">
-  <div style="display:flex; justify-content:space-between; align-items:center;">
-    <span style="font-size:11.5px; font-weight:600; color:var(--text-secondary);" id="qaLabel">Quick Answer</span>
-    <button class="btn btn-ghost btn-sm" style="height:22px; padding:0 6px;" onclick="closeQuickAnswer()">✕</button>
+<!-- ========================= SHEETS ========================= -->
+<div class="scrim" id="sheetScrim" inert>
+  <div class="sheet glass-float spec" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" id="sheet">
+    <div class="sheet-head"><h2 id="sheetTitle"></h2><button class="btn icon quiet" id="sheetClose" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="sheet-body" id="sheetBody"></div>
+    <div class="sheet-foot" id="sheetFoot"></div>
   </div>
-  <div class="quick-answer-val" id="qaValue"></div>
-  <div style="font-size:11.5px; color:var(--text-tertiary);" id="qaMeta"></div>
 </div>
 
-<!-- Subtle Toast -->
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
-
+<!-- Quick answer -->
+<div class="answer glass-float spec" id="answer" role="status" aria-live="polite">
+  <button class="btn sm icon quiet x" id="answerClose" aria-label="Dismiss"><svg class="i"><use href="#i-x"/></svg></button>
+  <small id="answerLabel">Quick answer</small>
+  <strong id="answerVal"></strong>
+  <small id="answerMeta"></small>
 </div>
+
+<div class="toast glass-float spec" id="toast" role="status" aria-live="polite"><svg class="i"><use href="#i-check"/></svg><span></span></div>
+
 <script src="bridge.js"></script>
-<script src="three.min.js"></script>
-<script src="materials.js"></script>
-<script src="search.js"></script>
-<script src="interface.js"></script>
-<script src="desktop.js"></script>
+<script src="glass-hud.js"></script>
+<script src="glass.js"></script>
 </body>
 </html>

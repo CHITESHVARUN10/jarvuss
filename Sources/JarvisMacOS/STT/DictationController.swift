@@ -1055,6 +1055,7 @@ final class DictationController: ObservableObject {
             resizePanelForCurrentState()
         }
         positionPanelForCurrentState()
+        (panel?.contentView as? DesktopRecordingPanel)?.setActive(true)
         panel?.orderFrontRegardless()
         panelVisible = true
     }
@@ -1071,7 +1072,7 @@ final class DictationController: ObservableObject {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .stationary]
         p.isOpaque = false
         p.backgroundColor = .clear
-        p.hasShadow = false
+        p.hasShadow = true
         p.titleVisibility = .hidden
         p.titlebarAppearsTransparent = true
         p.isReleasedWhenClosed = false
@@ -1081,12 +1082,7 @@ final class DictationController: ObservableObject {
         p.isMovable = false
         p.isMovableByWindowBackground = false
 
-        let host = NSHostingView(rootView: DictationHUDView(model: self))
-        host.sizingOptions = []
-        host.wantsLayer = true
-        host.layer?.backgroundColor = NSColor.clear.cgColor
-        host.layer?.masksToBounds = false
-        p.contentView = host
+        p.contentView = DesktopRecordingPanel(model: self)
         panel = p
     }
 
@@ -1136,7 +1132,7 @@ final class DictationController: ObservableObject {
         if recordingAnchor == nil {
             recordingAnchor = NSPoint(
                 x: visible.midX,
-                y: visible.minY + 24
+                y: visible.minY + 34
             )
         }
 
@@ -1149,6 +1145,7 @@ final class DictationController: ObservableObject {
 
     private func hidePanel() {
         panelVisible = false
+        (panel?.contentView as? DesktopRecordingPanel)?.setActive(false)
         panel?.orderOut(nil)
         recordingAnchor = nil
     }

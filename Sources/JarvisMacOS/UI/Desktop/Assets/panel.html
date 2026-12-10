@@ -1,17 +1,21 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'">
 <title>Jarvis</title>
-<link rel="stylesheet" href="interface.css">
-<link rel="stylesheet" href="desktop.css">
+<link rel="stylesheet" href="glass.css">
+<link rel="stylesheet" href="glass-native.css">
 </head>
-<body class="panel-surface">
-<main id="panel" class="quick-answer" aria-label="Jarvis quick answer"></main>
+<body class="floating-surface">
+<main id="panel" class="answer glass-float spec show" aria-label="Jarvis quick answer">
+    <button class="btn sm icon quiet x" data-hud="close" aria-label="Dismiss"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <small id="answerLabel"></small>
+    <strong class="quick-answer-val"></strong>
+    <small id="answerMeta"></small>
+</main>
 <script src="bridge.js"></script>
-<script src="materials.js"></script>
 <script src="panel.js"></script>
 </body>
 </html>

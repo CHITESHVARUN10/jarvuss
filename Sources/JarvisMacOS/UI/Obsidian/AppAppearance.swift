@@ -92,7 +92,7 @@ enum AssistantOrbStyle: String, CaseIterable, Identifiable {
     }
 }
 
-private struct NativeGlassMaterial: NSViewRepresentable {
+struct NativeGlassMaterial: NSViewRepresentable {
     var behindWindow: Bool
     func makeNSView(context: Context) -> NSVisualEffectView { NSVisualEffectView() }
     func updateNSView(_ view: NSVisualEffectView, context: Context) {
