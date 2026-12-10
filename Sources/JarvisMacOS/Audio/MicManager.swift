@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import Accelerate
 import CDDCShim
 
 enum MicManagerError: LocalizedError {
@@ -25,8 +26,57 @@ enum MicManagerError: LocalizedError {
     }
 }
 
-/// Engine lifecycle is main-actor confined; tap callbacks only enqueue sample
-/// data on recentAudioQueue. Exporters read the same queue synchronously.
+/// An owned snapshot of the recording used for one voice-auth request.
+struct VoiceAudioSample {
+    let samples: [Float]
+    let sampleRate: Double
+
+    var rms: Float {
+        guard !samples.isEmpty else { return 0 }
+        var power: Double = 0
+        for sample in samples {
+            guard sample.isFinite else { return 0 }
+            let value = Double(sample)
+            power += value * value
+        }
+        return Float(sqrt(power / Double(samples.count)))
+    }
+
+    func waveData() throws -> Data {
+        guard let rate = UInt32(exactly: sampleRate), rate > 0, rate <= 384_000,
+              !samples.isEmpty, samples.count <= (10 * 1024 * 1024 - 58) / 4 else {
+            throw MicManagerError.insufficientAudio
+        }
+        let byteCount = UInt32(samples.count * 4)
+        var wave = Data(capacity: 58 + Int(byteCount))
+        func append<T: FixedWidthInteger>(_ number: T) {
+            var littleEndian = number.littleEndian
+            withUnsafeBytes(of: &littleEndian) { wave.append(contentsOf: $0) }
+        }
+        wave.append(contentsOf: "RIFF".utf8)
+        append(byteCount + 50)
+        wave.append(contentsOf: "WAVEfmt ".utf8)
+        append(UInt32(18))
+        append(UInt16(3)) // IEEE float
+        append(UInt16(1))
+        append(rate)
+        append(rate * 4)
+        append(UInt16(4))
+        append(UInt16(32))
+        append(UInt16(0))
+        wave.append(contentsOf: "fact".utf8)
+        append(UInt32(4))
+        append(UInt32(samples.count))
+        wave.append(contentsOf: "data".utf8)
+        append(byteCount)
+        // Jarvis runs on little-endian Macs.
+        samples.withUnsafeBytes { wave.append(contentsOf: $0) }
+        return wave
+    }
+}
+
+/// Engine lifecycle is main-actor confined. A fixed-size circular buffer
+/// retains the tap's trailing audio for pre-roll and verification.
 final class MicManager: @unchecked Sendable {
     /// Shared instance — AppState's default and the STT pre-roll need the
     /// SAME audio ring: the pre-roll is only correct if it observes exactly
@@ -41,6 +91,8 @@ final class MicManager: @unchecked Sendable {
     private var recentSamples: [Float] = []
     private var recentSampleRate: Double = 16_000
     private let maxBufferedSeconds: Double = 8.0
+    private var nextSample = 0
+    private var capturedSamples = 0
     private var configurationObserver: NSObjectProtocol?
     private var interruptionHandler: ((String) -> Void)?
     private var inputWatchdog: Timer?
@@ -102,7 +154,7 @@ final class MicManager: @unchecked Sendable {
     ) throws {
         guard !isListening else { return }
 
-        recentAudioQueue.sync { recentSamples.removeAll(keepingCapacity: true) }
+        recentAudioQueue.sync { nextSample = 0; capturedSamples = 0 }
         self.onLevelUpdate = onLevelUpdate
         self.onAudioBuffer = onAudioBuffer
         if let reason = JarvisStartAudioEngine(audioEngine, { [weak self] buffer, _ in
@@ -185,43 +237,25 @@ final class MicManager: @unchecked Sendable {
         decibelLevel > voiceDetectionThresholdDB
     }
 
-    /// Exports the trailing `durationSeconds` of captured audio, resampled to
-    /// `targetSampleRate` (nil = native hardware rate). Resampling to a fixed
-    /// rate (16 kHz for voice-auth) keeps enroll-time and verify-time
-    /// embeddings comparable — the backend's preprocess_wav would resample
-    /// anyway, but at variable native rates that adds avoidable variance.
-    func exportRecentAudioSample(durationSeconds: Double = 2.0, targetSampleRate: Double? = nil) throws -> URL {
+    func exportRecentAudioSample(durationSeconds: Double, targetSampleRate: Double?) throws -> VoiceAudioSample {
         let exported = snapshotTail(durationSeconds: durationSeconds)
-
-        guard !exported.samples.isEmpty else {
-            throw MicManagerError.insufficientAudio
-        }
-
-        let outRate = targetSampleRate ?? exported.sampleRate
-        let outSamples: [Float]
-        if outRate != exported.sampleRate {
-            outSamples = Self.resampleLinear(exported.samples, from: exported.sampleRate, to: outRate)
-        } else {
-            outSamples = exported.samples
-        }
-
-        let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("jarvis-voice-sample-\(UUID().uuidString).wav")
-
-        try Self.writeWav(samples: outSamples, sampleRate: outRate, to: tempURL)
-        return tempURL
+        guard !exported.samples.isEmpty else { throw MicManagerError.insufficientAudio }
+        let rate = targetSampleRate ?? exported.sampleRate
+        return VoiceAudioSample(samples: Self.resampleLinear(exported.samples, from: exported.sampleRate, to: rate),
+                                sampleRate: rate)
     }
 
-    /// Copy of the ring's tail at the native rate — the one shared read path
-    /// under both the WAV exporter and the STT pre-roll.
-    private func snapshotTail(durationSeconds: Double) -> (samples: [Float], sampleRate: Double) {
+    private func snapshotTail(durationSeconds: Double) -> VoiceAudioSample {
         recentAudioQueue.sync {
-            let sampleRate = max(recentSampleRate, 8_000)
-            let desiredCount = Int(sampleRate * durationSeconds)
-            let clipped = desiredCount > 0 && recentSamples.count > desiredCount
-                ? Array(recentSamples.suffix(desiredCount))
-                : recentSamples
-            return (clipped, sampleRate)
+            let desired = durationSeconds.isFinite && durationSeconds > 0
+                ? Int(recentSampleRate * min(durationSeconds, maxBufferedSeconds)) : capturedSamples
+            let count = min(desired, capturedSamples)
+            guard count > 0 else { return VoiceAudioSample(samples: [], sampleRate: recentSampleRate) }
+            let start = (nextSample + recentSamples.count - count) % recentSamples.count
+            let end = min(start + count, recentSamples.count)
+            var samples = Array(recentSamples[start..<end])
+            if end - start < count { samples.append(contentsOf: recentSamples.prefix(count - (end - start))) }
+            return VoiceAudioSample(samples: samples, sampleRate: recentSampleRate)
         }
     }
 
@@ -248,6 +282,12 @@ final class MicManager: @unchecked Sendable {
             return samples
         }
         let ratio = sourceRate / targetRate
+        // Light anti-aliasing for captured audio. Center the filter in the
+        // snapshot so the pre-roll timestamps and endpoint samples stay aligned.
+        func filtered(_ index: Int) -> Float {
+            guard ratio >= 2, index > 0, index < samples.count - 1 else { return samples[index] }
+            return (samples[index - 1] + samples[index] + samples[index + 1]) / 3
+        }
         let outCount = max(1, Int(Double(samples.count) / ratio))
         var out = [Float]()
         out.reserveCapacity(outCount)
@@ -255,8 +295,8 @@ final class MicManager: @unchecked Sendable {
             let pos = Double(i) * ratio
             let idx = Int(pos)
             let frac = Float(pos - Double(idx))
-            let a = samples[min(idx, samples.count - 1)]
-            let b = samples[min(idx + 1, samples.count - 1)]
+            let a = filtered(min(idx, samples.count - 1))
+            let b = filtered(min(idx + 1, samples.count - 1))
             out.append(a + (b - a) * frac)
         }
         return out
@@ -280,68 +320,34 @@ final class MicManager: @unchecked Sendable {
         let frames = Int(buffer.frameLength)
         guard frames > 0 else { return -160.0 }
 
-        var squareSum: Float = 0.0
-        for sampleIndex in 0..<frames {
-            let sample = channel[sampleIndex]
-            squareSum += sample * sample
-        }
-
-        let meanSquare = squareSum / Float(frames)
-        let rms = sqrt(max(meanSquare, Float.leastNonzeroMagnitude))
-        return 20.0 * log10(rms)
+        var rms: Float = 0
+        vDSP_rmsqv(channel, 1, &rms, vDSP_Length(frames))
+        return 20 * log10(max(rms, sqrt(Float.leastNonzeroMagnitude)))
     }
 
     private func captureRecentSamples(from buffer: AVAudioPCMBuffer, sampleRate: Double) {
-        guard let channels = buffer.floatChannelData else { return }
-
-        let frameLength = Int(buffer.frameLength)
-        guard frameLength > 0 else { return }
-
-        let channel = channels[0]
-        let slice = Array(UnsafeBufferPointer(start: channel, count: frameLength))
-
-        recentAudioQueue.async {
-            self.lastBufferAt = Date()
-            self.recentSampleRate = sampleRate
-            self.recentSamples.append(contentsOf: slice)
-
-            let maxCount = Int(sampleRate * self.maxBufferedSeconds)
-            // Trim with slack, not every callback: removeFirst on a ~1.4 MB
-            // ring memmoves the whole array, and this runs ~46×/s while the
-            // mic is live. Trimming once per ~8k samples cuts that ~4× with
-            // no behavior change — snapshotTail reads the TAIL either way.
-            if self.recentSamples.count > maxCount + 8_192 {
-                self.recentSamples.removeFirst(self.recentSamples.count - maxCount)
+        guard let channel = buffer.floatChannelData?[0], buffer.frameLength > 0,
+              sampleRate.isFinite, sampleRate > 0, sampleRate <= 384_000 else { return }
+        recentAudioQueue.sync {
+            lastBufferAt = Date()
+            let capacity = max(1, Int(sampleRate * maxBufferedSeconds))
+            if recentSampleRate != sampleRate || recentSamples.count != capacity {
+                recentSampleRate = sampleRate
+                recentSamples = Array(repeating: 0, count: capacity)
+                nextSample = 0
+                capturedSamples = 0
             }
+            let frames = Int(buffer.frameLength)
+            let count = min(frames, capacity)
+            let source = channel.advanced(by: frames - count)
+            let first = min(count, capacity - nextSample)
+            recentSamples.withUnsafeMutableBufferPointer { ring in
+                ring.baseAddress!.advanced(by: nextSample).update(from: source, count: first)
+                if first < count { ring.baseAddress!.update(from: source.advanced(by: first), count: count - first) }
+            }
+            nextSample = (nextSample + count) % capacity
+            capturedSamples = min(capacity, capturedSamples + count)
         }
     }
 
-    static func writeWav(samples: [Float], sampleRate: Double, to url: URL) throws {
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else {
-            throw MicManagerError.insufficientAudio
-        }
-        guard let buffer = AVAudioPCMBuffer(
-            pcmFormat: format,
-            frameCapacity: AVAudioFrameCount(samples.count)
-        ) else {
-            throw MicManagerError.insufficientAudio
-        }
-
-        buffer.frameLength = AVAudioFrameCount(samples.count)
-        guard let channel = buffer.floatChannelData?[0] else {
-            throw MicManagerError.insufficientAudio
-        }
-
-        for index in 0..<samples.count {
-            channel[index] = samples[index]
-        }
-
-        let file = try AVAudioFile(
-            forWriting: url,
-            settings: format.settings,
-            commonFormat: .pcmFormatFloat32,
-            interleaved: false
-        )
-        try file.write(from: buffer)
-    }
 }

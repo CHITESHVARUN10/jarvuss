@@ -81,21 +81,21 @@ final class VoiceAuthClient {
         self.baseURL = baseURL
     }
 
-    func enroll(audioFileURL: URL) async throws -> Int {
-        let data = try await sendMultipartAudio(endpoint: "enroll", audioFileURL: audioFileURL)
+    func enroll(audio: VoiceAudioSample) async throws -> Int {
+        let data = try await sendMultipartAudio(endpoint: "enroll", audio: audio)
         let decoded = try JSONDecoder().decode(VoiceAuthEnrollResponse.self, from: data)
         return decoded.enrolled_count
     }
 
     /// Legacy simple verify — returns just the similarity score.
-    func verify(audioFileURL: URL) async throws -> Double {
-        let result = try await verifyDetailed(audioFileURL: audioFileURL)
+    func verify(audio: VoiceAudioSample) async throws -> Double {
+        let result = try await verifyDetailed(audio: audio)
         return result.similarity
     }
 
     /// Detailed verify — returns weighted score, breakdown, and confidence.
-    func verifyDetailed(audioFileURL: URL) async throws -> VoiceVerificationResult {
-        let data = try await sendMultipartAudio(endpoint: "verify", audioFileURL: audioFileURL)
+    func verifyDetailed(audio: VoiceAudioSample) async throws -> VoiceVerificationResult {
+        let data = try await sendMultipartAudio(endpoint: "verify", audio: audio)
         let decoded = try JSONDecoder().decode(VoiceAuthVerifyResponse.self, from: data)
 
         let confidence: VoiceConfidence
@@ -160,13 +160,13 @@ final class VoiceAuthClient {
         }
     }
 
-    private func sendMultipartAudio(endpoint: String, audioFileURL: URL) async throws -> Data {
+    private func sendMultipartAudio(endpoint: String, audio: VoiceAudioSample) async throws -> Data {
         try await InferenceBudget.shared.run {
-            try await self.sendAdmittedAudio(endpoint: endpoint, audioFileURL: audioFileURL)
+            try await self.sendAdmittedAudio(endpoint: endpoint, audio: audio)
         }
     }
 
-    private func sendAdmittedAudio(endpoint: String, audioFileURL: URL) async throws -> Data {
+    private func sendAdmittedAudio(endpoint: String, audio: VoiceAudioSample) async throws -> Data {
         PipelineTrace.current?.event("voice_\(endpoint)_started")
         defer { PipelineTrace.current?.event("voice_\(endpoint)_finished") }
         var request = URLRequest(url: baseURL.appendingPathComponent(endpoint))
@@ -176,8 +176,8 @@ final class VoiceAuthClient {
         let boundary = "Boundary-\(UUID().uuidString)"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
-        let audioData = try Data(contentsOf: audioFileURL)
-        var body = Data()
+        let audioData = try audio.waveData()
+        var body = Data(capacity: audioData.count + 256)
 
         body.append("--\(boundary)\r\n".data(using: .utf8)!)
         body.append("Content-Disposition: form-data; name=\"file\"; filename=\"sample.wav\"\r\n".data(using: .utf8)!)

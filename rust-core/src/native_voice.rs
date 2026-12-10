@@ -8,10 +8,10 @@ use ort::{
     },
     value::Tensor,
 };
-use rustfft::{num_complex::Complex, FftPlanner};
+use rustfft::{num_complex::Complex, Fft, FftPlanner};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{fs, io::Cursor, path::Path};
+use std::{fs, io::Cursor, path::Path, sync::Arc};
 type Result<T> = std::result::Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -23,7 +23,9 @@ struct Frontend {
 }
 pub struct VoiceEngine {
     session: Session,
-    frontend: Frontend,
+    mel_filters: Vec<(usize, Vec<f32>)>,
+    window: Vec<f64>,
+    fft: Arc<dyn Fft<f64>>,
     audio: crate::native_audio::AudioLibraries,
 }
 impl VoiceEngine {
@@ -60,22 +62,29 @@ impl VoiceEngine {
             _ => return Err("unsupported voice execution provider".into()),
         };
         let session = builder.commit_from_file(model.join("speaker_encoder.onnx")).map_err(err)?;
+        let mel_filters = frontend.mel_filters.into_iter().map(|weights| {
+            let start = weights.iter().position(|&v| v != 0.0).unwrap_or(0);
+            let end = weights.iter().rposition(|&v| v != 0.0).map_or(0, |i| i + 1);
+            (start, weights[start..end].to_vec())
+        }).collect();
         Ok(Self {
             session,
-            frontend,
+            mel_filters,
+            window: frontend.window,
+            fft: FftPlanner::<f64>::new().plan_fft_forward(400),
             audio: crate::native_audio::AudioLibraries::load(model)?,
         })
     }
     pub fn embed(&mut self, audio: &[u8]) -> Result<Value> {
         let raw = self.audio.decode(audio)?;
-        let prepared = prepare(&raw)?;
-        let starts = partial_starts(prepared.len());
-        let mut padded = prepared.clone();
+        let mut prepared = prepare(&raw)?;
+        let original_len = prepared.len();
+        let starts = partial_starts(original_len);
         let needed = *starts.last().ok_or("missing audio slices")? * 160 + 25600;
-        if padded.len() < needed {
-            padded.resize(needed, 0.0);
+        if prepared.len() < needed {
+            prepared.resize(needed, 0.0);
         }
-        let mel = self.mel(&padded);
+        let mel = self.mel(&prepared);
         let frames = mel.len() / 40;
         let mut input = Vec::with_capacity(starts.len() * 160 * 40);
         for start in &starts {
@@ -107,7 +116,7 @@ impl VoiceEngine {
             *value /= norm;
         }
         Ok(
-            json!({"embedding":embedding,"prepared_samples":prepared.len(),"partial_starts":starts,"mel_frames":frames}),
+            json!({"embedding":embedding,"prepared_samples":original_len,"partial_starts":starts,"mel_frames":frames}),
         )
     }
     fn mel(&self, wav: &[f32]) -> Vec<f32> {
@@ -115,8 +124,9 @@ impl VoiceEngine {
         // float64 window/FFT followed by complex64 and float32 power/mel.
         let frames = 1 + wav.len() / 160;
         let mut out = Vec::with_capacity(frames * 40);
-        let fft = FftPlanner::<f64>::new().plan_fft_forward(400);
-        let mut buffer = vec![Complex::new(0.0, 0.0); 400];
+        let mut scratch = vec![Complex::new(0.0, 0.0); self.fft.get_inplace_scratch_len()];
+        let mut buffer = [Complex::new(0.0, 0.0); 400];
+        let mut power = [0.0; 201];
         for frame in 0..frames {
             for (i, item) in buffer.iter_mut().enumerate() {
                 let pos = frame as isize * 160 + i as isize - 200;
@@ -125,15 +135,15 @@ impl VoiceEngine {
                 } else {
                     0.0
                 };
-                *item = Complex::new(f64::from(sample) * self.frontend.window[i], 0.0);
+                *item = Complex::new(f64::from(sample) * self.window[i], 0.0);
             }
-            fft.process(&mut buffer);
-            let power: Vec<_> = buffer[..201]
-                .iter()
-                .map(|v| (v.re as f32).hypot(v.im as f32).powi(2))
-                .collect();
-            for filter in &self.frontend.mel_filters {
-                out.push(filter.iter().zip(&power).map(|(a, b)| a * b).sum());
+            self.fft.process_with_scratch(&mut buffer, &mut scratch);
+            for (power, bin) in power.iter_mut().zip(&buffer) {
+                let (re, im) = (bin.re as f32, bin.im as f32);
+                *power = re * re + im * im;
+            }
+            for (start, weights) in &self.mel_filters {
+                out.push(weights.iter().zip(&power[*start..]).map(|(a, b)| a * b).sum());
             }
         }
         out
@@ -187,15 +197,13 @@ pub fn prepare(raw: &[f32]) -> Result<Vec<f32>> {
         webrtc_vad::SampleRate::Rate16kHz,
         webrtc_vad::VadMode::VeryAggressive,
     );
-    let mut flags = Vec::new();
-    for frame in wav.chunks_exact(480) {
-        let pcm: Vec<i16> = frame
-            .iter()
-            .map(|v| {
-                let n = (v * 32767.0).round_ties_even();
-                (n as i64) as i16
-            })
-            .collect();
+    let mut flags = Vec::with_capacity(wav.len() / 480);
+    let mut pcm = [0_i16; 480];
+    for frame in wav.chunks_exact(pcm.len()) {
+        for (out, sample) in pcm.iter_mut().zip(frame) {
+            let n = (sample * 32767.0).round_ties_even();
+            *out = (n as i64) as i16;
+        }
         flags.push(
             vad.is_voice_segment(&pcm)
                 .map_err(|_| "voice detection failed")?,

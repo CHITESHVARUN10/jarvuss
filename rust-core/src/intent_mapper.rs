@@ -369,9 +369,17 @@ pub fn map_intents_with_source(json: String, source: Option<String>) -> Option<V
         }
         if let Some(raw) = source.as_deref() {
             let copy = |value: &mut String| -> Option<()> {
-                let regex = regex::Regex::new(&format!("(?i){}", regex::escape(value))).ok()?;
-                let found = regex.find(raw)?;
-                *value = raw[found.range()].to_owned(); Some(())
+                // Preserve Unicode simple case-folding for non-ASCII input.
+                let found = if raw.is_ascii() && value.is_ascii() && !value.is_empty() {
+                    raw.as_bytes().windows(value.len())
+                        .position(|window| window.eq_ignore_ascii_case(value.as_bytes()))
+                        .map(|start| start..start + value.len())?
+                } else {
+                    let regex = regex::Regex::new(&format!("(?i){}", regex::escape(value))).ok()?;
+                    regex.find(raw)?.range()
+                };
+                *value = raw[found].to_owned();
+                Some(())
             };
             match &mut action {
                 PlannedAction::MediaControl { action: MediaAction::PlaySong { name } | MediaAction::PlayPlaylist { name } }

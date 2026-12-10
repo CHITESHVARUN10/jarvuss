@@ -1230,8 +1230,11 @@ pub fn liked_songs_action(raw: &str) -> Option<PlannedAction> {
 
 // ── Search commands ─────────────────────────────────────────────────
 
-fn search_re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("search regex")
+fn search_re(pattern: &'static str) -> std::sync::Arc<Regex> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<&'static str, Arc<Regex>>>> = OnceLock::new();
+    let mut cache = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    cache.entry(pattern).or_insert_with(|| Arc::new(Regex::new(pattern).expect("search regex"))).clone()
 }
 
 fn parse_search_query(lower: &str) -> Option<Vec<PlannedAction>> {

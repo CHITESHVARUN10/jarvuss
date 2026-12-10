@@ -4,18 +4,17 @@
 /// API for model lifecycle and inference.
 ///
 /// Supports both whole-buffer transcription (`transcribe`) and live
-/// incremental transcription (`transcribe_chunk`) with a persistent
-/// `WhisperState` that carries context across chunks.
+/// independent chunk transcription with reusable decoder buffers.
 ///
 /// Optimized for short dictation: English only, greedy sampling,
 /// no timestamps, no translation, no language detection.
 use std::path::PathBuf;
 use super::speech_filter::{speech_window, remove_sound_captions};
-use std::sync::{Arc, Mutex};
 
 pub struct InferenceEngine {
     model_path: PathBuf,
-    context: Option<Arc<Mutex<whisper_rs::WhisperContext>>>,
+    decoder: Option<whisper_rs::WhisperState>,
+    context: Option<whisper_rs::WhisperContext>,
     state: InferenceState,
     n_threads: i32,
 }
@@ -32,7 +31,7 @@ pub enum InferenceState {
 
 impl InferenceEngine {
     pub fn new(model_path: PathBuf, n_threads: i32) -> Self {
-        Self { model_path, context: None, state: InferenceState::NotLoaded, n_threads }
+        Self { model_path, decoder: None, context: None, state: InferenceState::NotLoaded, n_threads }
     }
 
     pub fn load(&mut self) -> anyhow::Result<()> {
@@ -54,13 +53,14 @@ impl InferenceEngine {
         let use_gpu = cfg!(feature = "metal");
         let ctx = whisper_rs::WhisperContext::new_with_params(
             &self.model_path.to_string_lossy(),
-            whisper_rs::WhisperContextParameters { use_gpu, ..Default::default() },
+            whisper_rs::WhisperContextParameters { use_gpu, flash_attn: use_gpu, ..Default::default() },
         )?;
 
         let elapsed = start.elapsed();
         tracing::info!(duration_ms = elapsed.as_millis(), "Model loaded");
 
-        self.context = Some(Arc::new(Mutex::new(ctx)));
+        self.decoder = Some(ctx.create_state()?);
+        self.context = Some(ctx);
 
         // Warm up
         self.state = InferenceState::Warming;
@@ -109,101 +109,39 @@ impl InferenceEngine {
         result
     }
 
-    /// Live chunk transcription.
-    ///
-    /// Each chunk gets a FRESH decode state — whisper decodes the chunk
-    /// independently (no cross-chunk context, no persistent-state quirks).
-    /// Overlapping audio is deduped textually by the worker (`dedupe_merge`).
-    ///
-    /// Returns `Some(text)` with the full chunk text, or `None` if empty.
+    /// Each overlapped chunk decodes without prior text context.
+    /// Decoder buffers stay resident until the model is released.
     pub fn transcribe_chunk(&mut self, samples: &[f32]) -> anyhow::Result<Option<String>> {
-        let ctx =
-            self.context.as_ref().ok_or_else(|| anyhow::anyhow!("Context not loaded"))?.clone();
-
-        let mut params =
-            whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
-        params.set_n_threads(self.n_threads);
-        params.set_language(Some("en"));
-        configure_decode(&mut params);
         let Some(samples) = speech_window(samples) else { return Ok(None); };
-
         self.state = InferenceState::Running;
-        let start = std::time::Instant::now();
-
-        let ctx_guard = match ctx.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => {
-                tracing::error!("Whisper context mutex poisoned — recovering");
-                poisoned.into_inner()
-            }
-        };
-        let mut state = ctx_guard.create_state()?;
-        state.full(params, samples)?;
-
-        let total = state.full_n_segments()?;
-        let mut text = String::new();
-        let mut count = 0;
-        for i in 0..total {
-            if let Ok(seg_text) = state.full_get_segment_text(i) {
-                text.push_str(&seg_text);
-                count += 1;
-            }
-        }
-        drop(state);
-        drop(ctx_guard);
-
-        let elapsed = start.elapsed();
-        tracing::info!(
-            elapsed_ms = elapsed.as_millis(),
-            segments = count,
-            chars = text.len(),
-            "Chunk transcribed"
-        );
-
-        self.state = InferenceState::Ready;
-
-        let trimmed = remove_sound_captions(&text);
-        if trimmed.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(trimmed))
-        }
+        let result = self.transcribe_core(samples);
+        self.state = if result.is_ok() { InferenceState::Ready } else { InferenceState::Error };
+        result.map(|text| (!text.is_empty()).then_some(text))
     }
 
-    /// Drop the persistent decode state — start a fresh session.
-    pub fn reset_decode_state(&mut self) {
-        // No-op: chunks use fresh states; kept for API compatibility.
-    }
-
-    fn transcribe_core(&self, samples: &[f32]) -> anyhow::Result<String> {
-        let ctx = self.context.as_ref().ok_or_else(|| anyhow::anyhow!("Context not loaded"))?;
-        let ctx = match ctx.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => {
-                tracing::error!("Whisper context mutex poisoned in transcribe_core — recovering");
-                poisoned.into_inner()
-            }
-        };
-
+    fn transcribe_core(&mut self, samples: &[f32]) -> anyhow::Result<String> {
         let mut params =
             whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
         params.set_n_threads(self.n_threads);
         params.set_language(Some("en"));
         configure_decode(&mut params);
-
-        let mut state = ctx.create_state()?;
-
-        state.full(params, samples)?;
-
-        let segment_count = state.full_n_segments()?;
+        let ctx = self.context.as_ref().ok_or_else(|| anyhow::anyhow!("Context not loaded"))?;
+        if self.decoder.is_none() {
+            self.decoder = Some(ctx.create_state()?);
+        }
+        let state = self.decoder.as_mut().expect("decoder just initialized");
+        if let Err(error) = state.full(params, samples) {
+            // A failed decode must not leave partially initialized buffers
+            // around for the next request.
+            self.decoder = None;
+            return Err(error.into());
+        }
         let mut transcript = String::new();
-
-        for i in 0..segment_count {
-            if let Ok(seg_text) = state.full_get_segment_text(i) {
-                transcript.push_str(&seg_text);
+        for i in 0..state.full_n_segments()? {
+            if let Ok(text) = state.full_get_segment_text(i) {
+                transcript.push_str(&text);
             }
         }
-
         Ok(remove_sound_captions(&transcript))
     }
 
@@ -217,6 +155,7 @@ impl InferenceEngine {
 
     pub fn unload(&mut self) {
         tracing::info!("Unloading model");
+        self.decoder = None;
         self.context = None;
         self.state = InferenceState::NotLoaded;
     }

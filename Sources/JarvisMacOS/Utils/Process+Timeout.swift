@@ -1,30 +1,29 @@
 import Foundation
 
 extension Process {
-    /// `waitUntilExit()` with a deadline. A child that is itself waiting on a
-    /// user decision — the classic case being `osascript -e 'tell app "X" to
-    /// quit'` when X pops a "terminate running processes?" confirmation —
-    /// blocks forever, and a forever-blocked action is what left the command
-    /// pipeline stuck on "Working". On timeout the process is terminated.
-    ///
-    /// - Returns: true when the process exited on its own before the deadline.
+    /// Wait for the termination event with a monotonic deadline. A synchronous
+    /// caller inside a Task also checks cancellation at bounded intervals.
     @discardableResult
     func waitUntilExit(timeout: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
+        let exited = DispatchSemaphore(value: 0)
+        let previous = terminationHandler
+        terminationHandler = { process in
+            exited.signal()
+            previous?(process)
+        }
+
+        let deadline = DispatchTime.now() + timeout
+        let observesCancellation = withUnsafeCurrentTask { $0 != nil }
         while isRunning {
-            if Task<Never, Never>.isCancelled || Date() >= deadline {
+            if Task<Never, Never>.isCancelled || DispatchTime.now() >= deadline {
                 terminate()
-                // Give termination a moment to land; SIGKILL if it refuses.
-                let killDeadline = Date().addingTimeInterval(2)
-                while isRunning && Date() < killDeadline {
-                    Thread.sleep(forTimeInterval: 0.02)
-                }
-                if isRunning {
+                if exited.wait(timeout: .now() + 2) == .timedOut, isRunning {
                     kill(processIdentifier, SIGKILL)
                 }
                 return false
             }
-            Thread.sleep(forTimeInterval: 0.02)
+            let nextCheck = observesCancellation ? min(deadline, .now() + .milliseconds(100)) : deadline
+            if exited.wait(timeout: nextCheck) == .success { return true }
         }
         return true
     }

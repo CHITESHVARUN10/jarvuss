@@ -66,7 +66,17 @@ final class OllamaClient {
     }
 
     private static let sharedGate = InferenceGate()
-    private enum GenerationError: Error { case deadlineExceeded }
+    private enum GenerationError: LocalizedError {
+        case deadlineExceeded
+        case upstream(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .deadlineExceeded: return "Request deadline exceeded"
+            case .upstream(let detail): return detail
+            }
+        }
+    }
     static let timeoutMessage = "Ollama error: request deadline exceeded"
 
     init(model: String = JarvisModel.name,
@@ -88,10 +98,15 @@ final class OllamaClient {
         await generate(prompt: prompt, timeout: JarvisModel.requestTimeoutSeconds)
     }
 
+    func generateConversation(prompt: String) async -> String {
+        await generate(prompt: prompt, timeout: JarvisModel.requestTimeoutSeconds, stream: true)
+    }
+
     /// One wall-clock budget includes admission, model load and generation.
     /// Both branches cooperate with cancellation; no unstructured inference
     /// task can keep the task-group scope alive after its deadline.
-    func generate(prompt: String, timeout: TimeInterval, kind: InferenceBudget.Kind = .interactive) async -> String {
+    func generate(prompt: String, timeout: TimeInterval, kind: InferenceBudget.Kind = .interactive,
+                  stream: Bool = false) async -> String {
         guard timeout > 0 else { return Self.timeoutMessage }
         do {
             return try await withThrowingTaskGroup(of: String.self) { group in
@@ -100,7 +115,7 @@ final class OllamaClient {
                     do {
                         try Task.checkCancellation()
                         let text = try await InferenceBudget.shared.run(kind) {
-                            try await self.runGenerate(prompt: prompt, timeout: timeout)
+                            try await self.runGenerate(prompt: prompt, timeout: timeout, stream: stream)
                         }
                         await gate.release()
                         return text
@@ -126,7 +141,7 @@ final class OllamaClient {
         }
     }
 
-    private func runGenerate(prompt: String, timeout: TimeInterval) async throws -> String {
+    private func runGenerate(prompt: String, timeout: TimeInterval, stream: Bool) async throws -> String {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -135,23 +150,52 @@ final class OllamaClient {
         // keep_alive unloads the model 60 s after last use so VRAM returns
         // to the system instead of sitting resident between commands.
         let payload = OllamaGenerateRequest(
-            model: model, prompt: prompt, stream: false,
+            model: model, prompt: prompt, stream: stream,
             keepAliveSeconds: JarvisModel.unloadAfterIdleSeconds
         )
 
         request.httpBody = try JSONEncoder().encode(payload)
-        let (data, urlResponse) = try await session.data(for: request)
-        try Task.checkCancellation()
-
-        guard let http = urlResponse as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            return Self.failure(Self.httpFailureDetail(data))
+        let raw: String
+        if stream {
+            raw = try await readConversation(request)
+        } else {
+            let (data, urlResponse) = try await session.data(for: request)
+            guard let http = urlResponse as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return Self.failure(Self.httpFailureDetail(data))
+            }
+            raw = try JSONDecoder().decode(OllamaGenerateResponse.self, from: data).response
         }
-
-        let decoded = try JSONDecoder().decode(OllamaGenerateResponse.self, from: data)
-        let response = decoded.response.trimmingCharacters(in: .whitespacesAndNewlines)
+        try Task.checkCancellation()
+        let response = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         StatsRecorder.shared.recordLLM(promptChars: prompt.count, responseChars: response.count)
         return response
     }
+
+    private func readConversation(_ request: URLRequest) async throws -> String {
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            var body = Data()
+            for try await byte in bytes {
+                body.append(byte)
+                if body.count == 8192 { break }
+            }
+            throw GenerationError.upstream(Self.httpFailureDetail(body))
+        }
+        let decoder = JSONDecoder()
+        var text = ""
+        for try await line in bytes.lines {
+            try Task.checkCancellation()
+            let frame = try decoder.decode(OllamaStreamFrame.self, from: Data(line.utf8))
+            if let error = frame.error { throw GenerationError.upstream(error) }
+            if let chunk = frame.response, !chunk.isEmpty {
+                if text.isEmpty { PipelineTrace.current?.event("ollama_first_token") }
+                text.append(chunk)
+            }
+            if frame.done == true { return text }
+        }
+        throw GenerationError.upstream("Response ended before completion")
+    }
+
 }
 
 private struct OllamaGenerateRequest: Codable {
@@ -168,4 +212,11 @@ private struct OllamaGenerateRequest: Codable {
 
 private struct OllamaGenerateResponse: Codable {
     let response: String
+}
+
+
+private struct OllamaStreamFrame: Decodable {
+    let response: String?
+    let done: Bool?
+    let error: String?
 }

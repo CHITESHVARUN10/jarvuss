@@ -376,11 +376,10 @@ extension AppState {
     }
 
     func enrollMatchedVoiceSample(phraseNumber: Int, repetition: Int, transcript: String) async throws -> Int {
-        let sampleURL = try micManager.exportRecentAudioSample(
+        let sample = try micManager.exportRecentAudioSample(
             durationSeconds: Self.enrollAudioSeconds, targetSampleRate: Self.voiceSampleRate)
-        defer { try? FileManager.default.removeItem(at: sampleURL) }
         try Task.checkCancellation()
-        let count = try await voiceAuthClient.enroll(audioFileURL: sampleURL)
+        let count = try await voiceAuthClient.enroll(audio: sample)
         appendLog("Voice sample stored for phrase \(phraseNumber) rep \(repetition) (backend: \(count)/\(voiceEnrollmentSampleTarget)).")
         dbManager.saveEvent(eventType: "voice_enroll_sample", transcript: transcript, matched: true,
             phraseIndex: phraseNumber, metadata: ["repetition": String(repetition), "backend_count": String(count)])

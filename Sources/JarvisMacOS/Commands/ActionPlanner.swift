@@ -48,26 +48,27 @@ final class ActionPlanner {
 
     func plan(from raw: String, requestID: UUID = UUID()) async -> [PlannedAction] {
         guard !Task.isCancelled else { return [] }
-        if case .allowed = SafetyGuard.validate(rawCommand: raw), let native = coreNativeCommand(raw: raw), !native.isEmpty {
+        let rawVerdict = SafetyGuard.validate(rawCommand: raw)
+        if case .allowed = rawVerdict, let native = coreNativeCommand(raw: raw), !native.isEmpty {
             let actions = RustPipeline.map(native)
             logPlanEvent(branch: "native", text: raw, requestID: requestID, actions: actions)
             return actions
         }
-        if let actions = WorkspaceCommandParser.plan(raw), case .allowed = SafetyGuard.validate(rawCommand: raw) {
+        if let actions = WorkspaceCommandParser.plan(raw), case .allowed = rawVerdict {
             logPlanEvent(branch: "workspace", text: raw, requestID: requestID, actions: actions)
             return actions
         }
         // Filename/content literals must survive legacy wake-word cleanup:
         // a file can legitimately contain "Jarvis", "okay", or "now".
         if let action = LocalSearchParser.route(raw),
-           case .allowed = SafetyGuard.validate(rawCommand: raw) {
+           case .allowed = rawVerdict {
             logPlanEvent(branch: "native_search", text: raw, requestID: requestID, actions: [action])
             return [action]
         }
         // 1. Strip wake word and trailing noise before anything else
         let cleaned = TranscriptSanitizer.normalizeMisheardTargets(in: stripWakeWord(stripTrailingNoise(raw)))
         let lower   = cleaned.lowercased()
-        if let actions = WorkspaceCommandParser.plan(cleaned), case .allowed = SafetyGuard.validate(rawCommand: raw) {
+        if cleaned != raw, let actions = WorkspaceCommandParser.plan(cleaned), case .allowed = rawVerdict {
             logPlanEvent(branch: "workspace", text: cleaned, requestID: requestID, actions: actions)
             return actions
         }
@@ -77,14 +78,14 @@ final class ActionPlanner {
         // Parse exact volume semantics before legacy wake-word cleaning or
         // Rust local-state rules can discard punctuation or spoken tens.
         if let volume = SystemVolumeParser.route(raw),
-           case .allowed = SafetyGuard.validate(rawCommand: raw) {
+           case .allowed = rawVerdict {
             logPlanEvent(branch: "rule", text: raw, requestID: requestID, actions: [volume])
             return [volume]
         }
 
         // Native file search and fixed settings panes must precede generic
         // app/“Bluetooth status” rules, including when Rust routing is enabled.
-        if let action = LocalSearchParser.route(cleaned) {
+        if cleaned != raw, let action = LocalSearchParser.route(cleaned) {
             if case .allowed = SafetyGuard.validate(rawCommand: cleaned) {
                 logPlanEvent(branch: "native_search", text: cleaned, requestID: requestID, actions: [action])
                 return [action]
@@ -107,7 +108,7 @@ final class ActionPlanner {
 
         // 2. Safety pre-check on the full input (runs BEFORE the routers
         // so destructive/sudo/install input never executes unchecked).
-        switch SafetyGuard.validate(rawCommand: cleaned) {
+        switch cleaned == raw ? rawVerdict : SafetyGuard.validate(rawCommand: cleaned) {
         case .blocked(let reason):
             let blocked = [PlannedAction.aiQuery("blocked: \(reason)")]
             logPlanEvent(branch: "blocked", text: cleaned, requestID: requestID, actions: blocked)

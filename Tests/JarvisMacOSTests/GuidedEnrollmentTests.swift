@@ -9,10 +9,8 @@ private struct EnrollmentTestMicrophone: AudioCapturing {
         XCTFail("Enrollment unit tests must not open the microphone")
     }
     func stopListening() {}
-    func exportRecentAudioSample(durationSeconds: Double, targetSampleRate: Double?) throws -> URL {
-        let url = directory.appendingPathComponent(UUID().uuidString + ".wav")
-        try Data("mock audio".utf8).write(to: url)
-        return url
+    func exportRecentAudioSample(durationSeconds: Double, targetSampleRate: Double?) throws -> VoiceAudioSample {
+        VoiceAudioSample(samples: [0.1], sampleRate: 16000)
     }
 }
 
@@ -25,14 +23,14 @@ private actor EnrollmentTestBackend: SpeakerVerifying {
     func setDeferred() { deferred = true }
     func release() { continuation?.resume(); continuation = nil }
     func isWaiting() -> Bool { continuation != nil }
-    func enroll(audioFileURL: URL) async throws -> Int {
+    func enroll(audio: VoiceAudioSample) async throws -> Int {
         if deferred { await withCheckedContinuation { continuation = $0 } }
         if fail { throw URLError(.cannotConnectToHost) }
         count += 1
         return count
     }
-    func verify(audioFileURL: URL) async throws -> Double { 1 }
-    func verifyDetailed(audioFileURL: URL) async throws -> VoiceVerificationResult { fatalError("Not used") }
+    func verify(audio: VoiceAudioSample) async throws -> Double { 1 }
+    func verifyDetailed(audio: VoiceAudioSample) async throws -> VoiceVerificationResult { fatalError("Not used") }
     func reset() async throws { count = 0 }
     func enrolledCount() async throws -> Int { count }
 }

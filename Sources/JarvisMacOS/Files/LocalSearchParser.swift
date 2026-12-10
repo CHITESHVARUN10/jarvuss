@@ -59,11 +59,4 @@ enum LocalSearchParser {
         return LocalSearchRequest(query: value.query, mode: mode, kind: kind, scopes: value.scopes,
                                   date: date, minimumBytes: value.minimumBytes, maximumBytes: value.maximumBytes)
     }
-
-    // Regex helper retained for the native settings-pane adapter.
-    static func captures(_ pattern: String, _ text: String) -> [String]? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
-        return (1..<match.numberOfRanges).map { Range(match.range(at: $0), in: text).map { String(text[$0]) } ?? "" }
-    }
 }

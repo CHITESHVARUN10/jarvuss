@@ -42,7 +42,8 @@ pub mod dictation;
 pub mod text_distance;
 pub mod open_target;
 pub mod env_policy;
-pub mod postgres_sql;
+pub mod postgres;
+mod postgres_sql;
 pub mod project_policy;
 
 #[uniffi::export]

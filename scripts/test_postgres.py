@@ -29,7 +29,7 @@ def main() -> int:
                         "-o", f"-k {socket} -h '' -p 5432", "-w", "start"], check=True)
         try:
             environment = {**os.environ, "JARVIS_TEST_PGHOST": str(socket), "JARVIS_TEST_PGDATA": str(data)}
-            result = subprocess.run(["swift", "test", "--filter", "DatabaseIntegrationTests"], cwd=root, env=environment)
+            result = subprocess.run(["swift", "test", "--build-system", "native", "--filter", "DatabaseIntegrationTests"], cwd=root, env=environment)
             return result.returncode
         finally:
             subprocess.run([str(binaries / "pg_ctl"), "-D", str(data), "-m", "immediate", "-w", "stop"], check=True)

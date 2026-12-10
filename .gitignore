@@ -42,3 +42,10 @@ embeddings.npy
 voice_profiles.npy
 speaker_embeddings.npy
 voice_profiles.lock
+
+# Local credentials, editor state, and ad hoc command test output.
+.env
+xcuserdata/
+/e2e-file
+/practice.md
+/jarvis-command-tests-*.json

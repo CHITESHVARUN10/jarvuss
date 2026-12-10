@@ -152,7 +152,7 @@ final class CommandTestHarnessTests: XCTestCase {
 private struct HarnessMic: AudioCapturing {
     @MainActor func startListeningWithPermission(onLevelUpdate:@escaping(Float)->Void,onAudioBuffer:((AVAudioPCMBuffer)->Void)?) async throws { XCTFail("Test harness must not record audio") }
     @MainActor func stopListening() {}
-    func exportRecentAudioSample(durationSeconds:Double,targetSampleRate:Double?) throws -> URL { throw MicManagerError.insufficientAudio }
+    func exportRecentAudioSample(durationSeconds:Double,targetSampleRate:Double?) throws -> VoiceAudioSample { throw MicManagerError.insufficientAudio }
 }
 private struct HarnessPlanner: ActionPlanning {
     func plan(from raw:String,requestID:UUID) async -> [PlannedAction] { [.openApp("Notes")] }

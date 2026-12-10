@@ -3,8 +3,7 @@ import Foundation
 import AVFoundation
 
 extension AppState {
-    func verifyThenRunCommand(_ command: String, capturedAudio: URL? = nil) async {
-        defer { if let capturedAudio { try? FileManager.default.removeItem(at: capturedAudio) } }
+    func verifyThenRunCommand(_ command: String, capturedAudio: VoiceAudioSample? = nil) async {
         guard voiceProfileReady else {
             voiceVerificationStatus = "Voice Profile Incomplete ⚠️"
             if presentsUI {
@@ -161,13 +160,12 @@ extension AppState {
     /// audio window at 16 kHz and calls backend. Silence clips (RMS below
     /// verifyMinClipRMS) are rejected locally: the backend would 400 them
     /// and Resemblyzer would embed noise, so never POST them.
-    func attemptVerification(capturedAudio: URL? = nil) async throws -> VoiceVerificationResult {
-        let sampleURL = try capturedAudio ?? micManager.exportRecentAudioSample(
+    func attemptVerification(capturedAudio: VoiceAudioSample? = nil) async throws -> VoiceVerificationResult {
+        let sample = try capturedAudio ?? micManager.exportRecentAudioSample(
             durationSeconds: Self.verifyAudioSeconds,
             targetSampleRate: Self.voiceSampleRate
         )
-        defer { try? FileManager.default.removeItem(at: sampleURL) }
-        let rms = Self.clipRMS(ofWavAt: sampleURL)
+        let rms = sample.rms
         guard rms >= Self.verifyMinClipRMS else {
             appendLog("[Voice] dropped: verify clip is silence (rms \(String(format: "%.4f", rms))) — backend skipped.")
             throw MicManagerError.insufficientAudio
@@ -176,7 +174,7 @@ extension AppState {
             throw URLError(.cannotConnectToHost)
         }
         try Task.checkCancellation()
-        return try await voiceAuthClient.verifyDetailed(audioFileURL: sampleURL)
+        return try await voiceAuthClient.verifyDetailed(audio: sample)
     }
 
     /// Required verification fails closed. Users can explicitly select
@@ -193,29 +191,7 @@ extension AppState {
                             matched: false, metadata: ["reason": "verification_required"])
     }
 
-    /// Decode the samples rather than assuming a 44-byte WAV header. AVAudioFile
-    /// can emit additional chunks; reading those as floats makes silence look loud.
-    /// Unreadable/nonfinite audio fails closed without contacting verification.
-    static func clipRMS(ofWavAt url: URL) -> Float {
-        guard let file = try? AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false),
-              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096) else { return 0 }
-        var sum: Double = 0, count = 0
-        while file.framePosition < file.length {
-            do { try file.read(into: buffer) } catch { return 0 }
-            guard buffer.frameLength > 0, let channels = buffer.floatChannelData else { break }
-            for channel in 0..<Int(buffer.format.channelCount) {
-                for index in 0..<Int(buffer.frameLength) {
-                    let sample = Double(channels[channel][index])
-                    guard sample.isFinite else { return 0 }
-                    sum += sample * sample; count += 1
-                }
-            }
-        }
-        return count > 0 ? Float(sqrt(sum / Double(count))) : 0
-    }
-
     func fmtScore(_ value: Double) -> String {
         String(format: "%.2f", value)
     }
-
 }

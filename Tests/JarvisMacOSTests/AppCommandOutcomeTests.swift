@@ -8,7 +8,7 @@ private struct SilentMicrophone: AudioCapturing {
         XCTFail("Unit tests must not start the microphone")
     }
     func stopListening() {}
-    func exportRecentAudioSample(durationSeconds: Double, targetSampleRate: Double?) throws -> URL {
+    func exportRecentAudioSample(durationSeconds: Double, targetSampleRate: Double?) throws -> VoiceAudioSample {
         throw MicManagerError.insufficientAudio
     }
 }

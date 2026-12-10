@@ -137,6 +137,7 @@ fn capture_worker(rx: mpsc::Receiver<CaptureJob>) {
 // Injectable device boundary exercises slow hardware/cancellation without
 // requesting microphone permission or depending on a particular Mac.
 trait CaptureSource {
+    fn poll(&mut self) {}
     fn stop(self) -> Vec<f32>;
     fn failure(&self) -> Option<String>;
     fn current_level(&self) -> f32;
@@ -144,6 +145,7 @@ trait CaptureSource {
     fn at_limit(&self, sample_count: usize) -> bool;
 }
 impl CaptureSource for audio::AudioCapture {
+    fn poll(&mut self) { self.poll(); }
     fn stop(self) -> Vec<f32> { self.stop() }
     fn failure(&self) -> Option<String> { self.failure() }
     fn current_level(&self) -> f32 { self.current_level() }
@@ -220,7 +222,7 @@ fn capture_worker_with<C: CaptureSource>(rx: mpsc::Receiver<CaptureJob>,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
-        if let Some((session_id, capture)) = active.as_ref() {
+        if let Some((session_id, capture)) = active.as_mut() {
             let session_id = *session_id;
             if !SESSION_EPOCH.is_current(session_id) {
                 stop_chunker();
@@ -229,6 +231,7 @@ fn capture_worker_with<C: CaptureSource>(rx: mpsc::Receiver<CaptureJob>,
                 CAPTURE_READY.store(false, Ordering::SeqCst);
                 continue;
             }
+            capture.poll();
             CAPTURE_LEVEL.store(capture.current_level().to_bits(), Ordering::Relaxed);
             let sample_count = capture.sample_count();
             CAPTURE_SAMPLES.store(sample_count as u64, Ordering::Relaxed);
@@ -580,11 +583,6 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
                 session_text.clear();
                 last_tail = None;
                 alternative_session = None;
-                ENGINE.with(|cell| {
-                    if let Some(engine) = cell.borrow_mut().as_mut() {
-                        engine.reset_decode_state();
-                    }
-                });
             }
             InferenceJob::PrepareWhisper { session_id } => {
                 if is_model_loaded() || !with_app(|app| {
@@ -678,9 +676,6 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
                     if failed || chunks == 0 {
                         session_text.clear();
                         last_tail = None;
-                        ENGINE.with(|cell| {
-                            if let Some(engine) = cell.borrow_mut().as_mut() { engine.reset_decode_state(); }
-                        });
                     }
                     if start_at == 0 { samples } else { samples[start_at..].to_vec() }
                 } else { samples };

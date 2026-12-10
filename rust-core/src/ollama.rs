@@ -11,7 +11,7 @@ use crate::actions::{
 };
 use crate::alias;
 use serde_json::{json, Value};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 pub const MODEL: &str = "qwen2.5:1.5b-instruct";
@@ -77,8 +77,39 @@ pub struct OllamaGenerateOutcome {
     pub error: Option<String>,
 }
 
+fn tool_schema() -> &'static Value {
+    static FORMAT: OnceLock<Value> = OnceLock::new();
+    FORMAT.get_or_init(|| {
+        let variants: Vec<_> = [
+            ("open_app", "app"), ("close_app", "app"), ("open_folder", "path"),
+            ("search_web", "query"), ("media", "action"), ("set_volume", "level"),
+            ("mute", ""), ("set_brightness", "level"), ("system_info", "kind"),
+            ("ai_query", "query"),
+        ].into_iter().map(|(kind, argument)| {
+            let mut fields = serde_json::Map::new();
+            fields.insert("type".into(), json!({"const": kind}));
+            let mut required = vec!["type"];
+            if !argument.is_empty() {
+                fields.insert(argument.into(), if argument == "level" {
+                    json!({"type":"integer","minimum":0,"maximum":100})
+                } else { json!({"type":"string","minLength":1}) });
+                required.push(argument);
+            }
+            if kind == "search_web" {
+                fields.insert("engine".into(), json!({"enum":["Google","YouTube"]}));
+            }
+            json!({"type":"object","properties":fields,"required":required,"additionalProperties":false})
+        }).collect();
+        json!({"type":"array","minItems":1,"maxItems":5,"items":{"anyOf":variants}})
+    })
+}
+
 /// One blocking `/api/generate` call (serialized process-wide).
 pub fn generate(prompt: &str) -> OllamaGenerateOutcome {
+    generate_request(prompt, false)
+}
+
+fn generate_request(prompt: &str, tools: bool) -> OllamaGenerateOutcome {
     let failed = |error: String| OllamaGenerateOutcome {
         text: error.clone(),
         prompt_chars: prompt.chars().count() as i64,
@@ -86,26 +117,26 @@ pub fn generate(prompt: &str) -> OllamaGenerateOutcome {
         error: Some(error),
     };
 
-    let client = match reqwest::blocking::Client::builder()
+    static CLIENT: OnceLock<Result<reqwest::blocking::Client, reqwest::Error>> = OnceLock::new();
+    let client = match CLIENT.get_or_init(|| reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(TIMEOUT_SECONDS))
-        .build()
+        .build())
     {
-        Ok(c) => c,
-        Err(e) => return failed(format!("Ollama error: {e}. Make sure Ollama is running.")),
+        Ok(client) => client,
+        Err(error) => return failed(format!("Ollama error: {error}. Make sure Ollama is running.")),
     };
 
     // Single-flight guard: only one inference at a time app-wide.
     let _guard = generate_lock().lock().unwrap_or_else(|e| e.into_inner());
 
-    let response = client
-        .post(ENDPOINT)
-        .json(&json!({
-            "model": MODEL,
-            "prompt": prompt,
-            "stream": false,
-            "keep_alive": KEEP_ALIVE_SECONDS,
-        }))
-        .send();
+    let mut payload = json!({
+        "model": MODEL, "prompt": prompt, "stream": false, "keep_alive": KEEP_ALIVE_SECONDS,
+    });
+    if tools {
+        payload["options"] = json!({"temperature":0,"num_predict":160});
+        payload["format"] = tool_schema().clone();
+    }
+    let response = client.post(ENDPOINT).json(&payload).send();
 
     let response = match response {
         Ok(r) => r,
@@ -151,7 +182,7 @@ pub struct OllamaPlanResult {
 /// Planner fallback: tools prompt + "Command: …" → ordered actions.
 pub fn plan(cleaned: &str) -> OllamaPlanResult {
     let prompt = format!("{TOOLS_PROMPT}\nCommand: {cleaned}\n");
-    let outcome = generate(&prompt);
+    let outcome = generate_request(&prompt, true);
     let parsed = parse_tool_array(&outcome.text);
     OllamaPlanResult {
         actions: parsed
@@ -354,7 +385,7 @@ pub struct NormalizedCommand {
 /// Normalizer fallback: same tools prompt as the planner, array output.
 pub fn normalize(cleaned: &str) -> NormalizedCommand {
     let prompt = format!("{TOOLS_PROMPT}\nCommand: {cleaned}\n");
-    let outcome = generate(&prompt);
+    let outcome = generate_request(&prompt, true);
     normalize_from_text(
         &outcome.text,
         cleaned,

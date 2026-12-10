@@ -4,12 +4,19 @@ import XCTest
 final class SecurityRegressionTests: XCTestCase {
     func testAppNameIsDataNotAppleScriptSource() {
         let payload = "myapp\" & (do shell script \"touch /tmp/should-not-run\") & \""
-        let arguments = AppController.quitArguments(appName: payload)
-        XCTAssertEqual(arguments.last, payload)
-        XCTAssertFalse(arguments[1].contains(payload))
-        XCTAssertFalse(arguments[1].contains("do shell script"))
-        XCTAssertEqual(arguments[2], "--")
-        XCTAssertEqual(AppController.quitArguments(appName: "Safari")[1], arguments[1])
+        XCTAssertFalse(AppController.matchesApp(payload, name: "Safari", bundleURL: nil,
+                                                identifier: "com.apple.Safari"))
+        XCTAssertTrue(AppController.matchesApp("com.apple.Safari", name: "Safari", bundleURL: nil,
+                                               identifier: "com.apple.Safari"))
+    }
+
+    func testSpotifyArgumentsStayInTypedAppleEventParameters() {
+        let payload = "spotify:track:synthetic & quoted"
+        let target = NativeAppleEvents.Descriptor(processIdentifier: getpid())
+        let event = NativeAppleEvents.event("spfy", "PCtx", target: target, direct: .init(string: payload))
+        XCTAssertEqual(event.paramDescriptor(forKeyword: NativeAppleEvents.code("----"))?.stringValue, payload)
+        let property = NativeAppleEvents.property("pPlS")
+        XCTAssertEqual(property.descriptorType, NativeAppleEvents.code("obj "))
     }
 
     func testCreationUsesExplicitDirectoryAndNeverOverwrites() throws {

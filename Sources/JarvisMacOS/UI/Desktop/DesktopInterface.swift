@@ -110,7 +110,7 @@ final class DesktopSession {
                 self.view?.deliver("toast", self.app.popupManager.message)
             }.store(in: &subscriptions)
 
-        app.$audioLevelNormalized
+        app.audioTelemetry.$normalized
             .throttle(for: .milliseconds(70), scheduler: DispatchQueue.main, latest: true)
             .sink { [weak self] level in
                 guard let self, self.ready, self.visible else { return }

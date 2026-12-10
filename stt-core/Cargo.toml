@@ -16,6 +16,7 @@ metal = ["whisper-rs/metal"]
 [dependencies]
 whisper-rs = { version = "0.13", default-features = false }
 cpal = "0.15"
+ringbuf = "0.4.8"
 arboard = "3"
 anyhow = "1"
 tracing = "0.1"
@@ -39,7 +40,7 @@ swift-bridge-build = "0.1"
 hound = "3"
 
 [profile.release]
-opt-level = "z"
+opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = "symbols"

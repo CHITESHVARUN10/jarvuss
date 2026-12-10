@@ -24,11 +24,20 @@ actor InferenceBudget {
         let id = UUID()
         if active.count < capacity { active.insert(id); return id }
         guard waiters.count < 8 else { throw AdmissionError.full }
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
+        let permit = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UUID, Error>) in
+                guard !Task.isCancelled else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
                 waiters.append(Waiter(id: id, kind: kind, continuation: continuation))
             }
         } onCancel: { Task { await self.cancel(id) } }
+        if Task.isCancelled {
+            release(permit)
+            throw CancellationError()
+        }
+        return permit
     }
     func release(_ id: UUID) {
         guard active.remove(id) != nil else { return }

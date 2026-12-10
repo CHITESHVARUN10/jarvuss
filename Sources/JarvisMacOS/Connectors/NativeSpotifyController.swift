@@ -8,10 +8,12 @@ struct NativeSpotifyController {
         try await NativeSpotifyLookup.nativeTarget(kind: $0, name: $1, shuffle: $2)
     }
     var run: Runner = { arguments in
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script] + arguments
-        return try await process.runCapturingOutputAsync(timeout: 12)
+        let worker = Task.detached(priority: .userInitiated) {
+            try await sendPlayerEvents(arguments)
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: { worker.cancel() }
     }
     var prepare: () async throws -> Void = {
         try await launchSpotify()
@@ -39,7 +41,7 @@ struct NativeSpotifyController {
                 let target = try await resolve("liked", "", shuffle == "true")
                 uri = target.uri; expectedTrack = target.trackURI ?? ""; command = "liked"
             }
-            // All text is passed as argv; names/URIs never become script source.
+            // The URI is passed in an Apple event text descriptor.
             if command == "target" {
                 guard uri.hasPrefix("spotify:"), !uri.contains("\n"), !uri.contains("\t") else {
                     return ControllerResult(message: "Spotify returned an invalid music identifier.", success: false)
@@ -84,73 +86,96 @@ struct NativeSpotifyController {
         }
     }
 
-    static let script = #"""
-    on run argv
-        set operation to item 1 of argv
-        set targetURI to item 2 of argv
-        set expectedTrack to item 3 of argv
-        set shuffleMode to item 4 of argv
-        if application id "com.spotify.client" is not running then error "Open Spotify before controlling playback."
-        tell application id "com.spotify.client"
-            set oldTrack to ""
-            try
-                set oldTrack to id of current track
-            end try
-            if operation is "liked" then
-                -- Lookup pressed the specifically labelled Liked Songs control.
-                -- Only confirm it; never resume an unrelated previous context.
-            else if operation is "play" then
-                play
-            else if operation is "target" then
-                if expectedTrack is not "" and targetURI is not expectedTrack then
-                    play track expectedTrack in context targetURI
-                else
-                    play track targetURI
-                end if
-            else if operation is "pause" then
-                pause
-            else if operation is "next" then
-                next track
-            else if operation is "previous" then
-                previous track
-            end if
-            repeat 40 times
-                set currentID to ""
-                try
-                    set currentID to id of current track
-                end try
-                set ready to false
-                if operation is "pause" then
-                    set ready to player state is not playing
-                else if operation is "shuffle" then
-                    set ready to true
-                else if operation is "next" then
-                    set ready to currentID is not "" and currentID is not oldTrack
-                else if operation is "previous" then
-                    -- Previous can restart the same track, as in Spotify itself.
-                    set ready to currentID is not "" and (currentID is not oldTrack or player position < 3)
-                else
-                    set ready to player state is playing and currentID is not ""
-                    if expectedTrack is not "" then set ready to ready and currentID is expectedTrack
-                end if
-                if ready then
-                    if (operation is "play" or operation is "target" or operation is "liked") and sound volume is 0 then error "Spotify volume is zero. Raise its volume and try again."
-                    if shuffleMode is not "keep" then
-                        if not shuffling enabled then error "Shuffle is unavailable in this Spotify context."
-                        set shuffling to (shuffleMode is "true")
-                        repeat 30 times
-                            if shuffling is (shuffleMode is "true") then return "confirmed"
-                            delay 0.1
-                        end repeat
-                        if operation is "target" then error "Playback started, but Spotify did not confirm shuffle."
-                        error "Spotify did not confirm shuffle."
-                    end if
-                    return "confirmed"
-                end if
-                delay 0.1
-            end repeat
-            error "Spotify did not confirm the requested playback state. Open Spotify and try again."
-        end tell
-    end run
-    """#
+    private static func sendPlayerEvents(_ arguments: [String]) async throws -> ProcessOutput {
+        let operation = arguments[0], uri = arguments[1], expectedTrack = arguments[2], shuffle = arguments[3]
+        guard let spotify = NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").first else {
+            throw NativeSpotifyError.unavailable("Open Spotify before controlling playback.")
+        }
+        typealias AE = NativeAppleEvents
+        let target = AE.Descriptor(processIdentifier: spotify.processIdentifier)
+        let trackID = AE.property("ID  ", of: AE.property("pTrk"))
+        func read(_ property: AE.Descriptor) throws -> AE.Descriptor? {
+            try AE.send(AE.event("core", "getd", target: target, direct: property), timeout: 1)
+        }
+        func currentTrack() throws -> String {
+            do { return try read(trackID)?.stringValue ?? "" }
+            catch let error as NSError where [-1728, -1700].contains(error.code) { return "" }
+        }
+        func play(_ command: StaticString) throws {
+            _ = try AE.send(AE.event("spfy", command, target: target), timeout: 2)
+        }
+        do {
+            try Task.checkCancellation()
+            let oldTrack = operation == "next" || operation == "previous" ? try currentTrack() : ""
+            switch operation {
+            case "play": try play("Play")
+            case "pause": try play("Paus")
+            case "next": try play("Next")
+            case "previous": try play("Prev")
+            case "target":
+                let track = expectedTrack.isEmpty ? uri : expectedTrack
+                let event = AE.event("spfy", "PCtx", target: target, direct: AE.Descriptor(string: track))
+                if track != uri { event.setParam(AE.Descriptor(string: uri), forKeyword: AE.code("cotx")) }
+                _ = try AE.send(event, timeout: 2)
+            case "shuffle", "liked": break
+            default: throw NativeSpotifyError.unavailable("Unknown Spotify command.")
+            }
+
+            let deadline = ContinuousClock.now + .seconds(4)
+            var ready = false
+            repeat {
+                try Task.checkCancellation()
+                switch operation {
+                case "shuffle": ready = true
+                case "pause":
+                    let state = try read(AE.property("pPlS"))?.enumCodeValue
+                    ready = state == AE.code("kPSp") || state == AE.code("kPSS")
+                case "next": let track = try currentTrack(); ready = !track.isEmpty && track != oldTrack
+                case "previous":
+                    let track = try currentTrack()
+                    ready = !track.isEmpty && track != oldTrack
+                    if !ready, !track.isEmpty,
+                       let position = try read(AE.property("pPos"))?.coerce(toDescriptorType: AE.code("doub")) {
+                        ready = position.doubleValue < 3
+                    }
+                default:
+                    let isPlaying = try read(AE.property("pPlS"))?.enumCodeValue == AE.code("kPSP")
+                    let track = isPlaying ? try currentTrack() : ""
+                    ready = !track.isEmpty && (expectedTrack.isEmpty || expectedTrack == track)
+                }
+                if !ready { try await Task.sleep(for: .milliseconds(100)) }
+            } while !ready && ContinuousClock.now < deadline
+            guard ready else {
+                throw NativeSpotifyError.unavailable("Spotify did not confirm the requested playback state. Open Spotify and try again.")
+            }
+            if ["play", "target", "liked"].contains(operation), try read(AE.property("pVol"))?.int32Value == 0 {
+                throw NativeSpotifyError.unavailable("Spotify volume is zero. Raise its volume and try again.")
+            }
+
+            if shuffle != "keep" {
+                guard try read(AE.property("pReE"))?.booleanValue == true else {
+                    throw NativeSpotifyError.unavailable("Shuffle is unavailable in this Spotify context.")
+                }
+                let property = AE.property("pShu")
+                let enabled = shuffle == "true"
+                let event = AE.event("core", "setd", target: target, direct: property)
+                event.setParam(AE.Descriptor(boolean: enabled), forKeyword: AE.code("data"))
+                _ = try AE.send(event, timeout: 2)
+                let deadline = ContinuousClock.now + .seconds(3)
+                while try read(property)?.booleanValue != enabled {
+                    guard ContinuousClock.now < deadline else {
+                        throw NativeSpotifyError.unavailable(operation == "target"
+                            ? "Playback started, but Spotify did not confirm shuffle." : "Spotify did not confirm shuffle.")
+                    }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+            }
+            return ProcessOutput(status: 0, stdout: "confirmed", stderr: "")
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            let failure = error as NSError
+            return ProcessOutput(status: -1, stdout: "", stderr: "\(failure.localizedDescription) (\(failure.code))")
+        }
+    }
 }

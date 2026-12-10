@@ -171,7 +171,12 @@ final class ActionExecutor {
                 return ActionResult(action: action, success: false,
                                     message: "⛔ " + query)
             }
-            let response = await ollamaClient.generate(prompt: query)
+            let response: String
+            if let client = ollamaClient as? OllamaClient {
+                response = await client.generateConversation(prompt: query)
+            } else {
+                response = await ollamaClient.generate(prompt: query)
+            }
             guard !OllamaClient.isFailure(response) else {
                 // The transport diagnostic stays in the log; the card gets a
                 // sentence a person can act on (and never speaks reqwest text).

@@ -142,10 +142,10 @@ final class StatsPersistenceTests: XCTestCase {
 
     func testDatabaseRetryUsesSameBatchIDAndAtomicAcceptance() {
         let batch = StatsBatch(bucket: DayBucket(day: "2026-10-15"))
-        let sql = DBManager.dailyStatsSQL(batch)
-        XCTAssertTrue(sql.contains(batch.id.uuidString))
+        let sql = DBManager.dailyStatsSQL
+        XCTAssertEqual(DBManager.dailyStatsBindings(batch).first!, batch.id.uuidString)
+        XCTAssertTrue(sql.contains("$1::uuid"))
         XCTAssertTrue(sql.contains("ON CONFLICT (id) DO NOTHING RETURNING id"))
         XCTAssertTrue(sql.contains("FROM accepted"))
-        XCTAssertEqual(DBManager.dailyStatsSQL(batch), sql)
     }
 }

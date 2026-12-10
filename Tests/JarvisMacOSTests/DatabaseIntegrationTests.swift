@@ -104,4 +104,46 @@ final class DatabaseIntegrationTests: XCTestCase {
         let disabled = await manager.upsertDailyStats(StatsBatch(bucket: day))
         XCTAssertFalse(disabled, "disabled writes must not acknowledge pending usage")
     }
+
+    func testNativeSessionPreservesParametersAndRecoversFromSQLFailure() throws {
+        guard let host = ProcessInfo.processInfo.environment["JARVIS_TEST_PGHOST"] else {
+            throw XCTSkip("Set JARVIS_TEST_PGHOST to an isolated PostgreSQL socket.")
+        }
+        let session = PostgresSession(host: host, port: "5432", database: "postgres",
+                                      user: "jarvis_test", password: "")
+        let literal = "with | pipes and 'quotes'\nnext line"
+        let query = "SELECT pg_backend_pid()::text, $1::text, $2::text"
+        let first = session.query(sql: query, bindings: [literal, nil])
+        XCTAssertNil(first.error)
+        XCTAssertEqual(first.rows.first?.dropFirst().map { $0 }, [literal, nil])
+        XCTAssertNotNil(session.query(sql: "SELECT $1::integer", bindings: ["not an integer"]).error)
+        let again = session.query(sql: query, bindings: [literal, nil])
+        XCTAssertEqual(again.rows, first.rows, "A rejected statement should leave the connection usable.")
+
+        guard ProcessInfo.processInfo.environment["JARVIS_BENCH_POSTGRES"] == "1",
+              let psql = PostgresProvisioner.findPSQL() else { return }
+        let repetitions = 40
+        let comparison = "SELECT pg_backend_pid()::text, 'matched query'::text"
+        let flags = ["-X", "-w", "-h", host, "-p", "5432", "-d", "postgres",
+                     "-U", "jarvis_test", "-tA", "-c", comparison]
+        func duration(_ start: UInt64) -> Double {
+            Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+        }
+        var processTimes: [Double] = [], nativeTimes: [Double] = []
+        for _ in 0..<repetitions {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: psql)
+            process.arguments = flags
+            let processStart = DispatchTime.now().uptimeNanoseconds
+            XCTAssertEqual(try process.runCapturingOutput(timeout: 10).status, 0)
+            processTimes.append(duration(processStart))
+            let nativeStart = DispatchTime.now().uptimeNanoseconds
+            let result = session.query(sql: "SELECT pg_backend_pid()::text, $1::text", bindings: ["matched query"])
+            nativeTimes.append(duration(nativeStart))
+            XCTAssertEqual(result.rows.first?.last, "matched query")
+        }
+        let samples = ["old_ms": processTimes, "new_ms": nativeTimes]
+        let data = try JSONEncoder().encode(samples)
+        print("JARVIS_DB_BENCH " + String(decoding: data, as: UTF8.self))
+    }
 }

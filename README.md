@@ -31,8 +31,9 @@ Use **Settings → Setup** to prepare models and permissions. Configure project
 folders and local services in **Settings → General**.
 
 Spotify uses the native desktop app; no Spotify API key or OAuth setup is needed.
-Ollama handles optional local language-model requests. PostgreSQL provides
-configured activity storage. No Jarvis account is required.
+Ollama handles optional local language-model requests. PostgreSQL activity
+storage uses the libpq client supplied by Homebrew PostgreSQL or libpq.
+No Jarvis account is required.
 
 ## Speech models
 

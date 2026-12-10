@@ -2,13 +2,15 @@
 //!
 //! A dedicated native thread owns the !Send stream and its lifecycle.
 //! Swift FFI calls enqueue requests without blocking the UI.
-//! Samples are accumulated in a shared Vec behind Arc<Mutex>.
+//! The CoreAudio producer feeds a bounded SPSC queue. Only the capture worker
+//! touches the recording Vec that chunk snapshots read.
 //! Amplitude is stored as RMS bits in an AtomicU32.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Sample, Stream};
+use ringbuf::{traits::{Consumer, Producer, Split}, HeapCons, HeapProd, HeapRb};
 use std::sync::{
-    atomic::{AtomicU32, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     Arc, Mutex, OnceLock,
 };
 
@@ -127,10 +129,31 @@ fn read_active<T>(read: impl FnOnce(&[f32]) -> T) -> Option<T> {
 pub struct AudioCapture {
     stream: Stream,
     buffer: Arc<Mutex<Vec<f32>>>,
-    level: Arc<AtomicU32>,
-    failure: Arc<Mutex<Option<String>>>,
+    reader: HeapCons<f32>,
+    status: Arc<CaptureStatus>,
     max_samples: usize,
-    last_buffer: Arc<Mutex<std::time::Instant>>,
+}
+
+struct CaptureStatus {
+    origin: std::time::Instant,
+    last_buffer_ms: AtomicU64,
+    level: AtomicU32,
+    overflow: AtomicBool,
+    failure: Mutex<Option<String>>,
+}
+
+const CALLBACK_CAPACITY: usize = 16_000;
+const QUEUE_CAPACITY: usize = 32_000;
+
+fn drain(reader: &mut HeapCons<f32>, buffer: &Mutex<Vec<f32>>, max_samples: usize) {
+    let mut incoming = [0f32; 4096];
+    let mut data = buffer.lock().unwrap_or_else(|p| p.into_inner());
+    // A callback may refill the queue concurrently. Bound work per poll.
+    for _ in 0..QUEUE_CAPACITY.div_ceil(incoming.len()) {
+        let count = reader.pop_slice(&mut incoming);
+        append_bounded(&mut data, &incoming[..count], max_samples);
+        if count != incoming.len() { break; }
+    }
 }
 
 impl AudioCapture {
@@ -152,11 +175,13 @@ impl AudioCapture {
         let max_samples = 16000 * crate::config::clamp_recording_seconds(max_seconds) as usize;
         MAX_SAMPLES.store(max_samples, Ordering::Relaxed);
         let buffer = Arc::new(Mutex::new(Vec::with_capacity(max_samples.min(16000 * 30))));
-        let level = Arc::new(AtomicU32::new(0));
-        let failure = Arc::new(Mutex::new(None));
-        let last_buffer = Arc::new(Mutex::new(std::time::Instant::now()));
+        let status = Arc::new(CaptureStatus {
+            origin: std::time::Instant::now(), last_buffer_ms: AtomicU64::new(0),
+            level: AtomicU32::new(0), overflow: AtomicBool::new(false), failure: Mutex::new(None),
+        });
+        let (writer, reader) = HeapRb::<f32>::new(QUEUE_CAPACITY).split();
         macro_rules! build {
-            ($ty:ty) => { build_stream::<$ty>(&device, &config, buffer.clone(), level.clone(), failure.clone(), last_buffer.clone(), max_samples)? };
+            ($ty:ty) => { build_stream::<$ty>(&device, &config, writer, status.clone())? };
         }
         let stream = match sample_format {
             cpal::SampleFormat::F32 => build!(f32),
@@ -174,7 +199,7 @@ impl AudioCapture {
         stream.play()?;
         register_buffer(buffer.clone());
         tracing::info!(max_seconds, rate = config.sample_rate.0, channels = config.channels, "Audio capture started");
-        Ok(Self { stream, buffer, level, failure, max_samples, last_buffer })
+        Ok(Self { stream, buffer, reader, status, max_samples })
     }
 
     pub fn sample_count(&self) -> usize {
@@ -182,12 +207,18 @@ impl AudioCapture {
     }
     pub fn at_limit(&self, sample_count: usize) -> bool { sample_count >= self.max_samples }
     pub fn failure(&self) -> Option<String> {
-        let error = self.failure.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        if error.is_none() && self.last_buffer.lock().unwrap_or_else(|p| p.into_inner()).elapsed().as_secs() > 3 {
+        if self.status.overflow.load(Ordering::Relaxed) {
+            return Some("Microphone input could not keep up. Retry the recording.".into());
+        }
+        let error = self.status.failure.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let now = self.status.origin.elapsed().as_millis() as u64;
+        if error.is_none() && now.saturating_sub(self.status.last_buffer_ms.load(Ordering::Relaxed)) >= 4_000 {
             return Some("Microphone input did not deliver audio. Check the input device and Retry.".into());
         }
         error
     }
+
+    pub fn poll(&mut self) { drain(&mut self.reader, &self.buffer, self.max_samples); }
 
     pub fn drain_samples(&self) -> Vec<f32> {
         let mut buf = match self.buffer.lock() {
@@ -250,7 +281,7 @@ impl AudioCapture {
     }
 
     pub fn current_level(&self) -> f32 {
-        let bits = self.level.load(Ordering::Relaxed);
+        let bits = self.status.level.load(Ordering::Relaxed);
         let rms = f32::from_bits(bits);
         (rms / 0.12).min(1.0)
     }
@@ -258,8 +289,9 @@ impl AudioCapture {
     pub fn stop(self) -> Vec<f32> {
         // Quiesce callbacks before draining; otherwise the last buffer can
         // arrive after the drain and disappear from the final transcript.
-        let Self { stream, buffer, .. } = self;
+        let Self { stream, buffer, mut reader, max_samples, .. } = self;
         drop(stream);
+        drain(&mut reader, &buffer, max_samples);
         unregister_buffer();
         let samples = std::mem::take(&mut *buffer.lock().unwrap_or_else(|p| p.into_inner()));
         tracing::info!(samples = samples.len(), "Audio capture stopped");
@@ -275,11 +307,12 @@ struct InputResampler {
     index: u64,
     next_output: f64,
     previous: f32,
+    previous_input: [f32; 2],
 }
 
 impl InputResampler {
     fn new(rate: u32, channels: usize) -> Self {
-        Self { rate, channels, index: 0, next_output: 0.0, previous: 0.0 }
+        Self { rate, channels, index: 0, next_output: 0.0, previous: 0.0, previous_input: [0.0; 2] }
     }
 
     fn mono<T: cpal::Sample>(frame: &[T]) -> f32
@@ -292,17 +325,20 @@ impl InputResampler {
     where f32: cpal::FromSample<T> {
         output.clear();
         let frames = data.chunks_exact(self.channels);
-        if self.rate % 16000 == 0 {
-            // At an integer ratio the interpolator lands exactly on input
-            // frames. Skip the frames that cannot contribute to the output.
-            let stride = (self.rate / 16000) as usize;
-            let offset = (stride - (self.index % stride as u64) as usize) % stride;
-            self.index += frames.len() as u64;
-            output.extend(frames.skip(offset).step_by(stride).map(Self::mono));
+        if self.rate == 16_000 {
+            output.extend(frames.map(Self::mono));
             return;
         }
         for frame in frames {
-            let mono = Self::mono(frame);
+            let input = Self::mono(frame);
+            // Three input taps reduce high-frequency foldback before downsampling.
+            // Keep their history across callback boundaries.
+            let mono = if self.rate >= 32_000 {
+                if self.index == 0 { self.previous_input = [input; 2]; }
+                let filtered = (self.previous_input[0] + self.previous_input[1] + input) / 3.0;
+                self.previous_input = [self.previous_input[1], input];
+                filtered
+            } else { input };
             while self.next_output <= self.index as f64 {
                 let value = if self.index == 0 { mono } else {
                     let fraction = (self.next_output - (self.index - 1) as f64) as f32;
@@ -325,21 +361,29 @@ fn append_bounded(buffer: &mut Vec<f32>, data: &[f32], max: usize) {
 }
 
 fn build_stream<T>(device: &cpal::Device, config: &cpal::StreamConfig,
-    buffer: Arc<Mutex<Vec<f32>>>, level: Arc<AtomicU32>, failure: Arc<Mutex<Option<String>>>,
-    last_buffer: Arc<Mutex<std::time::Instant>>, max_samples: usize) -> anyhow::Result<Stream>
+    mut writer: HeapProd<f32>, status: Arc<CaptureStatus>) -> anyhow::Result<Stream>
 where T: cpal::SizedSample, f32: cpal::FromSample<T> {
     let mut resampler = InputResampler::new(config.sample_rate.0, config.channels as usize);
-    let mut samples = Vec::new();
+    let mut samples = Vec::with_capacity(CALLBACK_CAPACITY);
+    let error_status = status.clone();
     Ok(device.build_input_stream(config, move |data: &[T], _| {
+        let frames = data.len() / resampler.channels;
+        let upper_bound = frames.saturating_mul(16_000).div_ceil(resampler.rate as usize).saturating_add(1);
+        if upper_bound > CALLBACK_CAPACITY {
+            status.overflow.store(true, Ordering::Relaxed);
+            return;
+        }
         resampler.convert(data, &mut samples);
         if samples.is_empty() { return; }
-        *last_buffer.lock().unwrap_or_else(|p| p.into_inner()) = std::time::Instant::now();
+        status.last_buffer_ms.store(status.origin.elapsed().as_millis() as u64, Ordering::Relaxed);
         let rms = AudioCapture::rms(&samples);
-        level.store(rms.to_bits(), Ordering::Relaxed);
-        append_bounded(&mut buffer.lock().unwrap_or_else(|p| p.into_inner()), &samples, max_samples);
+        status.level.store(rms.to_bits(), Ordering::Relaxed);
+        if writer.push_slice(&samples) != samples.len() {
+            status.overflow.store(true, Ordering::Relaxed);
+        }
     }, move |error| {
         tracing::error!(?error, "Microphone stream interrupted");
-        *failure.lock().unwrap_or_else(|p| p.into_inner()) = Some(format!(
+        *error_status.failure.lock().unwrap_or_else(|p| p.into_inner()) = Some(format!(
             "Microphone input was interrupted: {error}. Check the input device, stop any app using it exclusively, then Retry."));
     }, None)?)
 }
@@ -365,7 +409,7 @@ mod tests {
             converter.convert(chunk, &mut output);
             accumulated.extend_from_slice(&output);
         }
-        let expected: Vec<f32> = (0..80).step_by(3).map(|i| i as f32 + 1.0).collect();
+        let expected: Vec<f32> = (0..80).step_by(3).map(|i| i.max(1) as f32).collect();
         assert_eq!(accumulated, expected);
     }
 

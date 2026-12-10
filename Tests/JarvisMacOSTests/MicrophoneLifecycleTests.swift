@@ -24,7 +24,7 @@ private final class DeferredMicrophone: AudioCapturing {
         capturing = true
     }
     func stopListening() { stops += 1; capturing = false }
-    func exportRecentAudioSample(durationSeconds: Double, targetSampleRate: Double?) throws -> URL {
+    func exportRecentAudioSample(durationSeconds: Double, targetSampleRate: Double?) throws -> VoiceAudioSample {
         exports += 1
         throw MicManagerError.insufficientAudio
     }
@@ -118,26 +118,28 @@ final class MicrophoneLifecycleTests: XCTestCase {
         XCTAssertFalse(microphone.capturing)
     }
     func testSuppliedCommandAudioIsUsedWithoutOpeningOrExportingAnotherMicrophone() async throws {
-        let url = directory.appendingPathComponent("captured-command.wav")
-        try MicManager.writeWav(samples: [Float](repeating: 0, count: 16000), sampleRate: 16000, to: url)
+        let sample = VoiceAudioSample(samples: [0], sampleRate: 16000)
         do {
-            _ = try await app.attemptVerification(capturedAudio: url)
+            _ = try await app.attemptVerification(capturedAudio: sample)
             XCTFail("Silence must be rejected locally before contacting any service")
         } catch {
             XCTAssertEqual(microphone.exports, 0)
             XCTAssertEqual(microphone.starts, 0)
-            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
         }
     }
 
-    func testVerificationMeasuresDecodedAudioRatherThanContainerHeaders() throws {
+    func testVoiceSampleEncodesFloatWavAndMeasuresItsSamples() throws {
         let url = directory.appendingPathComponent("level.wav")
-        try MicManager.writeWav(samples: [Float](repeating: 0, count: 16000), sampleRate: 16000, to: url)
-        XCTAssertEqual(AppState.clipRMS(ofWavAt: url), 0)
-        try MicManager.writeWav(samples: [Float](repeating: 0.125, count: 16000), sampleRate: 16000, to: url)
-        XCTAssertEqual(AppState.clipRMS(ofWavAt: url), 0.125, accuracy: 0.0001)
-        try Data("not audio".utf8).write(to: url)
-        XCTAssertEqual(AppState.clipRMS(ofWavAt: url), 0)
+        let sample = VoiceAudioSample(samples: [0.125, -0.125], sampleRate: 16000)
+        XCTAssertEqual(sample.rms, 0.125, accuracy: 0.0001)
+        XCTAssertEqual(VoiceAudioSample(samples: [.nan], sampleRate: 16000).rms, 0)
+        try sample.waveData().write(to: url)
+        let file = try AVAudioFile(forReading: url)
+        XCTAssertEqual(file.length, 2)
+        XCTAssertEqual(file.processingFormat.sampleRate, 16000)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 2))
+        try file.read(into: buffer)
+        XCTAssertEqual(Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: 2)), sample.samples)
     }
 
 }

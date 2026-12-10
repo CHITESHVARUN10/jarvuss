@@ -43,8 +43,7 @@ final class AppState: ObservableObject {
         "goodbye jarvis"
     ]
     @Published var micActive = false
-    @Published var audioLevelDB: Float = -160.0
-    @Published var audioLevelNormalized: Double = 0.0
+    let audioTelemetry = AudioTelemetryStore()
     @Published var lastRecognizedSpeech = ""
     @Published var currentCommand = ""
     @Published var lastCommandForReview = ""
@@ -847,15 +846,8 @@ final class AppState: ObservableObject {
             let audio = Array(UnsafeBufferPointer(start: samples.as_ptr(), count: samples.len()))
             commandQueue.enqueue(text: command, priority: priority) { [weak self] in
                 guard let self else { return }
-                let sampleURL = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("jarvis-action-\(UUID().uuidString).wav")
-                defer { try? FileManager.default.removeItem(at: sampleURL) }
-                do {
-                    try MicManager.writeWav(samples: audio, sampleRate: Self.voiceSampleRate, to: sampleURL)
-                    await self.verifyThenRunCommand(command, capturedAudio: sampleURL)
-                } catch {
-                    self.appendLog("[Action] Could not prepare verification audio: \(error.localizedDescription)")
-                }
+                let sample = VoiceAudioSample(samples: audio, sampleRate: Self.voiceSampleRate)
+                await self.verifyThenRunCommand(command, capturedAudio: sample)
             }
         } else {
             commandQueue.enqueue(text: command, priority: priority) { [weak self] in
@@ -1229,12 +1221,12 @@ final class AppState: ObservableObject {
         // steps are visually identical and let quiet audio stop the churn.
         let normalized = Self.normalizeDB(smoothedAudioLevelDB)
         let quantizedNormalized = (normalized * 200).rounded() / 200
-        if quantizedNormalized != audioLevelNormalized {
-            audioLevelNormalized = quantizedNormalized
+        if quantizedNormalized != audioTelemetry.normalized {
+            audioTelemetry.normalized = quantizedNormalized
         }
         let quantizedDB = (smoothedAudioLevelDB * 2).rounded() / 2
-        if quantizedDB != audioLevelDB {
-            audioLevelDB = quantizedDB
+        if quantizedDB != audioTelemetry.decibels {
+            audioTelemetry.decibels = quantizedDB
         }
 
         let now = Date()

@@ -2,8 +2,7 @@
 //! the Python reference. Keep libraries alive for every borrowed function.
 use libloading::Library;
 use std::{
-    ffi::{c_char, c_int, c_void, CString},
-    io::Write,
+    ffi::{c_char, c_int, c_void},
     path::Path,
 };
 type Result<T> = std::result::Result<T, String>;
@@ -34,7 +33,54 @@ struct Quality {
     reserved: *mut c_void,
     flags: libc::c_ulong,
 }
-type Open = unsafe extern "C" fn(*const c_char, c_int, *mut SoundInfo) -> *mut c_void;
+#[repr(C)]
+struct VirtualIo {
+    len: unsafe extern "C" fn(*mut c_void) -> i64,
+    seek: unsafe extern "C" fn(i64, c_int, *mut c_void) -> i64,
+    read: unsafe extern "C" fn(*mut c_void, i64, *mut c_void) -> i64,
+    write: unsafe extern "C" fn(*const c_void, i64, *mut c_void) -> i64,
+    tell: unsafe extern "C" fn(*mut c_void) -> i64,
+}
+
+struct AudioBytes<'a> {
+    bytes: &'a [u8],
+    position: usize,
+}
+
+// The decoder calls these synchronously with the AudioBytes pointer passed
+// to sf_open_virtual. The slice and cursor outlive the decoder handle.
+unsafe extern "C" fn length(user: *mut c_void) -> i64 {
+    let audio = &*user.cast::<AudioBytes<'_>>();
+    audio.bytes.len() as i64
+}
+unsafe extern "C" fn seek(offset: i64, whence: c_int, user: *mut c_void) -> i64 {
+    let audio = &mut *user.cast::<AudioBytes<'_>>();
+    let origin = match whence {
+        libc::SEEK_SET => 0,
+        libc::SEEK_CUR => audio.position as i64,
+        libc::SEEK_END => audio.bytes.len() as i64,
+        _ => return -1,
+    };
+    let Some(position) = origin.checked_add(offset).filter(|p| (0..=audio.bytes.len() as i64).contains(p)) else {
+        return -1;
+    };
+    audio.position = position as usize;
+    position
+}
+unsafe extern "C" fn read_bytes(dst: *mut c_void, count: i64, user: *mut c_void) -> i64 {
+    let audio = &mut *user.cast::<AudioBytes<'_>>();
+    let count = usize::try_from(count).unwrap_or(0).min(audio.bytes.len() - audio.position);
+    if count == 0 { return 0; }
+    std::ptr::copy_nonoverlapping(audio.bytes.as_ptr().add(audio.position), dst.cast::<u8>(), count);
+    audio.position += count;
+    count as i64
+}
+unsafe extern "C" fn write_disabled(_: *const c_void, _: i64, _: *mut c_void) -> i64 { 0 }
+unsafe extern "C" fn tell(user: *mut c_void) -> i64 {
+    (*(user.cast::<AudioBytes<'_>>())).position as i64
+}
+
+type Open = unsafe extern "C" fn(*mut VirtualIo, c_int, *mut SoundInfo, *mut c_void) -> *mut c_void;
 type Read = unsafe extern "C" fn(*mut c_void, *mut f32, i64) -> i64;
 type Close = unsafe extern "C" fn(*mut c_void) -> c_int;
 type Io = unsafe extern "C" fn(c_int, c_int) -> IoSpec;
@@ -81,7 +127,7 @@ impl AudioLibraries {
                 .map_err(|_| "audio resampler unavailable")?;
             Ok(Self {
                 open: *sound
-                    .get(b"sf_open\0")
+                    .get(b"sf_open_virtual\0")
                     .map_err(|_| "missing decoder interface")?,
                 read: *sound
                     .get(b"sf_readf_float\0")
@@ -113,17 +159,12 @@ impl AudioLibraries {
         if audio.is_empty() || audio.len() > 10 * 1024 * 1024 {
             return Err("Invalid audio size".into());
         }
-        let mut temporary =
-            tempfile::NamedTempFile::new().map_err(|_| "Could not prepare audio")?;
-        temporary
-            .write_all(audio)
-            .map_err(|_| "Could not prepare audio")?;
-        temporary.flush().map_err(|_| "Could not prepare audio")?;
-        let path = CString::new(temporary.path().as_os_str().as_encoded_bytes())
-            .map_err(|_| "Invalid audio path")?;
+        let mut bytes = AudioBytes { bytes: audio, position: 0 };
+        let mut io = VirtualIo { len: length, seek, read: read_bytes, write: write_disabled, tell };
         let mut info = SoundInfo::default();
-        // A decoded handle is confined to this scope and always closed.
-        let handle = unsafe { (self.open)(path.as_ptr(), 0x10, &mut info) };
+        // SFM_READ. Both the callback table and the byte cursor stay alive
+        // until sf_close, including on all decoding failures.
+        let handle = unsafe { (self.open)(&mut io, 0x10, &mut info, (&mut bytes as *mut AudioBytes).cast()) };
         if handle.is_null() {
             return Err("Unsupported or invalid audio file".into());
         }

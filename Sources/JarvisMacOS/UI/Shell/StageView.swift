@@ -35,31 +35,7 @@ struct StageView: View {
         VStack(spacing: 30) {
             greeting
 
-            MicOrbView(
-                assistantState: appState.isLiveListening ? appState.assistantState : .idle,
-                audioLevel: appState.isLiveListening ? appState.audioLevelNormalized : 0,
-                micActive: appState.isLiveListening
-            ) {
-                if appState.isLiveListening {
-                    appState.stopMicrophone()
-                } else {
-                    // Orb tap = the user's own listening session (not the
-                    // transient mic a hotkey pill borrows). If a pill's
-                    // transient mic is up right now, adopt it as live.
-                    appState.noteManualMicStart()
-                    if !appState.micActive {
-                        Task { await appState.startMicrophone() }
-                    }
-                }
-            }
-
-            TranscriptView(
-                lastSpeech: appState.lastRecognizedSpeech,
-                currentCommand: appState.currentCommand,
-                audioLevel: appState.audioLevelNormalized,
-                state: appState.assistantState
-            )
-            .frame(maxWidth: 520)
+            StageVoiceDisplay(appState: appState, telemetry: appState.audioTelemetry)
 
             if !responseEngine.lastResponse.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
@@ -307,5 +283,41 @@ private struct JGhostPillStyle: ButtonStyle {
                 Capsule(style: .continuous)
                     .fill(configuration.isPressed ? JColor.inset : Color.clear)
             )
+    }
+}
+
+
+private struct StageVoiceDisplay: View {
+    @ObservedObject var appState: AppState
+    @ObservedObject var telemetry: AudioTelemetryStore
+
+    var body: some View {
+        VStack(spacing: 30) {
+            MicOrbView(
+                assistantState: appState.isLiveListening ? appState.assistantState : .idle,
+                audioLevel: appState.isLiveListening ? telemetry.normalized : 0,
+                micActive: appState.isLiveListening
+            ) {
+                if appState.isLiveListening {
+                    appState.stopMicrophone()
+                } else {
+                    // Orb tap = the user's own listening session (not the
+                    // transient mic a hotkey pill borrows). If a pill's
+                    // transient mic is up right now, adopt it as live.
+                    appState.noteManualMicStart()
+                    if !appState.micActive {
+                        Task { await appState.startMicrophone() }
+                    }
+                }
+            }
+
+            TranscriptView(
+                lastSpeech: appState.lastRecognizedSpeech,
+                currentCommand: appState.currentCommand,
+                audioLevel: telemetry.normalized,
+                state: appState.assistantState
+            )
+            .frame(maxWidth: 520)
+        }
     }
 }

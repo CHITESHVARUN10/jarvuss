@@ -13,9 +13,9 @@ use sentencepiece::SentencePieceProcessor;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Mutex, OnceLock, TryLockError},
     time::{Duration, Instant},
 };
@@ -304,41 +304,75 @@ fn argmax_logprob(scores: &[f32]) -> Result<(i64, f64)> {
         if score > scores[best] { best = offset + 1; }
     }
     let peak = f64::from(scores[best]);
-    let sum = scores
-        .iter()
-        .map(|v| (f64::from(*v) - peak).exp())
-        .sum::<f64>();
+    // Bound the total omitted probability mass independently of vocabulary
+    // size. The maximum contributes 1, so this also bounds log-probability error.
+    let cutoff = (1e-10 / scores.len() as f64).ln();
+    let sum = scores.iter().map(|&v| f64::from(v) - peak)
+        .filter(|&delta| delta >= cutoff).map(f64::exp).sum::<f64>();
     Ok((best as i64, peak - (peak + sum.ln())))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ModelSelection {
+    root: PathBuf,
+    configured: PathBuf,
+    library: PathBuf,
+    configured_override: bool,
+    desired: Option<Receipt>,
+}
+
+impl ModelSelection {
+    fn read(bundled: &Path, data: &Path, library: &Path) -> Self {
+        let root = data.join("models/intent");
+        let override_dir = std::env::var_os("JARVIS_INTENT_MODEL_DIR");
+        let desired = override_dir.is_none().then(|| intent_store::receipt(&root, "current.json")).flatten();
+        let configured_override = override_dir.is_some();
+        let configured = override_dir.map(PathBuf::from).unwrap_or_else(|| bundled.to_owned());
+        Self { root, configured, library: library.to_owned(), configured_override, desired }
+    }
 }
 
 #[derive(Default)]
 struct State {
-    key: String,
+    selection: Option<ModelSelection>,
     engine: Option<Engine>,
     active: Value,
     update_error: Option<String>,
     last_activity: Option<Instant>,
-    cache: Vec<(String, String)>,
 }
 
 const CACHE_LIMIT: usize = 64;
 
-fn cache_get<'a>(cache: &'a [(String, String)], text: &str) -> Option<&'a str> {
-    cache
-        .iter()
-        .find(|(key, _)| key == text)
-        .map(|(_, value)| value.as_str())
+#[derive(Default)]
+struct IntentCache {
+    model: Option<ModelSelection>,
+    values: HashMap<String, String>,
+    order: VecDeque<String>,
+    last_hit: Option<Instant>,
 }
 
-fn cache_put(cache: &mut Vec<(String, String)>, text: String, value: String) {
-    if cache.iter().any(|(key, _)| *key == text) {
-        return;
+impl IntentCache {
+    fn get(&mut self, model: &ModelSelection, text: &str) -> Option<String> {
+        if self.model.as_ref() != Some(model) { return None; }
+        let found = self.values.get(text)?.clone();
+        self.last_hit = Some(Instant::now());
+        Some(found)
     }
-    if cache.len() >= CACHE_LIMIT {
-        cache.remove(0);
+
+    fn put(&mut self, model: &ModelSelection, text: &str, value: String) {
+        if self.model.as_ref() != Some(model) {
+            *self = Self { model: Some(model.clone()), ..Self::default() };
+        }
+        if self.values.contains_key(text) { return; }
+        if self.values.len() >= CACHE_LIMIT {
+            if let Some(oldest) = self.order.pop_front() { self.values.remove(&oldest); }
+        }
+        self.values.insert(text.to_owned(), value);
+        self.order.push_back(text.to_owned());
     }
-    cache.push((text, value));
 }
+
+static CACHE: OnceLock<Mutex<IntentCache>> = OnceLock::new();
 
 fn cache_enabled() -> bool {
     std::env::var("JARVIS_INTENT_CACHE")
@@ -347,40 +381,22 @@ fn cache_enabled() -> bool {
 }
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
 impl State {
-    fn load(&mut self, bundled: &Path, data: &Path, library: &Path) -> Result<()> {
-        let root = data.join("models/intent");
-        let override_dir = std::env::var_os("JARVIS_INTENT_MODEL_DIR");
-        let desired = if override_dir.is_none() {
-            intent_store::receipt(&root, "current.json")
-        } else {
-            None
-        };
-        let configured = override_dir
-            .as_ref()
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| bundled.to_owned());
-        let key = format!(
-            "{}:{}:{}",
-            root.display(),
-            configured.display(),
-            serde_json::to_string(&desired).map_err(err)?
-        );
-        if self.key == key {
-            return if self.engine.is_some() {
-                Ok(())
-            } else {
-                Err("intent model unavailable".into())
-            };
+    fn load(&mut self, selection: &ModelSelection) -> Result<()> {
+        if self.selection.as_ref() == Some(selection) {
+            return if self.engine.is_some() { Ok(()) } else { Err("intent model unavailable".into()) };
         }
-        self.key = key;
-        self.cache.clear();
+        self.selection = Some(selection.clone());
+        if let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() {
+            *cache = IntentCache::default();
+        }
+        let ModelSelection { root, configured, library, configured_override, desired } = selection;
         self.update_error = None;
         let mut choices: Vec<(Option<Receipt>, &str)> = Vec::new();
         if let Some(r) = desired.clone() {
             choices.push((Some(r), "downloaded"));
         }
-        if override_dir.is_none() {
-            if let Some(r) = intent_store::receipt(&root, "last-good.json") {
+        if !configured_override {
+            if let Some(r) = intent_store::receipt(root, "last-good.json") {
                 if Some(&r) != desired.as_ref() {
                     choices.push((Some(r), "previous downloaded"));
                 }
@@ -388,7 +404,7 @@ impl State {
         }
         choices.push((
             None,
-            if override_dir.is_some() {
+            if *configured_override {
                 "configured"
             } else {
                 "bundled"
@@ -400,7 +416,7 @@ impl State {
             }
             let result: Result<Engine> = (|| {
                 let folder = if let Some(r) = &selected {
-                    intent_store::verify(&root, r)?
+                    intent_store::verify(root, r)?
                 } else {
                     configured.clone()
                 };
@@ -421,7 +437,7 @@ impl State {
                     self.engine = Some(e);
                     self.active = json!({"source":source,"version":selected.as_ref().map(|r|&r.version),"commit":selected.as_ref().map(|r|&r.commit)});
                     if let Some(r) = &selected {
-                        let _ = intent_store::remember_good(&root, r);
+                        let _ = intent_store::remember_good(root, r);
                     }
                     return Ok(());
                 }
@@ -450,6 +466,14 @@ pub fn parse_cancellable(text: &str, bundled: &Path, data: &Path, library: &Path
     if text.is_empty() {
         return Err("text is required".into());
     }
+    let selection = ModelSelection::read(bundled, data, library);
+    let use_cache = cache_enabled();
+    let cache = CACHE.get_or_init(Default::default);
+    if use_cache {
+        if let Some(hit) = cache.lock().ok().and_then(|mut cache| cache.get(&selection, text)) {
+            return Ok(hit);
+        }
+    }
     let mut state = match STATE.get_or_init(Default::default).try_lock() {
         Ok(s) => s,
         Err(TryLockError::WouldBlock) => return Err("Intent model busy".into()),
@@ -457,11 +481,12 @@ pub fn parse_cancellable(text: &str, bundled: &Path, data: &Path, library: &Path
     };
     let start = Instant::now();
     state.last_activity = Some(start);
-    state.load(bundled, data, library)?;
-    let use_cache = cache_enabled();
+    state.load(&selection)?;
+    // A concurrent inference may have filled the entry between the first
+    // lookup and acquiring the engine.
     if use_cache {
-        if let Some(cached) = cache_get(&state.cache, text) {
-            return Ok(cached.to_owned());
+        if let Some(hit) = cache.lock().ok().and_then(|mut cache| cache.get(&selection, text)) {
+            return Ok(hit);
         }
     }
     let g=match state.engine.as_mut().ok_or("intent model unavailable")?.generate_cancellable(text,Some(start+Duration::from_secs(2)),cancellation){Ok(g)=>g,Err(e)if e=="input_too_long"=>return Ok(json!({"actions":null,"parse_ok":false,"confidence":0,"raw":"","latency_ms":0,"reason":e}).to_string()),Err(e)=>return Err(e)};
@@ -476,7 +501,9 @@ pub fn parse_cancellable(text: &str, bundled: &Path, data: &Path, library: &Path
     if use_cache && parse_ok {
         value["latency_ms"] = json!(0);
         value["cached"] = json!(true);
-        cache_put(&mut state.cache, text.to_owned(), value.to_string());
+        if let Ok(mut cache) = cache.lock() {
+            cache.put(&selection, text, value.to_string());
+        }
     }
     Ok(response)
 }
@@ -502,13 +529,14 @@ pub fn unload_if_idle(seconds: u64) -> bool {
     let Ok(mut state) = STATE.get_or_init(Default::default).try_lock() else {
         return false;
     };
-    if state.engine.is_none()
-        || !state
-            .last_activity
-            .is_some_and(|t| t.elapsed().as_secs() >= seconds)
-    {
+    let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() else { return false; };
+    let idle = Duration::from_secs(seconds);
+    if state.engine.is_none() || state.last_activity.is_some_and(|at| at.elapsed() < idle)
+        || cache.last_hit.is_some_and(|at| at.elapsed() < idle) {
         return false;
     }
+    *cache = IntentCache::default();
+    drop(cache);
     *state = State::default();
     release_free_pages();
     true
@@ -542,15 +570,21 @@ mod tests {
     }
     #[test]
     fn cache_is_bounded_and_deduplicates() {
-        let mut cache = Vec::new();
+        let model = ModelSelection {
+            root: PathBuf::from("test"), configured: PathBuf::from("bundled"),
+            library: PathBuf::from("lib"), configured_override: false, desired: None,
+        };
+        let mut cache = IntentCache::default();
         for index in 0..100 {
-            cache_put(&mut cache, format!("t{index}"), format!("v{index}"));
+            cache.put(&model, &format!("t{index}"), format!("v{index}"));
         }
-        assert_eq!(cache.len(), CACHE_LIMIT);
-        assert_eq!(cache_get(&cache, "t99"), Some("v99"));
-        cache_put(&mut cache, "t99".into(), "new".into());
-        assert_eq!(cache_get(&cache, "t99"), Some("v99"));
-        assert_eq!(cache_get(&cache, "missing"), None);
+        assert_eq!(cache.values.len(), CACHE_LIMIT);
+        assert_eq!(cache.get(&model, "t99").as_deref(), Some("v99"));
+        cache.put(&model, "t99", "new".into());
+        assert_eq!(cache.get(&model, "t99").as_deref(), Some("v99"));
+        let other = ModelSelection { configured: PathBuf::from("other"), ..model };
+        assert_eq!(cache.get(&other, "t99"), None);
+        assert_eq!(cache.get(&other, "missing"), None);
     }
 
     #[test]

@@ -34,9 +34,9 @@ extension ActionPlanner: ActionPlanning {}
 
 /// Voiceprint enroll / verify / reset / stats. Production: VoiceAuthClient.
 protocol SpeakerVerifying {
-    func enroll(audioFileURL: URL) async throws -> Int
-    func verify(audioFileURL: URL) async throws -> Double
-    func verifyDetailed(audioFileURL: URL) async throws -> VoiceVerificationResult
+    func enroll(audio: VoiceAudioSample) async throws -> Int
+    func verify(audio: VoiceAudioSample) async throws -> Double
+    func verifyDetailed(audio: VoiceAudioSample) async throws -> VoiceVerificationResult
     func reset() async throws
     func enrolledCount() async throws -> Int
 }
@@ -67,7 +67,7 @@ protocol AudioCapturing {
     ) async throws
     @MainActor func stopListening()
     @MainActor func setInterruptionHandler(_ handler: @escaping (String) -> Void)
-    func exportRecentAudioSample(durationSeconds: Double, targetSampleRate: Double?) throws -> URL
+    func exportRecentAudioSample(durationSeconds: Double, targetSampleRate: Double?) throws -> VoiceAudioSample
 }
 
 extension AudioCapturing {

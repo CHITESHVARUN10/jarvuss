@@ -73,30 +73,7 @@ struct ControlPanelView: View {
         VStack(alignment: .leading, spacing: 10) {
             sectionLabel("Microphone")
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Level")
-                        .font(JarvisType.caption)
-                        .foregroundStyle(JarvisColor.textSecondary)
-                    Spacer()
-                    Text(String(format: "%.1f dB", appState.audioLevelDB))
-                        .font(JarvisType.dataSmall)
-                        .foregroundStyle(JarvisColor.textSecondary)
-                }
-
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(JarvisColor.surfaceRaised)
-                            .frame(height: 4)
-                        Capsule()
-                            .fill(JarvisColor.accent)
-                            .frame(width: geo.size.width * max(0.02, appState.audioLevelNormalized), height: 4)
-                            .animation(.easeOut(duration: 0.06), value: appState.audioLevelNormalized)
-                    }
-                }
-                .frame(height: 4)
-            }
+            MicrophoneLevelDisplay(telemetry: appState.audioTelemetry)
 
             HStack {
                 Text("Voice session")
@@ -368,5 +345,37 @@ struct ControlPanelView: View {
         Text(text)
             .font(JarvisType.title)
             .foregroundStyle(JarvisColor.textPrimary)
+    }
+}
+
+
+private struct MicrophoneLevelDisplay: View {
+    @ObservedObject var telemetry: AudioTelemetryStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Level")
+                    .font(JarvisType.caption)
+                    .foregroundStyle(JarvisColor.textSecondary)
+                Spacer()
+                Text(String(format: "%.1f dB", telemetry.decibels))
+                    .font(JarvisType.dataSmall)
+                    .foregroundStyle(JarvisColor.textSecondary)
+            }
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(JarvisColor.surfaceRaised)
+                        .frame(height: 4)
+                    Capsule()
+                        .fill(JarvisColor.accent)
+                        .frame(width: geo.size.width * max(0.02, telemetry.normalized), height: 4)
+                        .animation(.easeOut(duration: 0.06), value: telemetry.normalized)
+                }
+            }
+            .frame(height: 4)
+        }
     }
 }
