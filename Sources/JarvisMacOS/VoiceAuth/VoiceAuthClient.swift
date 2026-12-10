@@ -82,7 +82,7 @@ final class VoiceAuthClient {
     }
 
     func enroll(audio: VoiceAudioSample) async throws -> Int {
-        let data = try await sendMultipartAudio(endpoint: "enroll", audio: audio)
+        let data = try await sendAudio(endpoint: "enroll", audio: audio)
         let decoded = try JSONDecoder().decode(VoiceAuthEnrollResponse.self, from: data)
         return decoded.enrolled_count
     }
@@ -95,7 +95,7 @@ final class VoiceAuthClient {
 
     /// Detailed verify — returns weighted score, breakdown, and confidence.
     func verifyDetailed(audio: VoiceAudioSample) async throws -> VoiceVerificationResult {
-        let data = try await sendMultipartAudio(endpoint: "verify", audio: audio)
+        let data = try await sendAudio(endpoint: "verify", audio: audio)
         let decoded = try JSONDecoder().decode(VoiceAuthVerifyResponse.self, from: data)
 
         let confidence: VoiceConfidence
@@ -160,7 +160,7 @@ final class VoiceAuthClient {
         }
     }
 
-    private func sendMultipartAudio(endpoint: String, audio: VoiceAudioSample) async throws -> Data {
+    private func sendAudio(endpoint: String, audio: VoiceAudioSample) async throws -> Data {
         try await InferenceBudget.shared.run {
             try await self.sendAdmittedAudio(endpoint: endpoint, audio: audio)
         }
@@ -173,6 +173,28 @@ final class VoiceAuthClient {
         request.httpMethod = "POST"
         request.timeoutInterval = 60
 
+        do {
+            if audio.sampleRate == 16_000, !audio.samples.isEmpty,
+               audio.samples.count <= 10 * 1024 * 1024 / MemoryLayout<Float>.size {
+                request.setValue("application/vnd.jarvis.pcm-f32le-16000", forHTTPHeaderField: "Content-Type")
+                request.httpBody = audio.samples.withUnsafeBytes { Data($0) }
+                let (data, response) = try await BackendAccess.data(for: request)
+                // Older helpers reject an unknown body format before enrollment
+                // or verification runs. Keep their multipart contract usable.
+                if (response as? HTTPURLResponse)?.statusCode != 422 {
+                    try Self.validate(response)
+                    return data
+                }
+                try Task.checkCancellation()
+            }
+            return try await sendLegacyAudio(audio, request: request)
+        } catch {
+            throw Self.classify(error)
+        }
+    }
+
+    private func sendLegacyAudio(_ audio: VoiceAudioSample, request original: URLRequest) async throws -> Data {
+        var request = original
         let boundary = "Boundary-\(UUID().uuidString)"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
@@ -188,13 +210,9 @@ final class VoiceAuthClient {
 
         request.httpBody = body
 
-        do {
-            let (responseData, response) = try await BackendAccess.data(for: request)
-            try Self.validate(response)
-            return responseData
-        } catch {
-            throw Self.classify(error)
-        }
+        let (data, response) = try await BackendAccess.data(for: request)
+        try Self.validate(response)
+        return data
     }
 }
 

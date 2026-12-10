@@ -30,8 +30,10 @@ between inference steps; an individual running native kernel cannot be
 interrupted by that flag. `InferenceBudget` limits concurrent intent, voice and
 LLM jobs, prioritizes interactive waiting jobs, and refuses optional formatting
 during speech or memory pressure. Ollama retains its cancellable single-flight
-gate and request deadline. These bounds do not measure or cap an OS speech
-service's or Ollama process's total memory.
+gate and request deadline. A refused interactive loopback connection can
+launch the installed Ollama desktop app and retry within that deadline.
+These bounds do not measure or cap an OS speech service's or Ollama process's
+total memory.
 
 `MemoryGuard` observes both app footprint and system memory-pressure signals.
 Before its existing hard backstop, it suppresses optional work and requests
@@ -48,9 +50,11 @@ assets. Preparation and recognition have separate cancellation generations.
 `MicManager` supplies the existing tap: copied buffers go through a bounded
 serial format-conversion queue to a bounded analyzer stream. Unsupported audio
 layouts fail before entering Apple's trapping initializer. Pre-roll is queued
-before tap delivery. Partial results replace overlapping hypotheses. A pause
-(650 ms) ends an utterance; finalization drains accepted audio/results before
-one command handoff. Continuous speech is bounded at 45 seconds; failed or
+before tap delivery. Partial results replace overlapping hypotheses. The live
+endpoint waits 650 ms by default. A stable, complete transport command with
+wake context can end at 300 ms. A trailing connector extends the wait to at
+least 850 ms. Finalization drains accepted audio and results before command
+handoff. Continuous speech is bounded at 45 seconds; failed or
 stuck sessions produce an error rather than partial command execution.
 
 Voice & Speech → Recognition has independent live and shortcut model settings. Restart
@@ -59,14 +63,14 @@ Medium. Moonshine uses the existing mic tap and pre-roll, with a local streaming
 helper for partials and finalization. The Whisper option uses its VAD path.
 
 Both shortcuts share one model setting. Rust owns microphone capture, silence
-detection and recording generations for all four shortcut models. Whisper
-uses six-second chunks and can preload once the capture contains speech. The
-inference worker schedules its idle release using a monotonic deadline.
+detection and recording generations for all four shortcut models. The decoder
+starts loading when capture opens. All four models can decode at a breath
+pause after 1.8 seconds of voiced audio. Whisper caps new audio at four seconds
+per chunk. Moonshine, SpeedASR and Fluid Speech Pro retain a 20-second ceiling
+and a one-second overlap. The alternative-model helper releases its model after
+Stop. The Whisper worker schedules idle release with a monotonic deadline.
 The idle timeout defaults to 15 minutes and can be changed under Voice & Speech
-→ Recognition. Moonshine, SpeedASR and
-Fluid Speech Pro start decoding during recording at 20 seconds of new audio,
-with one second of lookback on subsequent chunks. The helper starts loading as
-capture begins, keeps the model between chunks, and releases it after Stop.
+→ Recognition.
 Jarvis merges overlapping text and decodes the remaining audio at Stop.
 Their PCM travels over private pipes. Cancellation invalidates the recording
 generation and stops the external decoder. The final transcript still enters
@@ -74,10 +78,20 @@ the existing `STTRouter` path for formatting or voice verification and command
 execution. Setup downloads and verifies model files locally. Installers can
 also include the same pinned weights.
 
-Rules formatting is the dictation default. Optional AI formatting is explicitly
-enabled in System and passes the existing lexical preservation guard. Model
-formatting cannot silently alter content. Dismissing a session invalidates its
-pending formatting/insertion; no late result can paste into a later session.
+Rules formatting is the dictation default. Optional AI formatting uses the
+bundled English punctuation model for prose, and Qwen for lists and
+self-corrections. Jarvis applies the punctuation model's edits to the original
+words. It can reuse a completed sentence if the final transcript agrees with
+the earlier text. The insertion adapter checks editable focus, posts Paste
+to the target process, and checks the updated field text before dismissing the
+pill. A copy card stays available when Jarvis cannot confirm the paste.
+Dismissing a session invalidates pending formatting and insertion.
+
+Command verification uses audio sealed to the recording generation. It can
+run while transcription finalizes, and planning can run alongside verification.
+Execution still requires the final transcript and an accepted result from the
+current enrollment. The native helper accepts mono 16 kHz float PCM through
+the authenticated loopback API and also handles older multipart clients.
 
 ## Effects and routines
 

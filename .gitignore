@@ -3,8 +3,7 @@
 .vscode/
 logs/
 docs/runtime-*.html
-/htmls/*
-!/htmls/command-test-runner.html
+/htmls/
 .commandcode/
 backend/.venv/
 backend/venv/

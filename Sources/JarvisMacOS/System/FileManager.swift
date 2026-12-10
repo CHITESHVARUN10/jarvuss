@@ -68,8 +68,7 @@ final class JarvisFileManager {
         process.arguments = [targetURL.path]
 
         do {
-            try process.run()
-            guard process.waitUntilExit(timeout: 10) else {
+            guard try process.runWithTimeout(10) else {
                 return ("Failed to open folder: \(targetURL.path) — timed out.", false)
             }
             return process.terminationStatus == 0

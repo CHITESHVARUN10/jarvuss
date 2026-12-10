@@ -82,7 +82,23 @@ extension AppState {
         assistantState = micActive ? .listening : .idle
     }
 
-    func runCommand(_ command: String, testTrace: CommandTestTrace? = nil, routine: VoiceAutomation? = nil) async {
+    func planWhileVerifying(_ command: String, requestID: UUID) async -> [PlannedAction]? {
+        guard case .allowed = SafetyGuard.validate(rawCommand: command),
+              matchedAutomation(for: command) == nil,
+              QuickInfoMatcher.match(command.lowercased()) == nil else { return nil }
+        let plan = await actionPlanner.planLocally(from: command, requestID: requestID)
+        guard !plan.isEmpty, !plan.contains(where: {
+            // These actions keep their ordinary authenticated routing.
+            switch $0 {
+            case .aiQuery, .installPreview: return true
+            default: return false
+            }
+        }) else { return nil }
+        return plan
+    }
+
+    func runCommand(_ command: String, testTrace: CommandTestTrace? = nil, routine: VoiceAutomation? = nil,
+                    preparedPlan: [PlannedAction]? = nil) async {
         guard !Task.isCancelled, !command.isEmpty else { return }
         let token = UUID()
         activeCommandRunToken = token
@@ -91,11 +107,12 @@ extension AppState {
         }
         let trace = PipelineTrace.current ?? PipelineTrace(id: testTrace?.requestID ?? UUID(), source: "command")
         await PipelineTrace.$current.withValue(trace) {
-            await runCommandBody(command, runToken: token, testTrace: testTrace, routine: routine)
+            await runCommandBody(command, runToken: token, testTrace: testTrace, routine: routine, preparedPlan: preparedPlan)
         }
     }
 
-    func runCommandBody(_ command: String, runToken: UUID, testTrace: CommandTestTrace? = nil, routine: VoiceAutomation? = nil) async {
+    func runCommandBody(_ command: String, runToken: UUID, testTrace: CommandTestTrace? = nil, routine: VoiceAutomation? = nil,
+                    preparedPlan: [PlannedAction]? = nil) async {
         if testTrace == nil { trackRecentCommand(command) }
         var outcome = CommandOutcome.failure
         let startedAt = ContinuousClock.now
@@ -187,7 +204,9 @@ extension AppState {
         currentCommand = command
         lastRecognizedSpeech = command
         appendLog("[Plan] Planning: '\(command)'")
-        let plan = await actionPlanner.plan(from: command, requestID: requestID)
+        let plan: [PlannedAction]
+        if let preparedPlan { plan = preparedPlan }
+        else { plan = await actionPlanner.plan(from: command, requestID: requestID) }
         PipelineTrace.current?.event("plan_ready", fields: ["steps": String(plan.count)])
         resultSteps = plan.map(\.description)
         testTrace?.plan = resultSteps

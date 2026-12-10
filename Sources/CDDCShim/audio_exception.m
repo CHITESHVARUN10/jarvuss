@@ -11,13 +11,22 @@ void JarvisStopAudioEngine(AVAudioEngine *engine, bool removeTap) {
     }
 }
 
-CFStringRef JarvisStartAudioEngine(AVAudioEngine *engine, AVAudioNodeTapBlock tap) {
+double JarvisAudioInputSampleRate(AVAudioEngine *engine) {
+    @try {
+        AVAudioFormat *format = [engine.inputNode outputFormatForBus:0];
+        return format.channelCount > 0 ? format.sampleRate : 0;
+    } @catch (NSException *exception) {
+        return 0;
+    }
+}
+
+CFStringRef JarvisStartAudioEngine(AVAudioEngine *engine, double sampleRate, AVAudioNodeTapBlock tap) {
     BOOL installed = NO;
     NSString *failure = nil;
     @try {
         AVAudioInputNode *input = engine.inputNode;
         AVAudioFormat *format = [input outputFormatForBus:0];
-        if (!isfinite(format.sampleRate) || format.sampleRate <= 0 || format.channelCount == 0) {
+        if (!isfinite(format.sampleRate) || format.sampleRate != sampleRate || format.channelCount == 0) {
             failure = @"No microphone input is ready";
         } else {
             [input installTapOnBus:0 bufferSize:2048 format:format block:tap];

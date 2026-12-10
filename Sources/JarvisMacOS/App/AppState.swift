@@ -237,6 +237,11 @@ final class AppState: ObservableObject {
     private let voiceContinueThresholdDB: Float = -50.0
     private let minimumRecordingDuration: TimeInterval = 0.8
     private let requiredSilenceDuration: TimeInterval = 1.2
+    private var endpointPartial = ""
+    private var endpointPartialChangedAt = Date.distantPast
+    private var partialPlan: (text: String, steps: [PlannedAction])?
+    var voiceProfileGeneration = UUID()
+    private var nativeVoiceEvidence: (generation: UInt64, evidence: UtteranceVerification)?
     private let smoothingFactor: Float = 0.35
     /// Longest unbroken voiced run before the utterance is force-segmented
     /// (see handleAudioLevel). Sits just past Rust chunk_seconds=6 so each
@@ -343,7 +348,10 @@ final class AppState: ObservableObject {
                 self.appendLog("[Speech][Whisper] FINAL: '\(text)'")
                 let trace = WhisperCommandListener.shared.takeTrace(for: text)
                 CommandTestHarness.shared.finishSpeechTrial(mode: "live", model: "whisper", transcript: text)
-                PipelineTrace.$current.withValue(trace) { self.handleTranscript(text, isFinal: true) }
+                let evidence = self.takeNativeVoiceEvidence(required: self.voiceModeRequiresVerify)
+                PipelineTrace.$current.withValue(trace) {
+                    self.handleTranscript(text, isFinal: true, evidence: evidence)
+                }
             }
         }
         // Action pill (⌘⇧A): the press is the intent — no wake word, no
@@ -370,11 +378,16 @@ final class AppState: ObservableObject {
                   !STTRouter.shared.pillSuppressesCommandVAD else { return }
             self.handleTranscript(text, isFinal: false)
         }
-        AppleStreamingRecognizer.shared.onFinal = { [weak self] text, trace in
+        AppleStreamingRecognizer.shared.onFinal = { [weak self] text, trace, evidence in
             guard let self, self.isLiveListening, !self.isStoppingMicrophone,
-                  !STTRouter.shared.pillSuppressesCommandVAD else { return }
+                  !STTRouter.shared.pillSuppressesCommandVAD else {
+                evidence?.pending?.cancel()
+                return
+            }
             CommandTestHarness.shared.finishSpeechTrial(mode: "live", model: self.activeLiveSpeechModel.rawValue, transcript: text)
-            PipelineTrace.$current.withValue(trace) { self.handleTranscript(text, isFinal: true) }
+            PipelineTrace.$current.withValue(trace) {
+                self.handleTranscript(text, isFinal: true, evidence: evidence)
+            }
         }
         AppleStreamingRecognizer.shared.onError = { [weak self] message in
             guard let self else { return }
@@ -386,6 +399,18 @@ final class AppState: ObservableObject {
         MoonshineStreamingRecognizer.shared.onPartial = AppleStreamingRecognizer.shared.onPartial
         MoonshineStreamingRecognizer.shared.onFinal = AppleStreamingRecognizer.shared.onFinal
         MoonshineStreamingRecognizer.shared.onError = AppleStreamingRecognizer.shared.onError
+        let captureVoiceAudio: (TimeInterval, PipelineTrace?) -> UtteranceVerification? = { [weak self] duration, trace in
+            guard let self, self.voiceModeEnabled, self.voiceModeRequiresVerify, !self.enrollmentActive,
+                  let audio = try? self.micManager.exportRecentAudioSample(
+                    durationSeconds: min(Self.verifyAudioSeconds, duration + 0.5), targetSampleRate: Self.voiceSampleRate)
+            else { return nil }
+            let shouldScore = self.voiceProfileReady && !self.isTTSSpeaking &&
+                (TranscriptSanitizer.containsWakeWord(self.endpointPartial) ||
+                 (self.voiceSessionState == .active && (self.sessionExpiresAt ?? .distantPast) >= Date()))
+            return self.voiceEvidence(audio, scoreEarly: shouldScore, trace: trace)
+        }
+        AppleStreamingRecognizer.shared.captureVoiceAudio = captureVoiceAudio
+        MoonshineStreamingRecognizer.shared.captureVoiceAudio = captureVoiceAudio
         // Wire TTS echo suppression: track every text we speak so the mic
         // ignores transcripts that mirror our own output.
         // Also set isTTSSpeaking flag to block all command processing during speech.
@@ -761,6 +786,12 @@ final class AppState: ObservableObject {
         }
         micTransientAutoStart = false
         pendingWakeWordDetected = false
+        previousVoiceDetected = false
+        endpointPartial = ""
+        partialPlan = nil
+        // Stopping a transient pill mic leaves its separate Rust capture
+        // alive until the sealed audio is handed off.
+        if cancelPill || STTRouter.shared.owner == .command { discardNativeVoiceEvidence() }
         WhisperCommandListener.shared.reset()
         AppleStreamingRecognizer.shared.cancel()
         MoonshineStreamingRecognizer.shared.stop()
@@ -820,7 +851,55 @@ final class AppState: ObservableObject {
         return true
     }
 
+    private func voiceEvidence(_ audio: VoiceAudioSample, scoreEarly: Bool,
+                               trace: PipelineTrace?) -> UtteranceVerification {
+        let pending = scoreEarly ? Task { [weak self] in
+            guard let self else { throw CancellationError() }
+            return try await PipelineTrace.$current.withValue(trace) {
+                try await self.attemptVerification(capturedAudio: audio)
+            }
+        } : nil
+        return UtteranceVerification(profileGeneration: voiceProfileGeneration, audio: audio, pending: pending)
+    }
+
+    func prepareNativeVoiceEvidence(generation: UInt64, isAction: Bool, trace: PipelineTrace?) {
+        let interested = isAction ? actionPillRequiresVerify : (voiceModeEnabled && voiceModeRequiresVerify && !enrollmentActive)
+        guard interested, voiceProfileReady, !isTTSSpeaking, nativeVoiceEvidence?.generation != generation,
+              let audio = Self.takeCommandAudio() else { return }
+        discardNativeVoiceEvidence()
+        let scoreEarly = isAction || TranscriptSanitizer.containsWakeWord(endpointPartial) ||
+            (voiceSessionState == .active && (sessionExpiresAt ?? .distantPast) >= Date())
+        nativeVoiceEvidence = (generation, voiceEvidence(audio, scoreEarly: scoreEarly, trace: trace))
+    }
+
+    func discardNativeVoiceEvidence(except generation: UInt64? = nil) {
+        guard let nativeVoiceEvidence, nativeVoiceEvidence.generation != generation else { return }
+        nativeVoiceEvidence.evidence.pending?.cancel()
+        self.nativeVoiceEvidence = nil
+    }
+
+    private func takeNativeVoiceEvidence(required: Bool) -> UtteranceVerification? {
+        let generation = get_session_generation()
+        discardNativeVoiceEvidence(except: required ? generation : nil)
+        guard required else { return nil }
+        if let stored = nativeVoiceEvidence {
+            nativeVoiceEvidence = nil
+            return stored.evidence
+        }
+        return Self.takeCommandAudio().map { voiceEvidence($0, scoreEarly: false, trace: nil) }
+    }
+
+    private static func takeCommandAudio() -> VoiceAudioSample? {
+        let samples = take_verification_audio()
+        guard samples.len() > 0 else { return nil }
+        return VoiceAudioSample(samples: Array(UnsafeBufferPointer(start: samples.as_ptr(), count: samples.len())),
+                                sampleRate: voiceSampleRate)
+    }
+
     func handleActionPillCommand(_ raw: String) {
+        let evidence = takeNativeVoiceEvidence(required: actionPillRequiresVerify)
+        var verificationQueued = false
+        defer { if !verificationQueued { evidence?.pending?.cancel() } }
         if recoverDisplayIfRequested(raw) { return }
         let spokenWords = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !spokenWords.isEmpty else {
@@ -837,17 +916,13 @@ final class AppState: ObservableObject {
         if actionPillRequiresVerify {
             // Snapshot before queuing or dismissing: a later recording must
             // never replace the audio used to authorize this command.
-            let samples = take_verification_audio()
-            guard samples.len() > 0 else {
+            guard let evidence else {
                 appendLog("[Action] No audio from this recording; verification rejected.")
                 voiceVerificationStatus = "No command audio available"
                 return
             }
-            let audio = Array(UnsafeBufferPointer(start: samples.as_ptr(), count: samples.len()))
-            commandQueue.enqueue(text: command, priority: priority) { [weak self] in
-                guard let self else { return }
-                let sample = VoiceAudioSample(samples: audio, sampleRate: Self.voiceSampleRate)
-                await self.verifyThenRunCommand(command, capturedAudio: sample)
+            verificationQueued = commandQueue.enqueue(text: command, priority: priority) { [weak self] in
+                await self?.verifyThenRunCommand(command, evidence: evidence)
             }
         } else {
             commandQueue.enqueue(text: command, priority: priority) { [weak self] in
@@ -957,13 +1032,24 @@ final class AppState: ObservableObject {
         }
     }
 
-    func handleTranscript(_ transcript: String, isFinal: Bool) {
+    func handleTranscript(_ transcript: String, isFinal: Bool, evidence: UtteranceVerification? = nil) {
+        var verificationQueued = false
+        defer { if !verificationQueued { evidence?.pending?.cancel() } }
         lastRecognizedSpeech = transcript
 
         // Live partials update the on-screen card immediately (the user
         // asked for visible speech→text while talking). Command execution
         // still waits for the final below.
-        guard isFinal else { return }
+        guard isFinal else {
+            if previousVoiceDetected, endpointPartial != transcript {
+                endpointPartial = transcript
+                endpointPartialChangedAt = Date()
+                partialPlan = nil
+            }
+            return
+        }
+        let candidate = partialPlan
+        partialPlan = nil
         PipelineTrace.current?.event("transcript_received", fields: ["characters": String(transcript.count)], text: transcript)
         if !enrollmentActive && recoverDisplayIfRequested(transcript) { return }
 
@@ -1137,14 +1223,17 @@ final class AppState: ObservableObject {
         lastBatchHandledTranscript = TranscriptSanitizer.normalizeCompact(transcriptForCommand)
 
         for validated in sanitized {
+            let prepared = candidate.flatMap { $0.text == validated ? $0.steps : nil }
             let priority = CommandPriority.classify(validated)
             let accepted = commandQueue.enqueue(text: validated, priority: priority) { [weak self] in
                 if self?.voiceModeRequiresVerify == true {
-                    await self?.verifyThenRunCommand(validated)
+                    await self?.verifyThenRunCommand(validated, evidence: evidence,
+                        wakeWordDetected: hasWakeWord, preparedPlan: prepared)
                 } else {
-                    await self?.runCommand(validated)
+                    await self?.runCommand(validated, preparedPlan: prepared)
                 }
             }
+            if accepted && voiceModeRequiresVerify { verificationQueued = true }
             if !accepted {
                 appendLog("[Voice] dropped: queue rejected '\(validated)' (see [Queue] line above).")
             }
@@ -1188,6 +1277,43 @@ final class AppState: ObservableObject {
         // Tink is the system's subtle cue; NSSound plays nothing when the
         // user's sound is off — that is their setting, not a failure.
         NSSound(named: "Tink")?.play()
+    }
+
+    private func liveSilenceDuration(now: Date, fallback: TimeInterval) -> TimeInterval {
+        guard voiceModeEnabled, !enrollmentActive, !isTTSSpeaking else { return fallback }
+        let decision = Self.liveEndpoint(partial: endpointPartial,
+            stableFor: now.timeIntervalSince(endpointPartialChangedAt),
+            inSession: voiceSessionState == .active && (sessionExpiresAt ?? .distantPast) >= now,
+            fallback: fallback)
+        if let command = decision.command, partialPlan == nil,
+           let native = coreNativeCommand(raw: command), native.count == 1 {
+            partialPlan = (command, RustPipeline.map(native))
+        }
+        return decision.silence
+    }
+
+    static func liveSilenceDuration(partial: String, stableFor: TimeInterval,
+                                    inSession: Bool, fallback: TimeInterval) -> TimeInterval {
+        liveEndpoint(partial: partial, stableFor: stableFor, inSession: inSession, fallback: fallback).silence
+    }
+
+    private static func liveEndpoint(partial: String, stableFor: TimeInterval, inSession: Bool,
+                                     fallback: TimeInterval) -> (silence: TimeInterval, command: String?) {
+        let normalized = partial.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        let words = normalized.split(whereSeparator: \.isWhitespace)
+        if let last = words.last, ["and", "for", "to", "in", "then", "with", "or"].contains(last) {
+            return (max(fallback, 0.85), nil)
+        }
+        let hasWakeWord = words.first?.trimmingCharacters(in: .punctuationCharacters) == "jarvis"
+        guard stableFor >= 0.2, inSession || hasWakeWord else { return (fallback, nil) }
+        let command = (hasWakeWord ? words.dropFirst() : words[...])
+            .joined(separator: " ").trimmingCharacters(in: .punctuationCharacters)
+        // Only exact, target-free commands can close early. A partial is
+        // never supplied to the executor or used to authorize a command.
+        switch command {
+        case "pause", "pause music", "mute", "unmute", "next song", "previous song": return (0.3, command)
+        default: return (fallback, nil)
+        }
     }
 
     private func handleAudioLevel(_ level: Float) {
@@ -1237,11 +1363,13 @@ final class AppState: ObservableObject {
                 lastVoiceTimestamp = now
                 if !previousVoiceDetected {
                     previousVoiceDetected = true; recordingStartedAt = now
+                    endpointPartial = ""
+                    partialPlan = nil
                     assistantState = .recording
                 }
                 if activeLiveSpeechModel == .moonshine { MoonshineStreamingRecognizer.shared.begin() }
                 else { AppleStreamingRecognizer.shared.begin() }
-            } else if previousVoiceDetected, now.timeIntervalSince(lastVoiceTimestamp) >= 0.65 {
+            } else if previousVoiceDetected, now.timeIntervalSince(lastVoiceTimestamp) >= liveSilenceDuration(now: now, fallback: 0.65) {
                 previousVoiceDetected = false
                 if activeLiveSpeechModel == .moonshine { MoonshineStreamingRecognizer.shared.end() }
                 else { AppleStreamingRecognizer.shared.end() }
@@ -1302,6 +1430,8 @@ final class AppState: ObservableObject {
             lastVoiceTimestamp = now
             if !previousVoiceDetected {
                 previousVoiceDetected = true
+                endpointPartial = ""
+                partialPlan = nil
                 recordingStartedAt = now
                 assistantState = .recording
                 appendLog("Recording started (voice detected).")
@@ -1330,7 +1460,7 @@ final class AppState: ObservableObject {
             let silenceDuration = now.timeIntervalSince(lastVoiceTimestamp)
             let recordingDuration = now.timeIntervalSince(recordingStartedAt)
 
-            if recordingDuration >= minimumRecordingDuration && silenceDuration >= requiredSilenceDuration {
+            if recordingDuration >= minimumRecordingDuration && silenceDuration >= liveSilenceDuration(now: now, fallback: requiredSilenceDuration) {
                 previousVoiceDetected = false
                 assistantState = .processing
                 appendLog("Recording ended (silence detected).")

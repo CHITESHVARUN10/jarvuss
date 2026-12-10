@@ -41,7 +41,7 @@ extension Process {
         standardError = error
         let inputPipe = input.map { _ in Pipe() }
         standardInput = inputPipe ?? FileHandle.nullDevice
-        try run()
+        let termination = try launchObserved()
         if let inputPipe, let input {
             DispatchQueue.global(qos: .utility).async {
                 try? inputPipe.fileHandleForWriting.write(contentsOf: input)
@@ -59,7 +59,7 @@ extension Process {
                 }
             }
         }
-        let exited = waitUntilExit(timeout: timeout)
+        let exited = waitForExit(termination, timeout: timeout)
         if readers.wait(timeout: .now() + 2) == .timedOut {
             // A descendant may have inherited a pipe. It cannot extend the
             // parent's deadline indefinitely.
@@ -71,10 +71,10 @@ extension Process {
     }
 
     /// Process waiting and pipe reads must never run on the UI actor.
-    func runCapturingOutputAsync(timeout: TimeInterval) async throws -> ProcessOutput {
+    func runCapturingOutputAsync(timeout: TimeInterval, input: Data? = nil) async throws -> ProcessOutput {
         let worker = Task.detached(priority: .utility) {
             try Task.checkCancellation()
-            return try self.runCapturingOutput(timeout: timeout, outputLimit: 1_048_576)
+            return try self.runCapturingOutput(timeout: timeout, input: input, outputLimit: 1_048_576)
         }
         return try await withTaskCancellationHandler {
             try await worker.value

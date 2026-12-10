@@ -104,12 +104,13 @@ class NativeBackendTests(unittest.TestCase):
         self.assertFalse((self.data / "embeddings.npy").exists())
         self.assertEqual(self.request("GET", "/stats"), (200, {"enrolled_count": 0}))
 
-    def request(self, method, path, payload=None, authenticated=True):
+    def request(self, method, path, payload=None, authenticated=True, content_type="application/json"):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-        headers = {"Content-Type": "application/json"}
+        headers = {"Content-Type": content_type}
         if authenticated:
             headers["X-Jarvis-Token"] = self.token
-        connection.request(method, path, None if payload is None else json.dumps(payload), headers)
+        body = payload if isinstance(payload, bytes) or payload is None else json.dumps(payload)
+        connection.request(method, path, body, headers)
         response = connection.getresponse()
         status, body = response.status, response.read()
         connection.close()
@@ -187,6 +188,28 @@ class NativeBackendTests(unittest.TestCase):
             self.assertEqual(status, 200, result)
             self.assertEqual(result["confidence"], comparison["reference"]["confidence"])
             self.assertAlmostEqual(result["similarity"], comparison["reference"]["similarity"], places=4)
+            # The synthetic fixture already contains mono little-endian
+            # float32 PCM. Find its payload without converting the samples.
+            wav_bytes = (VOICE_ASSETS / "variants/daniel-normal.wav").read_bytes()
+            offset = 12
+            pcm = None
+            while offset + 8 <= len(wav_bytes):
+                tag, size = struct.unpack_from("<4sI", wav_bytes, offset)
+                offset += 8
+                if tag == b"fmt ":
+                    self.assertEqual(struct.unpack_from("<HHI", wav_bytes, offset), (3, 1, 16000))
+                if tag == b"data":
+                    pcm = wav_bytes[offset:offset + size]
+                    break
+                offset += size + size % 2
+            self.assertTrue(pcm)
+            media_type = "application/vnd.jarvis.pcm-f32le-16000"
+            self.assertEqual(self.request("POST", "/verify", pcm, False, media_type)[0], 401)
+            self.assertEqual(self.request("POST", "/verify", pcm[:-1], content_type=media_type)[0], 400)
+            raw_status, raw_result = self.request("POST", "/verify", pcm, content_type=media_type)
+            self.assertEqual(raw_status, 200, raw_result)
+            self.assertEqual(raw_result["confidence"], result["confidence"])
+            self.assertAlmostEqual(raw_result["similarity"], result["similarity"], places=6)
             self.assertEqual(audio_request("enroll", "samantha-normal.wav"), (200, {"enrolled_count": 2}))
             self.assertEqual(self.request("GET", "/stats")[1], {"enrolled_count": 2})
             self.assertNotEqual(subprocess.run(["pgrep", "-P", str(self.process.pid)], capture_output=True).returncode, 0,

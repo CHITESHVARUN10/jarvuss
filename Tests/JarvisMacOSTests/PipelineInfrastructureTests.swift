@@ -111,7 +111,7 @@ final class PipelineInfrastructureTests: XCTestCase {
         let recognizer = AppleStreamingRecognizer.shared
         let finished = expectation(description: "Apple streaming final")
         var transcript = ""
-        recognizer.onFinal = { text, _ in transcript = text; finished.fulfill() }
+        recognizer.onFinal = { text, _, _ in transcript = text; finished.fulfill() }
         recognizer.onError = { error in XCTFail(error); finished.fulfill() }
         defer { recognizer.cancel(); recognizer.onFinal = nil; recognizer.onError = nil }
         try await recognizer.prepare()

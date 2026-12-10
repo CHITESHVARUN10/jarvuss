@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import Accelerate
 import CDDCShim
+import Synchronization
 
 enum MicManagerError: LocalizedError {
     case permissionDenied
@@ -75,6 +76,42 @@ struct VoiceAudioSample {
     }
 }
 
+/// Single-writer history. Snapshots can race the tap without taking its lock.
+final class RecentAudioHistory: @unchecked Sendable {
+    let sampleRate: Double
+    private let ring: OpaquePointer
+    private let capacity: Int
+    let startedAt = DispatchTime.now().uptimeNanoseconds
+
+    init?(sampleRate: Double, maxSeconds: Double = 8) {
+        guard sampleRate.isFinite, sampleRate >= 1, sampleRate <= 384_000 else { return nil }
+        let capacity = max(1, Int(sampleRate * maxSeconds))
+        guard let ring = JarvisRecentAudioCreate(capacity) else { return nil }
+        self.sampleRate = sampleRate
+        self.capacity = capacity
+        self.ring = ring
+    }
+
+    deinit { JarvisRecentAudioDestroy(ring) }
+
+    var lastBufferTimestamp: UInt64 { max(startedAt, JarvisRecentAudioTimestamp(ring)) }
+
+    func append(_ samples: UnsafeBufferPointer<Float>) {
+        guard let base = samples.baseAddress, !samples.isEmpty else { return }
+        JarvisRecentAudioAppend(ring, base, samples.count, DispatchTime.now().uptimeNanoseconds)
+    }
+
+    func snapshot(seconds: Double) -> VoiceAudioSample {
+        let count = seconds.isFinite && seconds > 0
+            ? Int(min(seconds, Double(capacity) / sampleRate) * sampleRate) : capacity
+        let samples = [Float](unsafeUninitializedCapacity: count) { output, initialized in
+            guard let base = output.baseAddress else { return }
+            initialized = JarvisRecentAudioSnapshot(ring, base, count)
+        }
+        return VoiceAudioSample(samples: samples, sampleRate: sampleRate)
+    }
+}
+
 /// Engine lifecycle is main-actor confined. A fixed-size circular buffer
 /// retains the tap's trailing audio for pre-roll and verification.
 final class MicManager: @unchecked Sendable {
@@ -85,18 +122,10 @@ final class MicManager: @unchecked Sendable {
 
     private var audioEngine = AVAudioEngine()
     private var isTapInstalled = false
-    private var onLevelUpdate: ((Float) -> Void)?
-    private var onAudioBuffer: ((AVAudioPCMBuffer) -> Void)?
-    private let recentAudioQueue = DispatchQueue(label: "jarvis.mic.recent-audio")
-    private var recentSamples: [Float] = []
-    private var recentSampleRate: Double = 16_000
-    private let maxBufferedSeconds: Double = 8.0
-    private var nextSample = 0
-    private var capturedSamples = 0
+    private let recentAudio = Mutex<RecentAudioHistory?>(nil)
     private var configurationObserver: NSObjectProtocol?
     private var interruptionHandler: ((String) -> Void)?
     private var inputWatchdog: Timer?
-    private var lastBufferAt: Date?
 
     init() {
         observeConfiguration()
@@ -154,31 +183,29 @@ final class MicManager: @unchecked Sendable {
     ) throws {
         guard !isListening else { return }
 
-        recentAudioQueue.sync { nextSample = 0; capturedSamples = 0 }
-        self.onLevelUpdate = onLevelUpdate
-        self.onAudioBuffer = onAudioBuffer
-        if let reason = JarvisStartAudioEngine(audioEngine, { [weak self] buffer, _ in
-            guard let self else { return }
+        let rate = JarvisAudioInputSampleRate(audioEngine)
+        guard let history = RecentAudioHistory(sampleRate: rate) else { throw MicManagerError.inputUnavailable }
+        recentAudio.withLock { $0 = history }
+        if let reason = JarvisStartAudioEngine(audioEngine, rate, { buffer, _ in
+            if let channel = buffer.floatChannelData?[0], buffer.format.sampleRate == rate {
+                history.append(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+            }
             onLevelUpdate(Self.rmsToDecibels(from: buffer))
             onAudioBuffer?(buffer)
-            self.captureRecentSamples(from: buffer, sampleRate: buffer.format.sampleRate)
         }) {
-            // The ObjC wrapper has already removed any partial tap. No
-            // exception unwinds through Swift or leaves its actor context stale.
-            self.onAudioBuffer = nil
-            self.onLevelUpdate = nil
+            recentAudio.withLock { $0 = nil }
             audioEngine = AVAudioEngine()
             observeConfiguration()
             throw MicManagerError.inputFailure(reason as String)
         }
         isTapInstalled = true
         isListening = true
-        recentAudioQueue.sync { lastBufferAt = Date() }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.isListening else { return }
-                let last = self.recentAudioQueue.sync { self.lastBufferAt }
-                if !self.audioEngine.isRunning || Self.inputHasStalled(lastBufferAt: last, now: Date()) {
+                let last = history.lastBufferTimestamp
+                let elapsed = DispatchTime.now().uptimeNanoseconds - last
+                if !self.audioEngine.isRunning || elapsed > 3_000_000_000 {
                     self.stopListening()
                     self.interruptionHandler?("Microphone input stopped delivering audio. Check the input device, close any app using it exclusively, then Retry.")
                 }
@@ -199,10 +226,6 @@ final class MicManager: @unchecked Sendable {
         JarvisStopAudioEngine(audioEngine, removeTap)
         isTapInstalled = false
 
-        onAudioBuffer = nil
-        onLevelUpdate = nil
-
-        isListening = false
     }
 
     @MainActor
@@ -246,24 +269,14 @@ final class MicManager: @unchecked Sendable {
     }
 
     private func snapshotTail(durationSeconds: Double) -> VoiceAudioSample {
-        recentAudioQueue.sync {
-            let desired = durationSeconds.isFinite && durationSeconds > 0
-                ? Int(recentSampleRate * min(durationSeconds, maxBufferedSeconds)) : capturedSamples
-            let count = min(desired, capturedSamples)
-            guard count > 0 else { return VoiceAudioSample(samples: [], sampleRate: recentSampleRate) }
-            let start = (nextSample + recentSamples.count - count) % recentSamples.count
-            let end = min(start + count, recentSamples.count)
-            var samples = Array(recentSamples[start..<end])
-            if end - start < count { samples.append(contentsOf: recentSamples.prefix(count - (end - start))) }
-            return VoiceAudioSample(samples: samples, sampleRate: recentSampleRate)
-        }
+        let history = recentAudio.withLock { $0 }
+        return history?.snapshot(seconds: durationSeconds) ?? VoiceAudioSample(samples: [], sampleRate: 16_000)
     }
 
     /// Pre-roll snapshot for wake-path STT: the trailing `durationSeconds` of
     /// hardware audio, resampled to `targetSampleRate` (16 kHz). The VAD fires
     /// 250–400 ms after speech starts, so without this the wake word's first
     /// syllables exist nowhere the Rust capture can see them.
-    /// `recentAudioQueue.sync` keeps it off the append racing the ring.
     func snapshotRecentSamples(durationSeconds: Double, targetSampleRate: Double) -> [Float] {
         let snapshot = snapshotTail(durationSeconds: durationSeconds)
         guard !snapshot.samples.isEmpty else { return [] }
@@ -324,30 +337,4 @@ final class MicManager: @unchecked Sendable {
         vDSP_rmsqv(channel, 1, &rms, vDSP_Length(frames))
         return 20 * log10(max(rms, sqrt(Float.leastNonzeroMagnitude)))
     }
-
-    private func captureRecentSamples(from buffer: AVAudioPCMBuffer, sampleRate: Double) {
-        guard let channel = buffer.floatChannelData?[0], buffer.frameLength > 0,
-              sampleRate.isFinite, sampleRate > 0, sampleRate <= 384_000 else { return }
-        recentAudioQueue.sync {
-            lastBufferAt = Date()
-            let capacity = max(1, Int(sampleRate * maxBufferedSeconds))
-            if recentSampleRate != sampleRate || recentSamples.count != capacity {
-                recentSampleRate = sampleRate
-                recentSamples = Array(repeating: 0, count: capacity)
-                nextSample = 0
-                capturedSamples = 0
-            }
-            let frames = Int(buffer.frameLength)
-            let count = min(frames, capacity)
-            let source = channel.advanced(by: frames - count)
-            let first = min(count, capacity - nextSample)
-            recentSamples.withUnsafeMutableBufferPointer { ring in
-                ring.baseAddress!.advanced(by: nextSample).update(from: source, count: first)
-                if first < count { ring.baseAddress!.update(from: source.advanced(by: first), count: count - first) }
-            }
-            nextSample = (nextSample + count) % capacity
-            capturedSamples = min(capacity, capturedSamples + count)
-        }
-    }
-
 }

@@ -24,10 +24,12 @@ serial queue to prevent same-process append races. Existing historical lines
 are preserved, including any malformed ones; offline readers should count and
 skip invalid JSON rather than silently reporting a complete history.
 
-Insertion success means the native insertion routine reported success; it
-cannot certify the words were correct or the target application accepted
-them. Likewise, polish `too_long`, `unavailable`, `timeout`, or `rejected`
-means the rules-formatted fallback was used, not necessarily lost dictation.
+Current insertion records report success when Accessibility readback matches
+the expected edit in the focused field. Older records counted the posted
+shortcut as success. If an app hides or reformats the text, readback may be
+inconclusive and Jarvis shows the copy card. Polish outcomes `too_long`,
+`unavailable`, `timeout`, and `rejected` mean Jarvis used the rules-formatted
+text.
 Diagnostics alone are not gold training labels. Review raw/final text against
 what was intended before creating correction examples. No automatic training
 or promotion is triggered by these logs.

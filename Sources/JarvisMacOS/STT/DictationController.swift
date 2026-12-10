@@ -5,7 +5,7 @@ import SwiftUI
 /// Dictation state + pill panel management (macOS 26+).
 ///
 /// Mirrors the proven AgentTalk HUD behavior:
-/// ⌘⇧D toggles Recording → Transcribing → transcript card (Copy/Close),
+/// ⌘⇧D toggles Recording → Transcribing, then pastes or shows a copy card.
 /// copy auto-dismisses after 0.6 s. The Rust STT core owns the phase
 /// machine; this controller mirrors it for UI and forwards user actions.
 /// Which push-to-talk pill is active. Dictate (⌘⇧D) is voice-to-text
@@ -46,6 +46,7 @@ final class DictationController: ObservableObject {
     @Published var transcript: String = ""
     @Published var partialTranscript: String = "" {
         didSet {
+            if phase == .Recording && partialTranscript != oldValue { prepareDictationFormatting(partialTranscript) }
             if phase == .Recording && livePreviewEnabled
                 && partialTranscript.isEmpty != oldValue.isEmpty {
                 showPanelIfNeeded()
@@ -57,16 +58,13 @@ final class DictationController: ObservableObject {
     @Published var downloadSpeed: String = ""
     @Published var downloadRemaining: String = ""
     @Published var audioLevel: Float = 0.0
-    @Published var copied = false
     @Published var livePreviewEnabled: Bool = false
-    // ⌘⇧D Wispr-Flow additions: the LLM polish may still be running when the
-    // card shows, a failed insert carries the notice, and `insertedAtCursor`
-    // is what makes the card offer Undo.
+    @Published private(set) var showsTranscriptResult = false
     @Published var formattingInProgress: Bool = false
     @Published var aiFormattingEnabled: Bool {
         didSet { settingsDefaults.set(aiFormattingEnabled, forKey: "jarvis.dictation.aiFormatting") }
     }
-    @Published var insertedAtCursor: Bool = false
+    private var insertedAtCursor = false
     @Published var insertNotice: String = ""
 
     @Published private(set) var shortcutPreparing = false
@@ -133,17 +131,43 @@ final class DictationController: ObservableObject {
     private static let lastPolishedDefaultsKey = "jarvis.dictation.lastPolished"
 
     private var insertLatencyStart: Date?
-    private var insertAutoDismiss: DispatchWorkItem?
     private var hardCapDismiss: DispatchWorkItem?
     private let formattingTask = LatestResultTask<DictationPolisher.PolishResult>()
+    private let insertionTask = LatestResultTask<DictationInsertion.Outcome>()
+    private let insert: (String) async -> DictationInsertion.Outcome
+    private let punctuationTask = LatestResultTask<DictationPunctuation.PreparedPrefix?>()
+    private var preparedPrefix: DictationPunctuation.PreparedPrefix?
+    private var requestedPrefix: String?
     private var warmupTask: Task<Void, Never>?
 
     private func invalidateFormatting() {
         formattingTask.invalidate()
+        punctuationTask.invalidate()
+        preparedPrefix = nil
+        requestedPrefix = nil
         warmupTask?.cancel()
         warmupTask = nil
-        insertAutoDismiss?.cancel()
+        insertionTask.invalidate()
         hardCapDismiss?.cancel()
+    }
+
+    private func prepareDictationFormatting(_ partial: String) {
+        guard presentsUI, STTRouter.shared.owner == .pill, aiFormattingEnabled, !partial.isEmpty else { return }
+        let rules = TranscriptFormatter.format(partial)
+        let directive = TranscriptFormatter.listDirective(for: partial)
+        if DictationPolisher.needsSemanticPolish(rules, directive: directive) {
+            if warmupTask == nil { warmupTask = DictationPolisher.warmUp() }
+            return
+        }
+        guard let prefix = DictationPunctuation.completedPrefix(in: rules.text),
+              prefix.split(separator: " ").count >= 12, prefix != requestedPrefix else { return }
+        requestedPrefix = prefix
+        punctuationTask.start(operation: {
+            guard let result = await DictationPunctuation.format(prefix) else { return nil }
+            return DictationPunctuation.PreparedPrefix(original: prefix, formatted: result)
+        }, completion: { [weak self] result in
+            if let result { self?.preparedPrefix = result }
+        })
     }
 
     /// Diagnostics timeline (only populated when DictationDevLog is on):
@@ -153,7 +177,7 @@ final class DictationController: ObservableObject {
     private var lastFinalAt: Date?
     private var devTimeline: DevTimeline?
     private var diagnosticSessionID = UUID().uuidString
-    private var pipelineTrace: PipelineTrace?
+    private(set) var pipelineTrace: PipelineTrace?
 
     /// One dictation's captured diagnostics, as read at transcript-arrival
     /// time; the polish/insert halves are added when the text is final.
@@ -195,7 +219,9 @@ final class DictationController: ObservableObject {
 
     init(defaults: UserDefaults = .standard, capture: DictationCapture = .native,
          presentsUI: Bool = true, releaseTransientMic: (() -> Void)? = nil,
-         requestRestart: ((PillMode) -> Void)? = nil, now: @escaping () -> Date = Date.init) {
+         requestRestart: ((PillMode) -> Void)? = nil, now: @escaping () -> Date = Date.init,
+         insert: @escaping (String) async -> DictationInsertion.Outcome = DictationInsertion.insert) {
+        self.insert = insert
         self.capture = capture
         self.settingsDefaults = defaults
         aiFormattingEnabled = defaults.bool(forKey: "jarvis.dictation.aiFormatting")
@@ -556,8 +582,8 @@ final class DictationController: ObservableObject {
         originalTranscript = ""
         insertNotice = ""
         formattingInProgress = false
+        showsTranscriptResult = false
         insertedAtCursor = false
-        copied = false
         errorMessage = ""
 
         // Panel FIRST (agentTalk order): the press must always produce
@@ -577,13 +603,9 @@ final class DictationController: ObservableObject {
         }
         NSLog("[Jarvis][STT] start_recording returned: \(ok)")
         if ok {
+            if presentsUI && mode == .dictate && aiFormattingEnabled { enable_session_partials() }
             recordingStartedAt = Date()
             captureStarting = !capture.ready()
-            // Warm the small instruct model for the polish pass so the first
-            // messy dictation of a session wins its race. Utility priority;
-            // keep-alive unloads it again after 60 s if the dictation ends up
-            // short and clean (rules-only).
-            if presentsUI && aiFormattingEnabled { warmupTask = DictationPolisher.warmUp() }
             // Optimistic mirror: the second press must see .Recording even
             // before the Rust callback round-trips, or it lands on
             // `ignored (core busy, owner: pill)` instead of the stop arm.
@@ -732,19 +754,16 @@ final class DictationController: ObservableObject {
         PipelineTrace.$current.withValue(trace) { execute() }
     }
 
-    /// The ⌘⇧D entry point. Rules format first (sync, ~0 ms); the LLM polish
-    /// (`DictationPolisher`) runs only when the rules say the input is messy,
-    /// or when the app has decided the input is a list (it then sends the
-    /// "List: …" directive itself), and what lands at the cursor is what the
-    /// card shows — nothing diverges.
+    /// Format and attempt insertion before revealing a copyable result.
     func receiveDictationTranscript(_ raw: String, speechSeconds: Double) {
         guard STTRouter.shared.owner == .pill else { return }
+        let reusePrefix = preparedPrefix
         invalidateFormatting()
         let now = Date()
         insertLatencyStart = now
         insertNotice = ""
+        showsTranscriptResult = false
         insertedAtCursor = false
-        copied = false
         originalTranscript = raw
         pipelineTrace?.event("transcript_final", fields: ["characters": String(raw.count)], text: raw)
 
@@ -791,7 +810,6 @@ final class DictationController: ObservableObject {
 
         partialTranscript = ""
         phase = .TranscriptReady
-        showPanel()
 
         if aiFormattingEnabled && TranscriptFormatter.shouldUseLLM(rules, directive: listDirective) {
             formattingInProgress = true
@@ -804,73 +822,58 @@ final class DictationController: ObservableObject {
             // through objc_msgSend on a nil on a bare thread).
             let sessionID = diagnosticSessionID
             formattingTask.start(operation: {
-                await DictationPolisher.polish(rulesOutput: rules, directive: listDirective, sessionID: sessionID)
+                await DictationPolisher.polish(rulesOutput: rules, directive: listDirective,
+                                              sessionID: sessionID, preparedPrefix: reusePrefix)
             }, completion: { [weak self] result in
                 guard let self, STTRouter.shared.owner == .pill else { return }
                 self.formattingInProgress = false
                 self.pipelineTrace?.event("polish_finished", fields: ["outcome": result.outcome.rawValue, "duration_ms": String(result.elapsedMs)])
-                let finalText = result.text
-                // Paste before publishing the polished text. The popup update
-                // is UI work; the insertion should not wait behind it.
-                self.insertFormattedText(text: finalText)
-                self.transcript = finalText
-                self.persistLastDictation(polished: finalText)
-                self.resizePanelForCurrentState()
-                self.positionPanelForCurrentState()
-                self.writeDevLog(finalText: finalText,
-                                 polishMs: result.elapsedMs,
-                                 outcome: result.outcome.rawValue)
+                self.finishDictation(result.text, polishMs: result.elapsedMs, outcome: result.outcome.rawValue)
             })
         } else {
-            insertFormattedText()
-            persistLastDictation(polished: rules.text)
-            writeDevLog(finalText: rules.text, polishMs: 0, outcome: "rules_not_needed")
+            finishDictation(rules.text, polishMs: 0, outcome: "rules_not_needed")
         }
-        scheduleHardCapDismiss()
     }
 
-    /// Paste the final text at the cursor. Insert failure is never silent:
-    /// the formatted text is copied so the user still has it, and the card
-    /// carries the permission notice with a one-tap grant.
-    private func insertFormattedText(text: String? = nil) {
-        let text = text ?? transcript
-        defer {
-            // Polishing can change the measured height, including in copy-only mode.
-            resizePanelForCurrentState()
-            positionPanelForCurrentState()
-        }
-        let elapsed = insertLatencyStart.map { Date().timeIntervalSince($0) } ?? 0
-
+    private func finishDictation(_ text: String, polishMs: Int, outcome: String) {
+        transcript = text
+        persistLastDictation(polished: text)
         guard insertAtCursorEnabled else {
-            NSLog("[Jarvis][Dictate] insert disabled — card ready (stop→ready %.0f ms)", elapsed * 1000)
+            showCopyableResult()
+            writeDevLog(finalText: text, polishMs: polishMs, outcome: outcome)
             return
         }
 
-        let trusted = has_accessibility_permission()
-        let canPost = has_event_posting_permission()
-        let insertStart = Date()
-        let ok = insert_text(text)
-        pipelineTrace?.event("insert_finished", fields: ["verification": ok ? "submitted" : "failed", "characters": String(text.count)])
-        let insertMs = Int(Date().timeIntervalSince(insertStart) * 1000)
-        NSLog("[Jarvis][Dictate] insert: %d (transcript→insert %.0f ms, insert call %d ms, %d chars, ax=%d cg=%d)",
-              ok ? 1 : 0, elapsed * 1000, insertMs, text.count, trusted ? 1 : 0, canPost ? 1 : 0)
-        logInsertAttempt(ok: ok, trusted: trusted, canPost: canPost, chars: text.count,
-                         transcriptMs: Int(elapsed * 1000), insertMs: insertMs)
+        let started = Date()
+        let transcriptMs = insertLatencyStart.map { Int(started.timeIntervalSince($0) * 1000) } ?? 0
+        let insert = self.insert
+        insertionTask.start(operation: {
+            await insert(text)
+        }, completion: { [weak self] result in
+            guard let self, STTRouter.shared.owner == .pill else { return }
+            let confirmed = result == .confirmed
+            self.insertedAtCursor = confirmed
+            self.pipelineTrace?.event("insert_finished", fields: [
+                "verification": confirmed ? "confirmed" : "unconfirmed", "characters": String(text.count)
+            ])
+            self.logInsertAttempt(ok: confirmed, trusted: has_accessibility_permission(),
+                canPost: has_event_posting_permission(), chars: text.count, transcriptMs: transcriptMs,
+                insertMs: Int(Date().timeIntervalSince(started) * 1000))
+            self.writeDevLog(finalText: text, polishMs: polishMs, outcome: outcome)
 
-        if ok {
-            insertedAtCursor = true
-            scheduleInsertAutoDismiss()
-        } else {
-            silentlyCopyTranscript(text)
-            if trusted || canPost {
-                // Both gates said yes yet the paste did not land — not a
-                // permission problem; the JSONL above has the details.
-                insertNotice = "Auto-paste did not land — text copied instead (logged)."
+            if confirmed {
+                self.dismissTranscript()
             } else {
-                insertNotice = "Auto-paste needs Accessibility — approve the prompt, or add Jarvis in Privacy & Security → Accessibility. Text copied instead."
-                requestEventPostingAccessIfStale()
+                self.insertNotice = result.notice
+                self.showCopyableResult()
             }
-        }
+        })
+    }
+
+    private func showCopyableResult() {
+        showsTranscriptResult = true
+        showPanel()
+        scheduleHardCapDismiss()
     }
 
     /// One JSONL diagnostics line when the mode is on — the raw input, the
@@ -908,19 +911,6 @@ final class DictationController: ObservableObject {
         ])
     }
 
-    /// The Apple-supported grant request (CGRequestPostEventAccess) — shows
-    /// the system prompt and registers the app in the Accessibility list.
-    /// Main thread by construction (this path runs on main). Throttled: the
-    /// OS may re-prompt when the stored grant is stale, and a nagging prompt
-    /// on every dictation would be worse than the problem.
-    private var lastEventAccessRequestAt = Date.distantPast
-
-    private func requestEventPostingAccessIfStale() {
-        guard Date().timeIntervalSince(lastEventAccessRequestAt) > 300 else { return }
-        lastEventAccessRequestAt = Date()
-        _ = request_event_posting_permission()
-    }
-
     /// One JSONL line per insert attempt — the answer to "why didn't it
     /// paste" without needing a console.
     private func logInsertAttempt(ok: Bool, trusted: Bool, canPost: Bool, chars: Int,
@@ -937,48 +927,13 @@ final class DictationController: ObservableObject {
         DictationDevLog.append(fields, fileName: "dictation_insert.jsonl")
     }
 
-    /// Copies without flipping the Copy button — on this path the copy is a
-    /// fallback, not an action the user took, and the button must stay live.
-    private func silentlyCopyTranscript(_ text: String? = nil) {
-        let text = text ?? transcript
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-        StatsRecorder.shared.recordCopy(chars: text.count)
-    }
-
-    /// After a successful paste the card must not demand a mouse click to go
-    /// away; it lingers long enough for Copy/Undo, then leaves on its own.
-    private func scheduleInsertAutoDismiss() {
-        insertAutoDismiss?.cancel()
-        let generation = formattingTask.generation
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.formattingTask.generation == generation,
-                  self.phase == .TranscriptReady else { return }
-            self.dismissTranscript()
-        }
-        insertAutoDismiss = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + TimeInterval(cardDismissSeconds), execute: work)
-    }
-
-    /// Hard cap: whatever happened (paste failed, insert disabled, nobody
-    /// clicked anything), the card closes itself `cardDismissSeconds` after
-    /// it appears — the same duration the user picked for the post-insert
-    /// dismissal, so the card never lingers forever.
+    /// The fallback remains available for the user's selected duration.
     private func scheduleHardCapDismiss() {
         hardCapDismiss?.cancel()
         let generation = formattingTask.generation
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.formattingTask.generation == generation,
                   self.phase == .TranscriptReady else { return }
-            // The polish pass has its own bounded timeout. Closing the card
-            // here would invalidate the pending insertion and silently drop
-            // the text, which is exactly the "card stayed, nothing pasted"
-            // failure. Give the polish another card interval instead.
-            if self.formattingInProgress {
-                self.scheduleHardCapDismiss()
-                return
-            }
             NSLog("[Jarvis][Dictate] card auto-closed (%d s cap)", self.cardDismissSeconds)
             self.dismissTranscript()
         }
@@ -1015,20 +970,6 @@ final class DictationController: ObservableObject {
         return true
     }
 
-    /// Runs ⌘Z in the frontmost app — a paste is the target app's editable
-    /// prop, so ITS undo stack is the right tool for backing it out.
-    func undoInsert() {
-        let ok = undo_last_insert()
-        NSLog("[Jarvis][Dictate] undo insert: %d", ok ? 1 : 0)
-        insertNotice = ""
-        if ok {
-            // Keep the text available for Copy — the undo only removed it
-            // from the document, not from the card.
-            insertedAtCursor = false
-        }
-        showPanelIfNeeded()
-    }
-
     func openAccessibilityPane() {
         open_accessibility_pane()
     }
@@ -1042,7 +983,6 @@ final class DictationController: ObservableObject {
         guard pb.setString(transcript, forType: .string) else { return }
         NSLog("[Jarvis][STT] Copied to clipboard (\(transcript.count) chars)")
 
-        copied = true
         StatsRecorder.shared.recordCopy(chars: transcript.count)
         let generation = formattingTask.generation
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
@@ -1072,6 +1012,7 @@ final class DictationController: ObservableObject {
         STTRouter.shared.cancelPendingModalStarts()
         invalidateFormatting()
         formattingInProgress = false
+        showsTranscriptResult = false
         if ownedCapture { capture.cancel() }
         phase = capture.phase()
         transcript = ""
@@ -1158,7 +1099,7 @@ final class DictationController: ObservableObject {
             return DictationHUDLayout.recordingSize(showingPreview: livePreviewEnabled && !partialTranscript.isEmpty)
         case .Processing: return DictationHUDLayout.processingSize
         case .TranscriptReady:
-            if mode == .action { return DictationHUDLayout.processingSize }
+            if !showsTranscriptResult { return DictationHUDLayout.processingSize }
             return DictationHUDLayout.transcriptSize(transcript: transcript, original: originalTranscript,
                 showsOriginal: copyOriginalEnabled && !originalTranscript.isEmpty, notice: insertNotice)
         case .Error:

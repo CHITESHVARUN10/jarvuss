@@ -110,6 +110,7 @@ enum DictationPolisher {
     /// it so the final text can always be explained.
     enum PolishOutcome: String {
         case accepted
+        case punctuation
         case tooLong = "too_long"
         case timeout
         case unavailable
@@ -124,6 +125,7 @@ enum DictationPolisher {
 
     static func polish(rulesOutput: TranscriptFormatter.Output,
                        directive: TranscriptFormatter.ListDirective?, sessionID: String? = nil,
+                       preparedPrefix: DictationPunctuation.PreparedPrefix? = nil,
                        generate: ((String, TimeInterval) async -> String)? = nil) async -> PolishResult {
         func record(fields: [String: String]) {
             var payload = fields
@@ -133,6 +135,13 @@ enum DictationPolisher {
         let started = Date()
         let words = rulesOutput.outputWords
         let directiveTag = directive?.rawValue ?? "none"
+
+        if generate == nil, !needsSemanticPolish(rulesOutput, directive: directive),
+           let punctuated = await DictationPunctuation.format(rulesOutput.text, prepared: preparedPrefix) {
+            let elapsedMs = Int(Date().timeIntervalSince(started) * 1000)
+            record(fields: ["event": "punctuation", "words": String(words), "milliseconds": String(elapsedMs)])
+            return PolishResult(text: punctuated, outcome: .punctuation, elapsedMs: elapsedMs)
+        }
 
         // Long dictation never reaches the model — see maxPolishWords. The
         // rules pass still delivers fillers, corrections and capitalisation.
@@ -286,6 +295,11 @@ enum DictationPolisher {
 
     // MARK: - Plumbing
 
+    static func needsSemanticPolish(_ output: TranscriptFormatter.Output,
+                                     directive: TranscriptFormatter.ListDirective?) -> Bool {
+        directive != nil || output.hasEnumeration || output.unboundedCorrections > 0 || output.correctionResolves > 0
+    }
+
     /// Prefetches the instruct model so the FIRST LLM-eligible dictation of a
     /// session is not silently degraded to the rules output by the race.
     /// Keep-alive unloads it after 60 s idle, so this only ever front-runs
@@ -293,7 +307,7 @@ enum DictationPolisher {
     static func warmUp() -> Task<Void, Never> {
         Task(priority: .utility) {
             _ = await OllamaClient(model: model).generate(
-                prompt: promptText(for: "warm up", directive: nil), timeout: minimumTimeoutSeconds, kind: .optional)
+                prompt: promptText(for: "warm up", directive: nil), timeout: minimumTimeoutSeconds, kind: .optional, maxTokens: 1)
         }
     }
 

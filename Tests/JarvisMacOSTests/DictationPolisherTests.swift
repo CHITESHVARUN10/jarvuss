@@ -6,6 +6,21 @@ import XCTest
 /// a small model's turn-marker echoes are tolerated and stripped, while
 /// answer-shaped or drifted output still falls back to the rules text.
 final class DictationPolisherTests: XCTestCase {
+    func testPunctuationModelCanOnlyAnnotateTheOriginalWords() {
+        let source = "Send API notes to maya at a@example.com."
+        XCTAssertEqual(DictationPunctuation.applying("Send api notes, to Maya at a@example.com!", to: source),
+                       "Send API notes, to Maya at a@example.com.")
+        XCTAssertNil(DictationPunctuation.applying("Send API notes to Ryan at a@example.com.", to: source))
+        XCTAssertNil(DictationPunctuation.applying("Send API notes to Maya.", to: source))
+    }
+
+    func testPunctuationPrefixIsOnlyReusedWhenTheFinalAgrees() {
+        let prefix = DictationPunctuation.PreparedPrefix(original: "We can go now.", formatted: "We can go now.")
+        XCTAssertEqual(prefix.remaining(in: "We can go now. Bring the map."), "Bring the map.")
+        XCTAssertNil(prefix.remaining(in: "We can go later. Bring the map."))
+        XCTAssertEqual(DictationPunctuation.completedPrefix(in: "We can go now. Bring the map."), "We can go now.")
+    }
+
     func testRewrittenHandoffPromptFallsBackToRulesInsteadOfPastingNewIntent() async {
         let rules = TranscriptFormatter.format("I hope you can read the handoff document. It explains what is fixed and what needs work.")
         let rewritten = "I hope you can read the handoff document. I'm eager for your feedback and help with fixes."

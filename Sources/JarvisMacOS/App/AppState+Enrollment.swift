@@ -4,6 +4,8 @@ import Foundation
 extension AppState {
     func startEnrollment(resetStore: Bool = true) {
         guard !enrollmentActive, !enrollmentPreparing, !voiceProfileResetting else { return }
+        voiceProfileGeneration = UUID()
+        discardNativeVoiceEvidence()
         voiceProfileError = nil
         enrollmentSessionID = UUID()
         enrollmentPaused = false
@@ -99,6 +101,8 @@ extension AppState {
     func resetVoiceProfile() {
         guard !enrollmentActive, !voiceProfileResetting else { return }
         voiceProfileResetting = true
+        voiceProfileGeneration = UUID()
+        discardNativeVoiceEvidence()
         voiceProfileError = nil
         Task {
             defer { voiceProfileResetting = false }

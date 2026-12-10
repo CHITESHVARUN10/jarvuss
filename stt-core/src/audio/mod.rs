@@ -102,25 +102,12 @@ pub fn unregister_buffer() {
     }
 }
 
-/// Non-destructive snapshot of the last `n` samples of the active buffer.
-/// Returns (window, total_len). Empty when no recording is active.
-pub fn tail_active(n: usize) -> (Vec<f32>, u64) {
-    read_active(|data| (data[data.len().saturating_sub(n)..].to_vec(), data.len() as u64))
-        .unwrap_or_default()
-}
-
-pub(crate) fn recent_speech(samples: usize) -> bool {
-    read_active(|data| {
-        crate::inference::speech_filter::speech_window(&data[data.len().saturating_sub(samples)..]).is_some()
-    }).unwrap_or(false)
-}
-
 /// Read an exact window only once all its samples have arrived.
 pub(crate) fn window_active(range: std::ops::Range<usize>) -> Option<Vec<f32>> {
     read_active(|data| data.get(range).map(<[f32]>::to_vec)).flatten()
 }
 
-fn read_active<T>(read: impl FnOnce(&[f32]) -> T) -> Option<T> {
+pub(crate) fn read_active<T>(read: impl FnOnce(&[f32]) -> T) -> Option<T> {
     let guard = active_buffer().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let data = guard.as_ref()?.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     Some(read(&data))

@@ -277,6 +277,11 @@ impl App {
             ("POST", "/reset") if self.native_voice_enabled() => {
                 self.native_voice.run("reset", &[])?
             }
+            ("POST", "/enroll" | "/verify") if self.native_voice_enabled()
+                && content_type == jarvis_core::voice_service::PCM_CONTENT_TYPE =>
+            {
+                self.native_voice.run_pcm(path.trim_start_matches('/'), &body)?
+            }
             ("POST", "/enroll" | "/verify") if self.native_voice_enabled() => {
                 let boundary = multer::parse_boundary(content_type)
                     .map_err(|_| ApiError::new(422, "Missing audio upload boundary"))?;

@@ -2,6 +2,16 @@ import XCTest
 @testable import JarvisMacOS
 
 final class ProcessOutputTests: XCTestCase {
+    func testImmediateExitPreservesExistingTerminationHandler() throws {
+        let observed = DispatchSemaphore(value: 0)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        process.terminationHandler = { _ in observed.signal() }
+        let output = try process.runCapturingOutput(timeout: 1)
+        XCTAssertEqual(output.status, 0)
+        XCTAssertEqual(observed.wait(timeout: .now() + .seconds(1)), .success)
+    }
+
     func testLargeStdoutAndStderrAreDrainedBeforeWaiting() throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")

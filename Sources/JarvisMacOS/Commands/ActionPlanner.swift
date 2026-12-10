@@ -47,6 +47,14 @@ final class ActionPlanner {
     // ── Public entry point ──────────────────────────────────────────
 
     func plan(from raw: String, requestID: UUID = UUID()) async -> [PlannedAction] {
+        await plan(from: raw, requestID: requestID, allowOllama: true)
+    }
+
+    func planLocally(from raw: String, requestID: UUID) async -> [PlannedAction] {
+        await plan(from: raw, requestID: requestID, allowOllama: false)
+    }
+
+    private func plan(from raw: String, requestID: UUID, allowOllama: Bool) async -> [PlannedAction] {
         guard !Task.isCancelled else { return [] }
         let rawVerdict = SafetyGuard.validate(rawCommand: raw)
         if case .allowed = rawVerdict, let native = coreNativeCommand(raw: raw), !native.isEmpty {
@@ -221,6 +229,7 @@ final class ActionPlanner {
 
         let decision = corePlanAfterModel(cleaned: cleaned)
         if decision.needsOllama {
+            guard allowOllama else { return [] }
             let actions = await ollamaFallback(cleaned)
             guard !Task.isCancelled else { return [] }
             logPlanEvent(branch: "qwen", text: cleaned, requestID: requestID, actions: actions)

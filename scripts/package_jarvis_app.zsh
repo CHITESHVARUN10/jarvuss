@@ -95,6 +95,8 @@ rm -rf "$BACKEND_DEST/venv" "$BACKEND_DEST/__pycache__" "$BACKEND_DEST/build" "$
 rm -f "$BACKEND_DEST"/*.py(N) "$BACKEND_DEST"/*.pyc(N) "$BACKEND_DEST/requirements.txt" "$BACKEND_DEST/main" "$BACKEND_DEST/main.spec"
 mkdir -p "$APP_CONTENTS/Frameworks/JarvisSpeech"
 rsync -a --delete "$ROOT_DIR/.build/speech-runtime/" "$APP_CONTENTS/Frameworks/JarvisSpeech/"
+mkdir -p "$APP_RESOURCES/punctuation-model"
+rsync -a --delete "$ROOT_DIR/.build/punctuation-model/" "$APP_RESOURCES/punctuation-model/"
 if (( ${#SPEECH_MODELS} )); then
   mkdir -p "$APP_RESOURCES/speech-models"
   for speech_model in moonshine speedasr fluid; do
@@ -140,7 +142,7 @@ mkdir -p "$APP_RESOURCES/Orb"
 rsync -a --delete "$ORB_SOURCE/" "$APP_RESOURCES/Orb/"
 
 # Local command test runner (available only while test mode is enabled).
-cp "$ROOT_DIR/htmls/command-test-runner.html" "$APP_RESOURCES/command-test-runner.html"
+cp "$ROOT_DIR/scripts/command-test-runner.html" "$APP_RESOURCES/command-test-runner.html"
 # Card typefaces (registered via ATSApplicationFontsPath = Fonts).
 FONT_SRC="$ROOT_DIR/Sources/JarvisMacOS/Resources/Fonts"
 if [[ -d "$FONT_SRC" ]]; then

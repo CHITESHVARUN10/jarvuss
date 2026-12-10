@@ -42,7 +42,9 @@ Existing `.env` files
 are read literally as migration defaults, never sourced or rewritten. Saved
 connection settings take precedence over legacy values and inherited defaults.
 
-Enrollment, verification and reset run through a bounded, single-worker queue.
+Enrollment, verification and reset run through a bounded voice service.
+The app sends authenticated mono 16 kHz float32 PCM to `/enroll` and `/verify`.
+The helper also accepts multipart audio from older clients.
 The encoder loads on first voice use. `/health` and other routes remain
 responsive during voice inference. The intent parser falls back explicitly
 when its token limit is exceeded; it does not execute a truncated request.

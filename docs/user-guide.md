@@ -11,7 +11,7 @@ Three ways in:
 
 | Shortcut / phrase | What it does |
 |:---|:---|
-| **⌘⇧D** — dictate | Voice → text at your cursor, in any app. Fillers cleaned, self-corrections resolved, punctuation fixed. |
+| **⌘⇧D** — dictate | Record and finish dictation. Jarvis pastes into the focused editable field or shows text you can copy. |
 | **⌘⇧A** — action | Push-to-talk command execution ("open chrome, play lofi on spotify"). |
 | **"Jarvis …"** — wake word | Hands-free: say the wake word and the command in the same breath. |
 
@@ -19,7 +19,7 @@ Command walkthrough and examples: **[practice.md](../practice.md)**.
 Capability reference and requirements: **[dataset/CAPABILITIES.md](../dataset/CAPABILITIES.md)**.
 
 For repeatable tests without speaking, open **About → Command testing → Start
-test runner**. The local [runner](../htmls/command-test-runner.html) provides editable
+test runner**. The local [runner](../scripts/command-test-runner.html) provides editable
 commands, sequential runs, results, your Pass/Fail verdict, notes, and JSON export.
 Start it from Jarvis; opening the HTML file directly cannot control the app.
 Test mode stays off unless enabled, and **Stop test mode** closes its listener.
@@ -63,10 +63,10 @@ before sharing. Stopping/cancelling cannot undo completed actions.
 - **Manual-start listening**: nothing is captured at launch. Tap the orb — or just press ⌘⇧D / ⌘⇧A; a hotkey press is itself the manual start. Shortcut recordings use their own native capture without starting the continuous VAD/wake-word engine.
 - **One-shot microphone lifecycle**: the second shortcut press ends recording and releases its microphone before transcription/polish completes. Pressing the shortcut on a result card closes it; during processing it cancels. Closing a pill cancels pending model/permission starts and discards late results. Live listening remains on only when explicitly started with the orb.
 - ⌘⇧D dictation with WISPR-style formatting: deterministic rules (fillers, stutters, self-corrections, punctuation, casing, `25%`, `3pm`) with an optional small-model formatting pass (Voice & speech → Dictation → AI formatting, off by default).
-- **Insert at cursor**: the formatted text is pasted into whatever app you were in — your clipboard is preserved. The card offers **Copy** (formatted), **Copy original** (raw STT, toggleable), and **Undo** (⌘Z in the target app); how long it stays is user-settable — Voice & speech → Dictation → *Card stays visible* (1–10 s, default 10). With no Accessibility grant it silently copies instead and tells you.
+- **Insert at cursor**: Jarvis checks for an editable field before sending Paste and reads it back when the app exposes its text. A confirmed paste closes the pill immediately. If insertion is disabled, no editable field is focused, Accessibility is missing, or Jarvis can’t confirm the result, the copy card shows the final text. **View original** exposes the raw transcript when enabled. Set **Copy card duration** to 1–10 seconds in **Voice & Speech → Dictation**. You can undo a confirmed paste with **⌘Z** in the destination app.
 - **Last dictation is kept across restarts**: Voice & speech → Dictation shows the latest formatted transcript with the original available on demand — and only that pair. A new dictation immediately and unrecoverably replaces the previous one (no history by design).
 - **Dictation diagnostics (dev)**: Settings → General → Assistant behavior → *Dictation diagnostics* writes one JSONL line per dictation — raw input, rules and final text, and the timing breakdown (wall, speech, STT, rules, polish, insert) to `~/Library/Application Support/Jarvis/logs/dictation_dev.jsonl`.
-- **Live speech**: Apple on-device streaming speech is the default for manual live listening, with partial results while speaking and utterance finalization after a pause. Voice & speech → Recognition selects the language or the existing Whisper fallback. Hotkey dictation continues to use Whisper. Apple language assets are managed by macOS; no Moonshine model is installed. Wake-word and verification gates remain shared across both live recognizers.
+- **Live speech**: Apple on-device streaming speech is the default. In **Voice & Speech → Recognition**, choose Apple Speech, Moonshine v2 Medium, or Whisper Turbo for live listening, and a separate shortcut model for ⌘⇧D and ⌘⇧A. The shortcuts also support SpeedASR v1 and Fluid Speech Pro. Restart live listening after switching its engine.
 - **Display safety and rescue**: Jarvis clamps hardware brightness to at least 10%, external contrast to at least 20%, and software dimming to a nonzero floor. These guards apply to sliders, commands, and legacy combined dimming. They cannot prevent another app from blacking out a screen. With Jarvis running, **⌘⇧R** requests immediate display recovery without a microphone, model, backend, verification, or visible dialog. Alternatively press **⌘⇧A**, say **“Restore my display”** (or **“Screen rescue”**), then press **⌘⇧A** again. Only whole recovery phrases bypass verification; ⌘⇧D remains text-only. Recovery restores ColorSync gamma, requests 60% brightness and 50% external contrast on all detected displays, and asks a running BetterDisplay to remove software dimming and suspend software image adjustments. Re-enable those adjustments in BetterDisplay when ready. BetterDisplay is optional: Jarvis builds, launches, and uses native recovery without it. If BetterDisplay is absent or not running, its integration is skipped without launching it or waiting for a response. If you use BetterDisplay, its notification integration must be enabled (Settings → Application → Integration); timeouts/unsupported controls are reported rather than claimed successful. Settings → General → Display safety provides the same recovery button and shortcut status. Jarvis does not change display values automatically at launch.
 - **Speaker verification (optional, per mode)**: Resemblyzer voiceprint enrollment can gate execution to your voice — independently for ⌘⇧A commands and for live mode (Settings → General → Assistant behavior). With live-mode verification off, enrollment is not required and the wake word alone is the gate. When verification is required, unavailable or rejected verification never executes the command.
 
@@ -119,7 +119,7 @@ before sharing. Stopping/cancelling cannot undo completed actions.
 
 **The rest**
 - **Setup pane (first run)**: a checklist that detects what's missing and fixes it in-app — microphone and Accessibility grants, the Whisper model plus a custom model-folder picker, Ollama (install via brew / start / pull `qwen2.5:1.5b-instruct` with download status), PostgreSQL (install, start, **create the jarvis database with an editable user + password**, configure itself, enable logging), and native Spotify permissions. Reopen it anytime from the rail.
-- **Recording duration**: Voice & speech → Dictation → *Maximum recording time* accepts 1–60 minutes (default 5). It applies to the next ⌘⇧D or ⌘⇧A recording; the floating panel shows elapsed audio time and the active limit. Capture stops and transcribes automatically at that limit, preserving the beginning and end. Long dictations bypass the optional small-model polish pass and retain the full rules-formatted transcript.
+- **Recording duration**: Voice & speech → Dictation → *Maximum recording time* accepts 1–60 minutes (default 5). It applies to the next ⌘⇧D or ⌘⇧A recording; the floating panel shows elapsed audio time and the active limit. Capture stops and transcribes automatically at that limit, preserving the beginning and end. The bundled English punctuation model can format long prose. The Qwen pass for lists and self-corrections retains the full rules-formatted text if it reaches its length or time limit.
 - **On-demand local helper (default: Automatic)**: the bundled native helper serves voice verification and database connection settings. It starts for those features and idles out after 2 minutes. Learned intent inference runs inside Jarvis without starting a helper. Settings → General → Assistant behavior → *Backend* offers Automatic / Always running / Off; Off also disables learned parsing. Python is used only by development/training tools. See [native runtime migration and benchmarks](native-runtime-migration.md).
 - **Insights**: local stats on dictation, commands, success rates, LLM usage.
 - **Connections**: Spotify (native macOS controls) and PostgreSQL (schema-browsing status/credentials/test).
@@ -288,9 +288,9 @@ Command-name corrections and local speech log fields are documented in
 
 ## Try the dictation formatting (the read-aloud test)
 
-Press **⌘⇧D**, read one line, and pause ~1.5 s before the next. Each line lands
-at your cursor when you pause; lines 4 and 5 show "Polishing…" (they take the
-model pass), the rest are instant.
+Focus an editable text field, press **⌘⇧D**, read a line, then press **⌘⇧D**
+again to finish. The pill closes after Jarvis confirms the paste. Repeat with
+no editable field focused to test the copy card.
 
 > **um so, basically, we should, you know, move the the standup to ten am**
 >
@@ -347,7 +347,7 @@ the manual steps below become optional:
 
 - **Microphone / Accessibility** — grant buttons, right there.
 - **Whisper model** — status, active file path, auto-download, verification, and an in-app retry that resumes partial downloads. Optionally choose a model folder; the selection applies on the next launch.
-- **Ollama** — Install (brew, else the download page), Start, and **Pull model** with download status.
+- **Ollama** — Install, Start, or **Pull model**. A refused interactive request can launch the installed desktop app in the background and retry once. If the service is already running but the model is missing, choose **Pull model**. Local speech and native commands work independently of Ollama.
 - **PostgreSQL (optional)** — Install & start, then **Create** the `jarvis_db` database + `jarvis_user` role. A blank new-role password generates a secure password and saves it to the Keychain. If the server requires authentication, supply its existing administrator name/password in the separate administrator fields; these credentials are used only during setup. Existing Jarvis role passwords are preserved and verified before setup reports success.
 - **Local helper (optional)** — Start the helper included with Jarvis. Voice models remain lazy-loaded; no Python installation is needed to use the packaged app.
 - **Spotify (optional)** — install and sign in to the desktop app; allow Automation and Accessibility for native controls.
@@ -371,11 +371,12 @@ brew install cmake ffmpeg portaudio ollama postgresql@18 rust
 ### 2) Local models
 
 ```zsh
-ollama pull qwen2.5:1.5b-instruct     # one model serves planner, answers, and the polish pass
-ollama serve
+ollama serve                         # if the desktop app or service is stopped
+# In a second terminal, once the server is ready
+ollama pull qwen2.5:1.5b-instruct
 ```
 
-Live commands use Apple’s on-device `SpeechAnalyzer`/`SpeechTranscriber` by default; macOS installs the selected supported language assets when listening starts. Voice & speech → Recognition selects the locale or Whisper fallback. Shortcut speech uses offline Whisper (`large-v3-turbo`, via Rust `stt-core`); its model downloads at launch when missing. Partial downloads survive restarts and are published only after size, header and SHA-256 verification against the [pinned upstream revision](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin).
+Live commands use Apple’s on-device `SpeechAnalyzer`/`SpeechTranscriber` by default; macOS installs the selected supported language assets when listening starts. Voice & Speech → Recognition selects the live engine, the Apple locale, and the shortcut engine. Shortcut speech defaults to Whisper (`large-v3-turbo`, via Rust `stt-core`). Setup can install Moonshine, SpeedASR, and Fluid Speech Pro as alternatives. Partial downloads survive restarts and are published only after size, header and SHA-256 verification against the [pinned upstream revision](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin).
 
 ### 3) Native runtime and development tools
 
@@ -444,10 +445,9 @@ xattr -dr com.apple.quarantine /Applications/Jarvis.app
 On their first launch, Jarvis opens on **Setup**, which handles the rest:
 microphone + Accessibility grants, the Whisper model download (~1.5 GB), Ollama
 (install / start / pull the model), PostgreSQL (install, start, create the
-database with an editable user + password), and a Python-helper *Prepare* that
-installs Python 3.11 when missing and builds the backend venv. Without Homebrew
-the one-click installs fall back to the vendor download pages, and dictation
-still works as soon as the mic and Whisper are ready.
+database with an editable user and password), and the native local helper for
+voice verification and database integration. Dictation works once the mic and
+selected speech model are ready.
 
 Their data (settings, Keychain secrets, logs, models) lives in **their**
 `~/Library/Application Support/Jarvis` — nothing personal is inside the bundle.

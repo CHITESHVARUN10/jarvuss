@@ -6,10 +6,14 @@ or keyboard. Speech and intent recognition run on your Mac.
 
 ## Features
 
-- Dictate text at the cursor with local Whisper transcription and optional formatting.
+- Dictate at the cursor with local speech models. A confirmed paste closes the
+  dictation pill. If Jarvis cannot insert or confirm the text, a copy card keeps
+  the result available.
+- Enable optional AI formatting for local English punctuation and casing.
+  Qwen handles list and self-correction formatting.
 - Control apps, browser tabs, files, projects, Spotify, volume, and displays.
 - Combine commands into routines triggered by a phrase.
-- Use Apple on-device speech for live listening, with a local Whisper fallback.
+- Use Apple Speech, Moonshine v2 Medium, or Whisper Turbo for live listening.
 - Choose a dark theme, accent color, orb style, glass finish, and readable text size.
 - Review command activity and correct misunderstood requests locally.
 
@@ -31,9 +35,11 @@ Use **Settings → Setup** to prepare models and permissions. Configure project
 folders and local services in **Settings → General**.
 
 Spotify uses the native desktop app; no Spotify API key or OAuth setup is needed.
-Ollama handles optional local language-model requests. PostgreSQL activity
-storage uses the libpq client supplied by Homebrew PostgreSQL or libpq.
-No Jarvis account is required.
+Ollama serves optional answers and complex formatting with
+`qwen2.5:1.5b-instruct`. Use **Setup → Ollama** to start the service or pull the
+model. Jarvis can start an installed Ollama desktop app on the first refused
+interactive request. PostgreSQL activity storage uses the libpq client supplied
+by Homebrew PostgreSQL or libpq.
 
 ## Speech models
 
@@ -55,8 +61,9 @@ each shortcut recording.
 
 Moonshine and SpeedASR use English. Fluid Speech Pro by FluidVoice uses a
 multilingual ONNX model. The alternatives run locally on Apple silicon.
-The shortcut alternatives transcribe long recordings in 20-second chunks
-with one second of overlap. They can show partial text while recording.
+Shortcut models can decode during breath pauses. Whisper caps new audio at
+four seconds per chunk. The alternatives cap it at 20 seconds and use one
+second of overlap.
 Moonshine also provides partial transcripts during live listening.
 
 ## Build
@@ -83,11 +90,11 @@ For a UI refresh using existing native speech components:
 ## Documentation
 
 - [User guide and setup details](docs/user-guide.md)
-- [Example commands](practice.md)
 - [Supported capabilities](dataset/CAPABILITIES.md)
 - [Projects and workspace commands](docs/workspace-commands.md)
 - [Routines](docs/routines.md)
 - [Architecture](docs/architecture.md)
+- [Speech diagnostics](docs/speech-diagnostics.md)
 - [UI implementation](docs/obsidian-ui-20261109.md)
 
 ## Development checks
@@ -98,7 +105,9 @@ swift test --build-system native
 ```
 
 The app also provides **Settings → About → Command testing** for repeatable
-intent, planning, execution, and dictation checks. Execution mode performs real
+intent, planning, execution, and dictation checks. The tracked runner lives at
+`scripts/command-test-runner.html`. The root `htmls/` folder is for local
+prototypes. Execution mode performs real
 actions. Planning and intent modes are read-only. Open **Speech model
 comparison** in the runner to read the same passages into each model, inspect
 raw transcripts, and export word errors and shortcut transcription timings.

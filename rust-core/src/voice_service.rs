@@ -27,6 +27,8 @@ impl Drop for Admission<'_> {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
+pub const PCM_CONTENT_TYPE: &str = "application/vnd.jarvis.pcm-f32le-16000";
+
 impl VoiceService {
     pub fn new(model: PathBuf, runtime: PathBuf, profile: PathBuf) -> Self {
         Self {
@@ -46,6 +48,26 @@ impl VoiceService {
         Ok(json!({"enrolled_count":profiles.len()}))
     }
     pub fn run(&self, operation: &str, audio: &[u8]) -> Result<Value, ApiError> {
+        self.run_with(operation, audio.len(), |engine| engine.embed_uploaded(audio))
+    }
+
+    pub fn run_pcm(&self, operation: &str, audio: &[u8]) -> Result<Value, ApiError> {
+        if audio.len() % 4 != 0 {
+            return Err(ApiError::new(400, "Invalid PCM sample length"));
+        }
+        self.run_with(operation, audio.len(), |engine| {
+            let samples: Vec<_> = audio.chunks_exact(4)
+                .map(|bytes| f32::from_le_bytes(bytes.try_into().expect("four bytes"))).collect();
+            if samples.iter().any(|s| !s.is_finite() || s.abs() > 8.0) {
+                return Err("invalid PCM samples".into());
+            }
+            engine.embed_pcm(&samples)
+        })
+    }
+
+    fn run_with(&self, operation: &str, byte_count: usize,
+        embed: impl FnOnce(&mut VoiceEngine) -> Result<crate::native_voice::VoiceEmbedding, String>,
+    ) -> Result<Value, ApiError> {
         self.admitted
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
                 if n < 2 {
@@ -71,10 +93,10 @@ impl VoiceService {
         if operation == "verify" && profiles.is_empty() {
             return Ok(voice_profiles::score(&[]));
         }
-        if audio.is_empty() {
+        if byte_count == 0 {
             return Err(ApiError::new(400, "Empty audio file"));
         }
-        if audio.len() > 10 * 1024 * 1024 {
+        if byte_count > 10 * 1024 * 1024 {
             return Err(ApiError::new(413, "Audio file exceeds 10 MB"));
         }
         if loaded.engine.is_none() {
@@ -83,7 +105,7 @@ impl VoiceService {
                     .map_err(|_| ApiError::new(503, "Voice model unavailable"))?,
             );
         }
-        let result = loaded.engine.as_mut().unwrap().embed(audio).map_err(|_| {
+        let result = embed(loaded.engine.as_mut().unwrap()).map_err(|_| {
             ApiError::new(
                 400,
                 if operation == "enroll" {
@@ -93,8 +115,7 @@ impl VoiceService {
                 },
             )
         })?;
-        let candidate: Vec<f32> = serde_json::from_value(result["embedding"].clone())
-            .map_err(|_| ApiError::new(500, "Invalid voice output"))?;
+        let candidate = result.embedding;
         if operation == "enroll" {
             profiles.push(candidate);
             voice_profiles::save(&self.profile, &profiles)

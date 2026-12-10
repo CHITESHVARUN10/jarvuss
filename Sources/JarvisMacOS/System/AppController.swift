@@ -86,8 +86,7 @@ final class AppController {
         process.arguments = ["-a", normalized]
 
         do {
-            try process.run()
-            let exited = process.waitUntilExit(timeout: 10)
+            let exited = try process.runWithTimeout(10)
             if !exited {
                 return ("Failed to open \(normalized) — it is taking too long.", false)
             }

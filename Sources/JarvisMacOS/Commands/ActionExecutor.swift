@@ -182,7 +182,7 @@ final class ActionExecutor {
                 // sentence a person can act on (and never speaks reqwest text).
                 NSLog("[AI] Local model unavailable — %@", response)
                 return ActionResult(action: action, success: false,
-                                    message: OllamaClient.unavailableMessage)
+                                    message: OllamaClient.userMessage(for: response))
             }
             return ActionResult(action: action, success: true, message: response)
 
@@ -350,8 +350,7 @@ final class ActionExecutor {
         }
 
         do {
-            try process.run()
-            guard process.waitUntilExit(timeout: 10) else {
+            guard try process.runWithTimeout(10) else {
                 return ActionResult(action: action, success: false,
                                     message: "Failed to open URL: \(url) — timed out.")
             }
@@ -400,8 +399,7 @@ final class ActionExecutor {
         process.arguments = [url.absoluteString]
 
         do {
-            try process.run()
-            guard process.waitUntilExit(timeout: 10) else {
+            guard try process.runWithTimeout(10) else {
                 return ActionResult(
                     action: action,
                     success: false,
@@ -455,8 +453,7 @@ final class ActionExecutor {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         process.arguments = [latest.path]
         do {
-            try process.run()
-            guard process.waitUntilExit(timeout: 10) else {
+            guard try process.runWithTimeout(10) else {
                 return ActionResult(action: .openLatestFile(inFolder: folderName), success: false,
                                     message: "Failed to open \(latest.lastPathComponent) — timed out.")
             }

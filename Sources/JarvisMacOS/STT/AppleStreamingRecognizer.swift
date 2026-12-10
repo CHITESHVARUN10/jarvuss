@@ -133,7 +133,10 @@ final class AppleStreamingRecognizer {
     private var trace: PipelineTrace?
     private var reportedPartial = false
     var onPartial: ((String) -> Void)?
-    var onFinal: ((String, PipelineTrace) -> Void)?
+    private var segmentStartedAt = Date.distantPast
+    private var pendingVerification: Task<VoiceVerificationResult, Error>?
+    var captureVoiceAudio: ((TimeInterval, PipelineTrace?) -> UtteranceVerification?)?
+    var onFinal: ((String, PipelineTrace, UtteranceVerification?) -> Void)?
     var onError: ((String) -> Void)?
 
     func prepare() async throws {
@@ -163,6 +166,7 @@ final class AppleStreamingRecognizer {
               !STTRouter.shared.pillSuppressesCommandVAD else { return }
         let token = UUID(); generation = token; active = true; segments = SpeechSegments(); reportedPartial = false
         Task { await InferenceBudget.shared.setSpeechActive(true) }
+        segmentStartedAt = Date()
         let trace = PipelineTrace(source: "apple_live"); self.trace = trace
         trace.event("capture_started", fields: ["engine": "apple", "locale": locale.identifier])
         let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
@@ -206,6 +210,8 @@ final class AppleStreamingRecognizer {
         active = false; LiveSpeechAudioBridge.shared.set(nil); input.finish()
         let token = generation
         trace?.event("capture_stopped")
+        let evidence = captureVoiceAudio?(Date().timeIntervalSince(segmentStartedAt), trace)
+        pendingVerification = evidence?.pending
         finishTask = Task { [weak self] in
             guard let self else { return }
             await self.analysisTask?.value
@@ -216,9 +222,15 @@ final class AppleStreamingRecognizer {
                 let text = self.segments.text
                 let trace = self.trace ?? PipelineTrace(source: "apple_live")
                 self.analyzer = nil; self.input = nil
+                self.pendingVerification = nil
                 await InferenceBudget.shared.setSpeechActive(false)
+                guard self.generation == token, !Task.isCancelled else {
+                    evidence?.pending?.cancel()
+                    return
+                }
                 trace.event("transcript_final", fields: ["characters": String(text.count)], text: text)
-                if !text.isEmpty { self.onFinal?(text, trace) }
+                if !text.isEmpty, let onFinal = self.onFinal { onFinal(text, trace, evidence) }
+                else { evidence?.pending?.cancel() }
             } catch { self.fail(error.localizedDescription, token: token) }
         }
         // A stuck OS service must not hold the session forever.
@@ -230,6 +242,8 @@ final class AppleStreamingRecognizer {
     }
 
     func cancel() {
+        pendingVerification?.cancel()
+        pendingVerification = nil
         preparationGeneration = UUID()
         generation = UUID(); active = false; LiveSpeechAudioBridge.shared.set(nil)
         Task { await InferenceBudget.shared.setSpeechActive(false) }

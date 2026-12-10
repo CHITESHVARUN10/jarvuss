@@ -5,6 +5,7 @@ private final class ModelProtocol: URLProtocol {
     static let lock = NSLock()
     static var didStart: (() -> Void)?
     static var didStop: (() -> Void)?
+    static var refuseRequests = false
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -12,10 +13,15 @@ private final class ModelProtocol: URLProtocol {
     override func startLoading() {
         Self.lock.withLock { Self.didStart }?()
         guard request.url?.path != "/blocked" else { return }
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200,
+        if Self.lock.withLock({ Self.refuseRequests }) {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+            return
+        }
+        let missing = request.url?.path == "/missing"
+        let response = HTTPURLResponse(url: request.url!, statusCode: missing ? 404 : 200,
                                        httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(#"{"response":"ready"}"#.utf8))
+        client?.urlProtocol(self, didLoad: Data((missing ? #"{"error":"model not found"}"# : #"{"response":"ready"}"#).utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 
@@ -29,12 +35,37 @@ final class OllamaCancellationTests: XCTestCase {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ModelProtocol.self]
         session = URLSession(configuration: configuration)
-        ModelProtocol.lock.withLock { ModelProtocol.didStart = nil; ModelProtocol.didStop = nil }
+        ModelProtocol.lock.withLock { ModelProtocol.didStart = nil; ModelProtocol.didStop = nil; ModelProtocol.refuseRequests = false }
     }
 
     override func tearDown() {
         session.invalidateAndCancel()
-        ModelProtocol.lock.withLock { ModelProtocol.didStart = nil; ModelProtocol.didStop = nil }
+        ModelProtocol.lock.withLock { ModelProtocol.didStart = nil; ModelProtocol.didStop = nil; ModelProtocol.refuseRequests = false }
+    }
+
+    func testRefusedInteractiveRequestRecoversAndRetriesOnce() async {
+        let recovery = expectation(description: "server launch requested once")
+        ModelProtocol.lock.withLock { ModelProtocol.refuseRequests = true }
+        let client = OllamaClient(endpoint: URL(string: "http://model.test/ready")!,
+                                  session: session, gate: InferenceGate(), recoverConnection: {
+            ModelProtocol.lock.withLock { ModelProtocol.refuseRequests = false }
+            recovery.fulfill()
+            return true
+        })
+        let result = await client.generate(prompt: "hello", timeout: 1)
+        XCTAssertEqual(result, "ready")
+        await fulfillment(of: [recovery], timeout: 1)
+    }
+
+    func testMissingModelDoesNotStartOllama() async {
+        let client = OllamaClient(endpoint: URL(string: "http://model.test/missing")!,
+                                  session: session, gate: InferenceGate(), recoverConnection: {
+            XCTFail("A server response must not start another Ollama instance")
+            return false
+        })
+        let result = await client.generate(prompt: "hello", timeout: 1)
+        XCTAssertTrue(OllamaClient.isFailure(result))
+        XCTAssertTrue(OllamaClient.userMessage(for: result).contains(JarvisModel.name))
     }
 
     func testDeadlineStopsHTTPAndReleasesInferenceSlot() async {
@@ -52,7 +83,7 @@ final class OllamaCancellationTests: XCTestCase {
         XCTAssertTrue(OllamaClient.isFailure(result))
         XCTAssertLessThan(clock.now - start, .seconds(2))
         await fulfillment(of: [started, stopped], timeout: 1)
-        ModelProtocol.lock.withLock { ModelProtocol.didStart = nil; ModelProtocol.didStop = nil }
+        ModelProtocol.lock.withLock { ModelProtocol.didStart = nil; ModelProtocol.didStop = nil; ModelProtocol.refuseRequests = false }
         let next = OllamaClient(endpoint: URL(string: "http://model.test/ready")!, session: session, gate: gate)
         let nextResult = await next.generate(prompt: "next", timeout: 1)
         XCTAssertEqual(nextResult, "ready")

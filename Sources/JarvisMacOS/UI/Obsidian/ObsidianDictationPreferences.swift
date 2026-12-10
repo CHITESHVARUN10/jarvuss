@@ -51,7 +51,7 @@ struct ObsidianDictationPreferences: View {
                                 }.frame(width: 126).accessibilityLabel("Maximum recording time in minutes")
                             }
                             NoirDivider()
-                            NoirSettingRow(title: "Result stays visible", sub: "Automatic dismissal after transcription.") {
+                            NoirSettingRow(title: "Copy card duration", sub: "How long the card stays open when text is available to copy.") {
                                 NoirSelect(options: (1...10).map { ($0, "\($0) s") }, selection: $dictation.cardDismissSeconds, width: 90)
                             }
                         }

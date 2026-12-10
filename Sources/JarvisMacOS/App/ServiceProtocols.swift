@@ -26,6 +26,11 @@ extension IntentModelRouter: IntentRouting {}
 
 protocol ActionPlanning {
     func plan(from raw: String, requestID: UUID) async -> [PlannedAction]
+    func planLocally(from raw: String, requestID: UUID) async -> [PlannedAction]
+}
+
+extension ActionPlanning {
+    func planLocally(from raw: String, requestID: UUID) async -> [PlannedAction] { [] }
 }
 
 extension ActionPlanner: ActionPlanning {}

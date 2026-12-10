@@ -123,6 +123,7 @@ struct NativeSpotifyController {
 
             let deadline = ContinuousClock.now + .seconds(4)
             var ready = false
+            var delay = Duration.milliseconds(10)
             repeat {
                 try Task.checkCancellation()
                 switch operation {
@@ -143,7 +144,7 @@ struct NativeSpotifyController {
                     let track = isPlaying ? try currentTrack() : ""
                     ready = !track.isEmpty && (expectedTrack.isEmpty || expectedTrack == track)
                 }
-                if !ready { try await Task.sleep(for: .milliseconds(100)) }
+                if !ready { try await waitForConfirmation(until: deadline, delay: &delay) }
             } while !ready && ContinuousClock.now < deadline
             guard ready else {
                 throw NativeSpotifyError.unavailable("Spotify did not confirm the requested playback state. Open Spotify and try again.")
@@ -162,12 +163,13 @@ struct NativeSpotifyController {
                 event.setParam(AE.Descriptor(boolean: enabled), forKeyword: AE.code("data"))
                 _ = try AE.send(event, timeout: 2)
                 let deadline = ContinuousClock.now + .seconds(3)
+                var delay = Duration.milliseconds(10)
                 while try read(property)?.booleanValue != enabled {
                     guard ContinuousClock.now < deadline else {
                         throw NativeSpotifyError.unavailable(operation == "target"
                             ? "Playback started, but Spotify did not confirm shuffle." : "Spotify did not confirm shuffle.")
                     }
-                    try await Task.sleep(for: .milliseconds(100))
+                    try await waitForConfirmation(until: deadline, delay: &delay)
                 }
             }
             return ProcessOutput(status: 0, stdout: "confirmed", stderr: "")
@@ -178,4 +180,12 @@ struct NativeSpotifyController {
             return ProcessOutput(status: -1, stdout: "", stderr: "\(failure.localizedDescription) (\(failure.code))")
         }
     }
+
+    private static func waitForConfirmation(until deadline: ContinuousClock.Instant, delay: inout Duration) async throws {
+        let now = ContinuousClock.now
+        guard now < deadline else { return }
+        try await Task.sleep(until: min(deadline, now + delay), clock: .continuous)
+        delay = min(.milliseconds(80), delay * 2)
+    }
+
 }

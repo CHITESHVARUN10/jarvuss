@@ -37,3 +37,6 @@ pub extern "C" fn test_on_download_progress(
 
 #[export_name = "__swift_bridge__$on_capture_started"]
 pub extern "C" fn test_on_capture_started(_session_id: u64) {}
+
+#[export_name = "__swift_bridge__$on_verification_audio_ready"]
+pub extern "C" fn test_on_verification_audio_ready(_session_id: u64) {}

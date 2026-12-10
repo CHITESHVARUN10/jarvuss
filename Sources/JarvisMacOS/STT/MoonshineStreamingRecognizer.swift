@@ -143,7 +143,10 @@ final class MoonshineStreamingRecognizer {
     private var trace: PipelineTrace?
     private var lastPartial = ""
     var onPartial: ((String) -> Void)?
-    var onFinal: ((String, PipelineTrace) -> Void)?
+    private var segmentStartedAt = Date.distantPast
+    private var pendingVerification: Task<VoiceVerificationResult, Error>?
+    var captureVoiceAudio: ((TimeInterval, PipelineTrace?) -> UtteranceVerification?)?
+    var onFinal: ((String, PipelineTrace, UtteranceVerification?) -> Void)?
     var onError: ((String) -> Void)?
 
     func prepare() async throws {
@@ -174,6 +177,7 @@ final class MoonshineStreamingRecognizer {
         let token = UUID()
         generation = token
         lastPartial = ""
+        segmentStartedAt = Date()
         let trace = PipelineTrace(source: "moonshine_live")
         self.trace = trace
         trace.event("capture_started", fields: ["engine": "moonshine"])
@@ -208,20 +212,29 @@ final class MoonshineStreamingRecognizer {
         LiveSpeechAudioBridge.shared.set(nil)
         let token = generation
         trace?.event("capture_stopped")
+        let evidence = captureVoiceAudio?(Date().timeIntervalSince(segmentStartedAt), trace)
+        pendingVerification = evidence?.pending
         input.finish { [weak self] in
             let result = Result { try stream.finalize(token) }
             Task { @MainActor in
                 guard let self, self.generation == token else { return }
                 self.finishing = false
+                self.pendingVerification = nil
                 await InferenceBudget.shared.setSpeechActive(false)
-                guard self.generation == token else { return }
+                guard self.generation == token else {
+                    evidence?.pending?.cancel()
+                    return
+                }
                 switch result {
                 case .success(let text):
                     guard let trace = self.trace else { return }
                     self.trace = nil
                     trace.event("transcript_final", fields: ["characters": String(text.count)], text: text)
-                    if !text.isEmpty { self.onFinal?(text, trace) }
-                case .failure(let error): self.fail(error.localizedDescription, token: token)
+                    if !text.isEmpty, let onFinal = self.onFinal { onFinal(text, trace, evidence) }
+                    else { evidence?.pending?.cancel() }
+                case .failure(let error):
+                    evidence?.pending?.cancel()
+                    self.fail(error.localizedDescription, token: token)
                 }
             }
         }
@@ -229,6 +242,8 @@ final class MoonshineStreamingRecognizer {
 
     func cancelSegment() {
         guard input != nil || finishing else { return }
+        pendingVerification?.cancel()
+        pendingVerification = nil
         stream?.invalidate(generation)
         generation = UUID()
         LiveSpeechAudioBridge.shared.set(nil)

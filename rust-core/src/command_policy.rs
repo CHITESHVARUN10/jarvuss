@@ -88,6 +88,11 @@ pub fn native_single(raw: &str) -> Option<A> {
     // Transport directions ("play the next song") must precede the generic
     // play-title rule, which would otherwise treat "next song" as a song name.
     if let Some(transport) = crate::planner::transport_action(raw) { return Some(transport); }
+    if has(r"(?i)^(?:(?:could|can|would) you |please )?dim (?:my |the )?(?:screen|display)(?: a bit| a little)?[.!?]*$", raw.trim()) {
+        return Some(A::DisplayControl {
+            action: crate::DisplayAction::DecreaseBrightness { by: 10 },
+        });
+    }
     if let Some(liked) = crate::planner::liked_songs_action(raw) { return Some(liked); }
     for (pattern, engine) in [
         (r"(?i)^search (?:on )?youtube for (.+)$", "YouTube"), (r"(?i)^youtube search for (.+)$", "YouTube"),
@@ -163,6 +168,14 @@ pub fn intent_name(a: &A) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bounded_brightness_paraphrase_keeps_compound_requests_for_the_planner() {
+        assert!(matches!(native_command("Could you dim my screen a bit?".into()).as_deref(),
+            Some([A::DisplayControl { action: crate::DisplayAction::DecreaseBrightness { by: 10 } }])));
+        assert!(native_command("Could you dim my screen a bit and open Notes".into()).is_none());
+        assert!(native_command("Do not dim my screen".into()).is_none());
+    }
+
     #[test] fn preserves_unfamiliar_literals() {
         assert_eq!(native_single("play Zéphyr_42 by AB"), Some(A::MediaControl { action: MediaAction::PlaySong { name: "Zéphyr_42 by AB".into() } }));
         assert_eq!(native_single("create file Report_V2.JSON"), Some(A::CreateFile { name: "Report_V2.JSON".into() }));

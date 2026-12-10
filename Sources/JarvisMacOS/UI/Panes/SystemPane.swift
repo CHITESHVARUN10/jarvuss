@@ -95,8 +95,8 @@ struct SystemPane: View {
                             value: $dictation.recordingLimitMinutes, in: 1...60)
                         .frame(width: 126)
                 }
-                JRow(title: "Card stays visible",
-                     sub: "Seconds the ⌘⇧D card lingers before closing") {
+                JRow(title: "Copy card duration",
+                     sub: "Seconds the copyable dictation result stays open") {
                     Picker("", selection: $dictation.cardDismissSeconds) {
                         Text("1 s").tag(1)
                         Text("2 s").tag(2)

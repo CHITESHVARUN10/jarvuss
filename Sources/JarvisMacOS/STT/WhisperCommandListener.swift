@@ -18,6 +18,7 @@ final class WhisperCommandListener {
     private var utteranceActive = false
     private var preRollPending = false
     private var trace: PipelineTrace?
+    var captureTrace: PipelineTrace? { trace }
     /// When the current utterance began (failsafe cap below).
     private var utteranceStartedAt: Date?
     /// True while a Rust recording is live — read by the AppState VAD tick to
@@ -90,6 +91,7 @@ final class WhisperCommandListener {
         utteranceStartedAt = utteranceActive ? Date() : nil
         preRollPending = started
         if started {
+            enable_session_partials()
             trace = PipelineTrace(source: "whisper_live")
             trace?.event("capture_requested", fields: ["engine": "whisper"])
         }

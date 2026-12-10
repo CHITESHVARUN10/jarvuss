@@ -2,9 +2,19 @@ import AppKit
 import Foundation
 import AVFoundation
 
+/// A sealed capture may be scored while the recognizer finalizes that same
+/// utterance. The work has no command or execution authority.
+struct UtteranceVerification {
+    let profileGeneration: UUID
+    let audio: VoiceAudioSample
+    let pending: Task<VoiceVerificationResult, Error>?
+}
+
 extension AppState {
-    func verifyThenRunCommand(_ command: String, capturedAudio: VoiceAudioSample? = nil) async {
-        guard voiceProfileReady else {
+    func verifyThenRunCommand(_ command: String, evidence: UtteranceVerification?,
+                              wakeWordDetected: Bool = false, preparedPlan: [PlannedAction]? = nil) async {
+        guard voiceProfileReady, !enrollmentActive, !voiceProfileResetting else {
+            evidence?.pending?.cancel()
             voiceVerificationStatus = "Voice Profile Incomplete ⚠️"
             if presentsUI {
                 popupManager.show(message: "Enroll in Voice to use verified commands.", icon: "person.wave.2", duration: 7)
@@ -23,11 +33,25 @@ extension AppState {
             return
         }
 
+        let profileGeneration = voiceProfileGeneration
+        guard evidence == nil || evidence?.profileGeneration == profileGeneration else {
+            evidence?.pending?.cancel()
+            return
+        }
+        let trace = PipelineTrace.current ?? PipelineTrace(source: "verified_command")
+        async let plan = prepareVerifiedCommand(command, trace: trace, prepared: preparedPlan)
         do {
-            let result = try await attemptVerification(capturedAudio: capturedAudio)
+            let result = try await PipelineTrace.$current.withValue(trace) {
+                if let pendingVerification = evidence?.pending {
+                    return try await withTaskCancellationHandler {
+                        try await pendingVerification.value
+                    } onCancel: { pendingVerification.cancel() }
+                }
+                return try await attemptVerification(capturedAudio: evidence?.audio)
+            }
             try Task.checkCancellation()
+            guard voiceProfileGeneration == profileGeneration, voiceProfileReady else { return }
 
-            let wakeWordDetected = TranscriptSanitizer.containsWakeWord(lastRecognizedSpeech)
             let effectiveThreshold = wakeWordDetected ? 0.65 : voiceVerificationThreshold
             let isVerifiedByThreshold = result.similarity >= effectiveThreshold
 
@@ -45,7 +69,7 @@ extension AppState {
                           "[max: \(fmtScore(result.maxSimilarity)), avg: \(fmtScore(result.avgSimilarity)), " +
                           "samples: \(result.samplesCompared)]")
                 extendSessionTimeout(forCommand: command)
-                await runCommand(command)
+                await runVerifiedCommand(command, trace: trace, plan: await plan, profileGeneration: profileGeneration)
 
             case .low:
                 if isVerifiedByThreshold {
@@ -65,7 +89,7 @@ extension AppState {
                         ]
                     )
                     extendSessionTimeout(forCommand: command)
-                    await runCommand(command)
+                    await runVerifiedCommand(command, trace: trace, plan: await plan, profileGeneration: profileGeneration)
                 } else {
                     voiceVerificationStatus = "Unknown Voice ❌"
                     lastVoiceSimilarity = result.similarity
@@ -104,7 +128,7 @@ extension AppState {
                         ]
                     )
                     extendSessionTimeout(forCommand: command)
-                    await runCommand(command)
+                    await runVerifiedCommand(command, trace: trace, plan: await plan, profileGeneration: profileGeneration)
                 } else {
                     voiceVerificationStatus = "Unknown Voice ❌"
                     lastVoiceSimilarity = result.similarity
@@ -156,15 +180,25 @@ extension AppState {
         }
     }
 
-    /// Single verification attempt — exports the most recent utterance-length
-    /// audio window at 16 kHz and calls backend. Silence clips (RMS below
+    private func prepareVerifiedCommand(_ command: String, trace: PipelineTrace,
+                                        prepared: [PlannedAction]?) async -> [PlannedAction]? {
+        if let prepared { return prepared }
+        return await planWhileVerifying(command, requestID: trace.id)
+    }
+
+    private func runVerifiedCommand(_ command: String, trace: PipelineTrace, plan: [PlannedAction]?,
+                                    profileGeneration: UUID) async {
+        guard voiceProfileGeneration == profileGeneration, voiceProfileReady else { return }
+        await PipelineTrace.$current.withValue(trace) {
+            await runCommand(command, preparedPlan: plan)
+        }
+    }
+
+    /// Verify the audio owned by this utterance at 16 kHz. Silence clips (RMS below
     /// verifyMinClipRMS) are rejected locally: the backend would 400 them
     /// and Resemblyzer would embed noise, so never POST them.
     func attemptVerification(capturedAudio: VoiceAudioSample? = nil) async throws -> VoiceVerificationResult {
-        let sample = try capturedAudio ?? micManager.exportRecentAudioSample(
-            durationSeconds: Self.verifyAudioSeconds,
-            targetSampleRate: Self.voiceSampleRate
-        )
+        guard let sample = capturedAudio else { throw MicManagerError.insufficientAudio }
         let rms = sample.rms
         guard rms >= Self.verifyMinClipRMS else {
             appendLog("[Voice] dropped: verify clip is silence (rms \(String(format: "%.4f", rms))) — backend skipped.")

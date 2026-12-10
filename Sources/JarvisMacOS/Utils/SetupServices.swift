@@ -4,6 +4,25 @@ import AppKit
 // MARK: - Ollama setup actions
 
 enum OllamaSetup {
+    static let localGenerationURL = URL(string: "http://127.0.0.1:11434/api/generate")!
+    private static let appPath = "/Applications/Ollama.app"
+
+    /// A refused interactive request can start the existing desktop app. CLI
+    /// service startup stays in Setup because it can create a login service.
+    static func wakeDesktopApp() async -> Bool {
+        guard !Task.isCancelled, FileManager.default.fileExists(atPath: appPath),
+              let result = try? await desktopLaunch().runCapturingOutputAsync(timeout: 3),
+              result.status == 0 else { return false }
+        return await waitUntilReachable(timeout: 7)
+    }
+
+    private static func desktopLaunch() -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = ["-g", "-a", appPath]
+        return process
+    }
+
     static func ollamaBinary() -> String? {
         let candidates = ["/opt/homebrew/bin/ollama", "/usr/local/bin/ollama",
                           "/Applications/Ollama.app/Contents/Resources/ollama"]
@@ -37,11 +56,11 @@ enum OllamaSetup {
     }
 
     static func start() async -> String {
-        let process = Process()
-        if FileManager.default.fileExists(atPath: "/Applications/Ollama.app") {
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            process.arguments = ["-a", "Ollama"]
+        let process: Process
+        if FileManager.default.fileExists(atPath: appPath) {
+            process = desktopLaunch()
         } else if let brew = brewPath() {
+            process = Process()
             process.executableURL = URL(fileURLWithPath: brew)
             process.arguments = ["services", "start", "ollama"]
         } else {
@@ -49,7 +68,9 @@ enum OllamaSetup {
         }
         do {
             let result = try await process.runCapturingOutputAsync(timeout: 60)
-            return result.status == 0 ? "Ollama is starting. Refresh Setup in a few seconds." : "Could not start Ollama: \(result.stderr)"
+            guard result.status == 0 else { return "Could not start Ollama: \(result.stderr)" }
+            if await waitUntilReachable(timeout: 7) { return "Ollama is running." }
+            return "Ollama started, but its local endpoint hasn’t responded yet. Refresh Setup in a few seconds."
         } catch { return "Could not start Ollama: \(error.localizedDescription)" }
     }
 
@@ -74,15 +95,16 @@ enum OllamaSetup {
 
     static func waitUntilReachable(timeout: TimeInterval) async -> Bool {
         guard let url = URL(string: "http://127.0.0.1:11434/api/tags") else { return false }
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
+        let deadline = ContinuousClock.now + .seconds(timeout)
+        while !Task.isCancelled && ContinuousClock.now < deadline {
             var request = URLRequest(url: url)
             request.timeoutInterval = 2
             if let (_, response) = try? await URLSession.shared.data(for: request),
                ((response as? HTTPURLResponse)?.statusCode ?? 0) / 100 == 2 {
                 return true
             }
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            do { try await Task.sleep(for: .milliseconds(250)) }
+            catch { return false }
         }
         return false
     }

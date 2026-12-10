@@ -64,7 +64,7 @@ fn speech_pipeline_fixture() {
         });
         CHUNKS_SENT.store(0, Ordering::SeqCst);
         LAST_CHUNK_END.store(0, Ordering::SeqCst);
-        ALTERNATIVE_DECODED_END.store(0, Ordering::SeqCst);
+        DECODED_CHUNK_END.store(0, Ordering::SeqCst);
         CHUNK_FAILED.store(false, Ordering::SeqCst);
         jobs.send(InferenceJob::ResetSession { session_id: id }).unwrap();
         capture.send(CaptureJob::Start { session_id: id, seconds: 60 }).unwrap();

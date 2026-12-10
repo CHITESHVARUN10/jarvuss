@@ -31,21 +31,17 @@ struct DictationHUDView: View {
             case .Processing:
                 DictationTranscribingPillView(isAction: isAction)
 
-            case .TranscriptReady where isAction:
-                DictationTranscribingPillView(isAction: true)
+            case .TranscriptReady where !model.showsTranscriptResult:
+                DictationTranscribingPillView(isAction: isAction)
 
             case .TranscriptReady:
                 DictationTranscriptOverlayView(
                     transcript: model.transcript,
                     original: model.originalTranscript,
-                    copied: model.copied,
-                    inserted: model.insertedAtCursor,
-                    formatting: model.formattingInProgress,
                     insertNotice: model.insertNotice,
                     showCopyOriginal: model.copyOriginalEnabled && !model.originalTranscript.isEmpty,
                     onCopy: { model.copyTranscript() },
                     onCopyOriginal: { model.copyOriginalTranscript() },
-                    onUndo: { model.undoInsert() },
                     onGrantAccessibility: { model.openAccessibilityPane() },
                     onClose: { model.closeTranscript() }
                 )
@@ -207,19 +203,14 @@ struct DictationTranscribingPillView: View {
 struct DictationTranscriptOverlayView: View {
     let transcript: String
     var original: String = ""
-    var copied: Bool = false
-    var inserted: Bool = false
-    var formatting: Bool = false
     var insertNotice: String = ""
     var showCopyOriginal: Bool = false
     let onCopy: () -> Void
     var onCopyOriginal: () -> Void = {}
-    var onUndo: () -> Void = {}
     var onGrantAccessibility: () -> Void = {}
     let onClose: () -> Void
 
     @State private var showRaw = false
-    @State private var undoRequested = false
     @State private var copiedFlash = false
 
     private var canToggleOriginal: Bool { showCopyOriginal && !original.isEmpty }
@@ -235,7 +226,7 @@ struct DictationTranscriptOverlayView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "text.alignleft").font(.system(size: 12)).foregroundStyle(DictationCardPalette.accent)
-                    Text(showRaw ? "Original transcript" : formatting ? "Formatting dictation…" : inserted ? "Pasted at your cursor" : "Dictation ready")
+                    Text(showRaw ? "Original transcript" : "Dictation ready")
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(DictationCardPalette.text)
                     Spacer(minLength: 6)
                     Text("\(wordCount) words").font(.system(size: 10)).foregroundStyle(DictationCardPalette.secondary)
@@ -266,14 +257,6 @@ struct DictationTranscriptOverlayView: View {
                             .font(.system(size: 11)).foregroundStyle(DictationCardPalette.secondary).buttonStyle(.plain)
                     }
                     Spacer(minLength: 0)
-                    if inserted {
-                        Button { undoRequested = true; onUndo() } label: {
-                            Label("Undo paste", systemImage: "arrow.uturn.backward")
-                        }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(DictationCardPalette.secondary)
-                    } else {
-                        Text(undoRequested ? "Paste undone" : copiedFlash || copied ? "Copied" : "Ready to paste")
-                            .font(.system(size: 10)).foregroundStyle(DictationCardPalette.secondary)
-                    }
                 }.frame(height: 32)
                 if !insertNotice.isEmpty {
                     HStack(alignment: .top, spacing: 8) {

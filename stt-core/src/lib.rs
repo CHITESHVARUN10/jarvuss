@@ -43,10 +43,10 @@ static MODEL_RESIDENT: AtomicBool = AtomicBool::new(false);
 // The worker also owns the idle deadline, so an unloaded engine needs no timer.
 
 enum InferenceJob {
-    TranscribeChunk { samples: Vec<f32>, is_final: bool, session_id: u64 },
+    TranscribeChunk { samples: Vec<f32>, window: Option<std::ops::Range<usize>>, session_id: u64 },
     PrepareWhisper { session_id: u64 },
     PrepareAlternative { session_id: u64, decoder: alternative::Decoder },
-    TranscribeAlternative { samples: Vec<f32>, session_id: u64, decoder: alternative::Decoder, end: Option<usize> },
+    TranscribeAlternative { samples: Vec<f32>, session_id: u64, decoder: alternative::Decoder, window: Option<std::ops::Range<usize>> },
     ResetSession { session_id: u64 },
     IdlePolicyChanged,
     Unload { memory_pressure: bool },
@@ -56,8 +56,9 @@ static INFERENCE_TX: OnceLock<mpsc::Sender<InferenceJob>> = OnceLock::new();
 
 /// Shared with the chunker thread: stop signal when recording ends.
 static CHUNKER_STOP_TX: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
-/// Number of non-final chunks dispatched this session (for stop-path decisions).
-static ALTERNATIVE_DECODED_END: AtomicU64 = AtomicU64::new(0);
+/// End of the most recently completed decode. At most one window is in flight.
+static DECODED_CHUNK_END: AtomicU64 = AtomicU64::new(0);
+/// Number of non-final chunks dispatched this session.
 static CHUNKS_SENT: AtomicU64 = AtomicU64::new(0);
 /// Set when any chunk job failed — triggers whole-buffer re-transcribe at stop.
 static CHUNK_FAILED: AtomicBool = AtomicBool::new(false);
@@ -84,6 +85,9 @@ static MODEL_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 static N_THREADS: AtomicU64 = AtomicU64::new(4);
 /// Live preview toggle (default from config `features.live_preview`).
 static LIVE_PREVIEW: AtomicBool = AtomicBool::new(false);
+/// Command endpointing and dictation formatting can consume partials even
+/// when the user's preview is hidden.
+static SESSION_PARTIALS: AtomicBool = AtomicBool::new(false);
 
 fn with_app<F, R>(f: F) -> R
 where
@@ -156,7 +160,6 @@ impl CaptureSource for audio::AudioCapture {
 fn capture_worker_with<C: CaptureSource>(rx: mpsc::Receiver<CaptureJob>,
     open: impl Fn(u64) -> anyhow::Result<C>) {
     let mut active: Option<(u64, C)> = None;
-    let mut next_whisper_probe = None;
     loop {
         // The hardware watchdog and meter need a tick only while capturing.
         let job = if active.is_some() {
@@ -176,24 +179,21 @@ fn capture_worker_with<C: CaptureSource>(rx: mpsc::Receiver<CaptureJob>,
                         }
                         CAPTURE_READY.store(true, Ordering::SeqCst);
                         active = Some((session_id, capture));
-                        next_whisper_probe = None;
                         ffi::on_capture_started(session_id);
                         let (stop_tx, stop_rx) = mpsc::channel();
                         *CHUNKER_STOP_TX.lock().unwrap_or_else(|p| p.into_inner()) = Some(stop_tx);
                         let (chunk, overlap) = with_app(|app| (app.config.audio.chunk_seconds as u64,
                             app.config.audio.chunk_overlap_seconds as u64));
                         let decoder = alternative_for(session_id);
-                        if let Some(decoder) = decoder.as_ref() {
-                            if let Some(inference) = INFERENCE_TX.get() {
-                                let _ = inference.send(InferenceJob::PrepareAlternative { session_id, decoder: decoder.clone() });
-                            }
-                        } else {
-                            if !is_model_loaded() { next_whisper_probe = Some(8000); }
+                        if let Some(inference) = INFERENCE_TX.get().filter(|_|
+                            decoder.is_some() || !is_model_loaded() && with_app(|app| app.phase == SessionPhase::Recording)) {
+                            let job = match decoder.as_ref() {
+                                Some(decoder) => InferenceJob::PrepareAlternative { session_id, decoder: decoder.clone() },
+                                None => InferenceJob::PrepareWhisper { session_id },
+                            };
+                            let _ = inference.send(job);
                         }
-                        thread::spawn(move || match decoder {
-                            Some(decoder) => alternative_chunker(stop_rx, session_id, decoder),
-                            None => chunker_thread(stop_rx, chunk, overlap, session_id),
-                        });
+                        thread::spawn(move || chunker_thread(stop_rx, chunk, overlap, session_id, decoder));
                     }
                     Err(error) => capture_failed(session_id, format!("Microphone could not start: {error}. Check the input device and Retry.")),
                 }
@@ -235,15 +235,6 @@ fn capture_worker_with<C: CaptureSource>(rx: mpsc::Receiver<CaptureJob>,
             CAPTURE_LEVEL.store(capture.current_level().to_bits(), Ordering::Relaxed);
             let sample_count = capture.sample_count();
             CAPTURE_SAMPLES.store(sample_count as u64, Ordering::Relaxed);
-            if next_whisper_probe.is_some_and(|threshold| sample_count >= threshold) {
-                next_whisper_probe = Some(sample_count + 1600);
-                if audio::recent_speech(8000) {
-                    next_whisper_probe = None;
-                    if let Some(inference) = INFERENCE_TX.get() {
-                        let _ = inference.send(InferenceJob::PrepareWhisper { session_id });
-                    }
-                }
-            }
             let failure = capture.failure();
             let auto_stop = capture.at_limit(sample_count) && with_app(|app|
                 SESSION_EPOCH.is_current(session_id) && app.phase == SessionPhase::Recording);
@@ -325,6 +316,7 @@ mod ffi {
 
     extern "Swift" {
         fn on_capture_started(session_id: u64);
+        fn on_verification_audio_ready(session_id: u64);
         fn on_state_changed(phase: AppPhase, model: ModelPhase, session_id: u64);
         fn on_transcript_ready(text: String, session_id: u64);
         fn on_partial_transcript(text: String, session_id: u64);
@@ -370,6 +362,7 @@ mod ffi {
         fn get_error_message() -> String;
         fn get_live_preview_enabled() -> bool;
         fn set_live_preview_enabled(enabled: bool);
+        fn enable_session_partials();
         // Dictation insert-at-cursor (⌘⇧D — Wispr Flow behaviour).
         fn has_accessibility_permission() -> bool;
         fn has_event_posting_permission() -> bool;
@@ -601,11 +594,10 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
                     Err(error) => tracing::warn!(%error, "Could not preload speech model"),
                 }
             }
-            InferenceJob::TranscribeAlternative { samples, session_id, decoder, end } => {
+            InferenceJob::TranscribeAlternative { samples, session_id, decoder, window } => {
                 if !SESSION_EPOCH.is_current(session_id) { continue; }
-                if let Some(end) = end {
-                    let previous = ALTERNATIVE_DECODED_END.load(Ordering::SeqCst) as usize;
-                    if end != previous + alternative::CHUNK { last_tail = None; }
+                if let Some(window) = window {
+                    if window.start >= DECODED_CHUNK_END.load(Ordering::SeqCst) as usize { last_tail = None; }
                     if !CHUNK_FAILED.load(Ordering::SeqCst) {
                         match decode_alternative(&decoder, &mut alternative_session, samples, session_id) {
                             Ok(text) => {
@@ -621,7 +613,7 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
                     }
                     with_app(|_| {
                         if SESSION_EPOCH.is_current(session_id) {
-                            ALTERNATIVE_DECODED_END.store(end as u64, Ordering::SeqCst);
+                            DECODED_CHUNK_END.store(window.end as u64, Ordering::SeqCst);
                         }
                     });
                     continue;
@@ -635,7 +627,14 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
                 }
                 let result = (|| {
                     while let Some(range) = alternative::range(cursor, samples.len()) {
+                        let fresh = &samples[cursor..range.end];
                         cursor = range.end;
+                        // If a completed partial already covers this overlap,
+                        // the final quiet tail must not re-decode old words.
+                        if range.start > 0 && !inference::speech_filter::has_voiced_frames(fresh) {
+                            last_tail = None;
+                            continue;
+                        }
                         if inference::speech_filter::speech_window(&samples[range.clone()]).is_none() {
                             last_tail = None;
                             continue;
@@ -665,8 +664,12 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
                     Err(error) => capture_failed(session_id, format!("{error}. Check the selected speech model in Setup.")),
                 }
             }
-            InferenceJob::TranscribeChunk { samples, is_final, session_id } => {
+            InferenceJob::TranscribeChunk { samples, window, session_id } => {
                 if !SESSION_EPOCH.is_current(session_id) { continue; }
+                let is_final = window.is_none();
+                if let Some(range) = &window {
+                    if range.start >= DECODED_CHUNK_END.load(Ordering::SeqCst) as usize { last_tail = None; }
+                }
                 let samples = if is_final {
                     let failed = CHUNK_FAILED.load(Ordering::SeqCst);
                     let chunks = CHUNKS_SENT.load(Ordering::SeqCst);
@@ -677,7 +680,11 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
                         session_text.clear();
                         last_tail = None;
                     }
-                    if start_at == 0 { samples } else { samples[start_at..].to_vec() }
+                    let covered = LAST_CHUNK_END.load(Ordering::SeqCst) as usize;
+                    if start_at == 0 { samples }
+                    else if !inference::speech_filter::has_voiced_frames(&samples[covered.min(samples.len())..]) {
+                        Vec::new()
+                    } else { samples[start_at..].to_vec() }
                 } else { samples };
                 let start = Instant::now();
                 tracing::info!(samples = samples.len(), is_final, "Chunk job received");
@@ -716,7 +723,7 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
                         // (only for non-final chunks; final goes via on_transcript_ready).
                         // Command mode shows these as live finals candidates;
                         // pill mode shows them as the preview bubble.
-                        if !is_final && LIVE_PREVIEW.load(Ordering::SeqCst) {
+                        if !is_final && wants_partials() {
                             let preview = session_text.trim().to_string();
                             let publish = with_app(|app| {
                                 if SESSION_EPOCH.is_current(session_id) && app.phase == SessionPhase::Recording {
@@ -734,6 +741,14 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
                         tracing::error!(?e, "Chunk transcription failed");
                         CHUNK_FAILED.store(true, Ordering::SeqCst);
                     }
+                }
+
+                if let Some(window) = window {
+                    with_app(|_| {
+                        if SESSION_EPOCH.is_current(session_id) {
+                            DECODED_CHUNK_END.store(window.end as u64, Ordering::SeqCst);
+                        }
+                    });
                 }
 
                 if is_final {
@@ -844,7 +859,7 @@ fn append_alternative(transcript: &mut String, tail: &mut Option<String>, text: 
 }
 
 fn publish_alternative_partial(text: &str, session_id: u64) {
-    if text.is_empty() || !LIVE_PREVIEW.load(Ordering::SeqCst) { return; }
+    if text.is_empty() || !wants_partials() { return; }
     let publish = with_app(|app| {
         if !SESSION_EPOCH.is_current(session_id) || app.phase != SessionPhase::Recording { return false; }
         app.transcript = Some(text.to_owned());
@@ -1205,87 +1220,48 @@ mod tests {
     }
 }
 
-/// Schedule only completed windows and leave at most one queued alternative chunk.
-fn alternative_chunker(stop: mpsc::Receiver<()>, session_id: u64, decoder: alternative::Decoder) {
-    let mut cursor: usize = 0;
-    while let Err(mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(Duration::from_millis(100)) {
-        if !SESSION_EPOCH.is_current(session_id) { return; }
-        let scheduled = LAST_CHUNK_END.load(Ordering::SeqCst);
-        if ALTERNATIVE_DECODED_END.load(Ordering::SeqCst) < scheduled { continue; }
-        let end = cursor + alternative::CHUNK;
-        let range = alternative::range(cursor, end).expect("nonempty recording window");
-        let Some(samples) = audio::window_active(range) else { continue; };
+/// One ordered decode in flight. The cursor advances by fresh audio and never
+/// depends on timer drift, so overlap and final-tail ownership are exact.
+fn chunker_thread(stop: mpsc::Receiver<()>, whisper_chunk: u64, whisper_overlap: u64,
+    session_id: u64, decoder: Option<alternative::Decoder>) {
+    let rate = SAMPLE_RATE.load(Ordering::SeqCst) as usize;
+    let (ceiling, overlap) = if decoder.is_some() {
+        (alternative::CHUNK, alternative::OVERLAP)
+    } else {
+        (whisper_chunk.min(4) as usize * rate, whisper_overlap as usize * rate)
+    };
+    #[cfg(test)]
+    let ceiling = if decoder.is_some() && std::env::var_os("JARVIS_BENCH_FOUR_SECOND_CAP").is_some() {
+        ceiling.min(4 * rate)
+    } else { ceiling };
+    if ceiling == 0 { return; }
+
+    let mut cursor = 0;
+    let mut detector = inference::speech_filter::ChunkBoundary::default();
+    while let Err(mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(Duration::from_millis(50)) {
+        if !SESSION_EPOCH.is_current(session_id) || CHUNK_FAILED.load(Ordering::SeqCst) { return; }
+        if DECODED_CHUNK_END.load(Ordering::SeqCst) < LAST_CHUNK_END.load(Ordering::SeqCst) { continue; }
+        let Some(end) = audio::read_active(|samples| detector.scan(samples, cursor, ceiling)).flatten()
+        else { continue; };
+        let fresh_count = end - cursor;
+        let window = cursor.saturating_sub(overlap)..end;
+        let Some(samples) = audio::window_active(window.clone()) else { return; };
         cursor = end;
-        if inference::speech_filter::speech_window(&samples).is_none() { continue; }
+        if !inference::speech_filter::has_voiced_frames(&samples[window.len() - fresh_count..]) {
+            continue;
+        }
         with_app(|app| {
             if !SESSION_EPOCH.is_current(session_id) || app.phase != SessionPhase::Recording { return; }
-            if CHUNK_FAILED.load(Ordering::SeqCst) { return; }
             if let Some(tx) = INFERENCE_TX.get() {
-                let job = InferenceJob::TranscribeAlternative { samples, session_id, decoder: decoder.clone(), end: Some(end) };
+                let job = match decoder.as_ref() {
+                    Some(decoder) => InferenceJob::TranscribeAlternative { samples, session_id,
+                        decoder: decoder.clone(), window: Some(window) },
+                    None => InferenceJob::TranscribeChunk { samples, session_id, window: Some(window) },
+                };
                 if tx.send(job).is_ok() {
                     LAST_CHUNK_END.store(end as u64, Ordering::SeqCst);
                     CHUNKS_SENT.fetch_add(1, Ordering::SeqCst);
                 }
-            }
-        });
-    }
-}
-
-/// Chunker thread — every `chunk_seconds` of new audio, copies the last
-/// `chunk_seconds + overlap` window from the recording buffer and sends it
-/// to the inference worker as a non-final chunk.
-fn chunker_thread(stop_rx: mpsc::Receiver<()>, chunk_seconds: u64, overlap_seconds: u64, session_id: u64) {
-    if chunk_seconds == 0 {
-        tracing::info!("Chunker disabled (chunk_seconds = 0)");
-        return;
-    }
-
-    tracing::info!(chunk_seconds, overlap_seconds, "Chunker started");
-
-    let rate = SAMPLE_RATE.load(Ordering::SeqCst);
-    let window = (chunk_seconds + overlap_seconds) as usize * rate as usize;
-
-    loop {
-        // Wait for the stop signal OR the chunk interval — whichever comes first.
-        let chunk_duration = Duration::from_secs(chunk_seconds);
-        let stop_wait = stop_rx.recv_timeout(chunk_duration);
-        if stop_wait.is_ok() {
-            tracing::info!("Chunker stopped");
-            break;
-        }
-
-        // Chunk interval elapsed (recv_timeout returned Err(Timeout)).
-        let is_recording = with_app(|app| SESSION_EPOCH.is_current(session_id) && app.phase == SessionPhase::Recording);
-
-        if !is_recording {
-            // Not recording anymore — exit.
-            tracing::info!("Chunker exiting (not recording)");
-            break;
-        }
-
-        // Copy the last `window` samples from the ACTIVE buffer (non-destructive).
-        // The buffer Arc is registered globally at capture start — the chunker
-        // thread reads it directly, NOT via the main-thread thread_local.
-        let (chunk, buf_len) = audio::tail_active(window);
-
-        if chunk.is_empty() {
-            tracing::debug!("Chunker: empty window, skipping");
-            continue;
-        }
-
-        // Silence gate: a silent 7 s window decodes to "Thank you." — skip it
-        // without bumping counters so the tail-final math is unaffected.
-        if inference::speech_filter::speech_window(&chunk).is_none() {
-            tracing::debug!("Chunker: silent window, skipping");
-            continue;
-        }
-
-        with_app(|app| {
-            if !SESSION_EPOCH.is_current(session_id) || app.phase != SessionPhase::Recording { return; }
-            CHUNKS_SENT.fetch_add(1, Ordering::SeqCst);
-            LAST_CHUNK_END.store(buf_len, Ordering::SeqCst);
-            if let Some(tx) = INFERENCE_TX.get() {
-                let _ = tx.send(InferenceJob::TranscribeChunk { samples: chunk, is_final: false, session_id });
             }
         });
     }
@@ -1360,6 +1336,7 @@ fn begin_capture(decoder: Option<alternative::Decoder>) -> bool {
     }) else { return false; };
     let max_seconds = with_app(|app| app.config.audio.max_duration_seconds);
 
+    SESSION_PARTIALS.store(false, Ordering::Relaxed);
     CAPTURE_READY.store(false, Ordering::SeqCst);
     CAPTURE_SAMPLES.store(0, Ordering::SeqCst);
     CAPTURE_LEVEL.store(0, Ordering::Relaxed);
@@ -1370,7 +1347,7 @@ fn begin_capture(decoder: Option<alternative::Decoder>) -> bool {
     CHUNKS_SENT.store(0, Ordering::SeqCst);
     CHUNK_FAILED.store(false, Ordering::SeqCst);
     LAST_CHUNK_END.store(0, Ordering::SeqCst);
-    ALTERNATIVE_DECODED_END.store(0, Ordering::SeqCst);
+    DECODED_CHUNK_END.store(0, Ordering::SeqCst);
     if capture_sender().send(CaptureJob::Start { session_id, seconds: max_seconds }).is_err() {
         capture_failed(session_id, "Audio capture worker is unavailable. Restart Jarvis.".into());
         return false;
@@ -1423,6 +1400,8 @@ fn finish_captured_audio(samples: Vec<f32>, session_id: u64) {
 
     notify_state();
 
+    ffi::on_verification_audio_ready(session_id);
+
     // Keep the full recording until the inference worker reaches this final
     // job. Earlier queued chunks can still fail AFTER the user presses Stop.
     // Only that worker can safely choose a tail or a full-buffer retry.
@@ -1430,8 +1409,8 @@ fn finish_captured_audio(samples: Vec<f32>, session_id: u64) {
         let publish = with_app(|_| {
             if !SESSION_EPOCH.is_current(session_id) { return false; }
             let job = match alternative_for(session_id) {
-                Some(decoder) => InferenceJob::TranscribeAlternative { samples, session_id, decoder, end: None },
-                None => InferenceJob::TranscribeChunk { samples, is_final: true, session_id },
+                Some(decoder) => InferenceJob::TranscribeAlternative { samples, session_id, decoder, window: None },
+                None => InferenceJob::TranscribeChunk { samples, window: None, session_id },
             };
             let _ = tx.send(job);
             true
@@ -1469,7 +1448,7 @@ fn cancel_recording() {
     CHUNKS_SENT.store(0, Ordering::SeqCst);
     CHUNK_FAILED.store(false, Ordering::SeqCst);
     LAST_CHUNK_END.store(0, Ordering::SeqCst);
-    ALTERNATIVE_DECODED_END.store(0, Ordering::SeqCst);
+    DECODED_CHUNK_END.store(0, Ordering::SeqCst);
 
     // 4. Back to Ready (works from Recording AND Processing/Error —
     //    dismiss() unconditionally transitions to Ready).
@@ -1675,6 +1654,14 @@ fn get_error_message() -> String {
     with_app(|app| app.error_message.clone().unwrap_or_default())
 }
 
+fn enable_session_partials() {
+    SESSION_PARTIALS.store(true, Ordering::Relaxed);
+}
+
+fn wants_partials() -> bool {
+    LIVE_PREVIEW.load(Ordering::Relaxed) || SESSION_PARTIALS.load(Ordering::Relaxed)
+}
+
 fn get_live_preview_enabled() -> bool {
     LIVE_PREVIEW.load(Ordering::SeqCst)
 }
@@ -1709,10 +1696,15 @@ mod capture_lifecycle_tests {
         })
     }
     fn expect_final(rx: &mpsc::Receiver<InferenceJob>, id: u64) {
-        match rx.recv_timeout(Duration::from_secs(2)).unwrap() {
-            InferenceJob::TranscribeChunk { samples, is_final, session_id } => {
+        let mut job = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        if let InferenceJob::PrepareWhisper { session_id } = job {
+            assert_eq!(session_id, id);
+            job = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        }
+        match job {
+            InferenceJob::TranscribeChunk { samples, window, session_id } => {
                 assert_eq!(session_id, id);
-                assert!(is_final);
+                assert!(window.is_none());
                 assert_eq!(samples.len(), 16000 * 60);
                 assert_eq!(samples[0], 0.03);
                 assert_eq!(samples.last(), Some(&-0.03));

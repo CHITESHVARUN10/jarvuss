@@ -1,11 +1,51 @@
 //! Audio evidence and conservative caption filtering before text is published.
 
+const FRAME: usize = 320; // 20 ms at 16 kHz
+const FLOOR: f32 = 0.004;
+
+fn voiced(frame: &[f32]) -> bool {
+    let power: f32 = frame.iter().map(|s| s * s).sum();
+    power.is_finite() && power >= FLOOR * FLOOR * frame.len() as f32
+}
+
+pub fn has_voiced_frames(samples: &[f32]) -> bool {
+    samples.chunks(FRAME).filter(|frame| voiced(frame)).take(6).count() == 6
+}
+
+#[derive(Default)]
+pub struct ChunkBoundary {
+    scanned: usize,
+    voiced: usize,
+    quiet: usize,
+}
+
+impl ChunkBoundary {
+    pub fn scan(&mut self, samples: &[f32], cursor: usize, ceiling: usize) -> Option<usize> {
+        let end = cursor + ceiling;
+        while self.scanned + FRAME <= samples.len().min(end) {
+            if voiced(&samples[self.scanned..self.scanned + FRAME]) {
+                self.voiced += FRAME;
+                self.quiet = 0;
+            } else {
+                self.quiet += FRAME;
+            }
+            self.scanned += FRAME;
+            if self.voiced >= 28_800 && self.quiet >= 4_000 {
+                let boundary = self.scanned;
+                *self = Self { scanned: boundary, ..Self::default() };
+                return Some(boundary);
+            }
+        }
+        if samples.len() < end { return None; }
+        *self = Self { scanned: end, ..Self::default() };
+        Some(end)
+    }
+}
+
 /// Trim trailing/leading quiet frames so Whisper cannot invent an outro
 /// from a long silent tail. Keep 160 ms around speech to preserve consonants.
 /// Every chunk, including the final overlapped tail, uses the same gate.
 pub fn speech_window(samples: &[f32]) -> Option<&[f32]> {
-    const FRAME: usize = 320; // 20 ms at 16 kHz
-    const FLOOR: f32 = 0.004;
     const PADDING: usize = 2560;
     if samples.len() < 8000 {
         return None;
@@ -75,6 +115,18 @@ pub fn remove_sound_captions(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn micro_chunks_wait_for_a_breath_or_reach_the_ceiling() {
+        let mut samples = vec![0.03; 32_000];
+        samples.extend([0.0; 4160]);
+        samples.extend([0.03; 64_000]);
+        let mut boundary = ChunkBoundary::default();
+        assert_eq!(boundary.scan(&samples[..35_999], 0, 64_000), None);
+        assert_eq!(boundary.scan(&samples, 0, 64_000), Some(36_160));
+        assert_eq!(boundary.scan(&samples, 36_160, 64_000), Some(100_160));
+    }
 
     #[test]
     fn silence_and_a_click_are_not_speech() {

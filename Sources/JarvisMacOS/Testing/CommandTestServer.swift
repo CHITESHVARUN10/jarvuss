@@ -128,7 +128,7 @@ extension CommandTestHarness {
         }
         if request.method == "GET", request.path == "/" {
             let bundled = Bundle.main.url(forResource: "command-test-runner", withExtension: "html")
-            let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("htmls/command-test-runner.html")
+            let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("scripts/command-test-runner.html")
             guard let data = try? Data(contentsOf: bundled ?? source) else { return .json(404, ["error": "Runner HTML is missing; rebuild the app"] ) }
             return CommandTestResponse(status: 200, contentType: "text/html; charset=utf-8", body: data)
         }
