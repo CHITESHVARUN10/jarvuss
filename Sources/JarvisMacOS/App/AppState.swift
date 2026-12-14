@@ -218,6 +218,9 @@ final class AppState: ObservableObject {
     /// False until the first real level arrives after a mic (re)start — the
     /// seed replaces the -160 dB cold start that delayed VAD onset ~250 ms.
     private var smoothedAudioLevelSeeded = false
+    /// Room-relative start/stop thresholds (see AdaptiveVoiceGate).
+    private var voiceGate = AdaptiveVoiceGate()
+    private var lastAudioLevelAt: Date?
     private var recordingStartedAt = Date.distantPast
     /// Last text spoken aloud by TTS — used to suppress echo capture.
     private var lastSpokenResponseText: String = ""
@@ -233,8 +236,6 @@ final class AppState: ObservableObject {
     private var isStoppingMicrophone = false
     var lastEnrollmentAcceptedAt = Date.distantPast
 
-    private let voiceStartThresholdDB: Float = -42.0
-    private let voiceContinueThresholdDB: Float = -50.0
     private let minimumRecordingDuration: TimeInterval = 0.8
     private let requiredSilenceDuration: TimeInterval = 1.2
     private var warmedVoiceForUtterance = false
@@ -388,6 +389,7 @@ final class AppState: ObservableObject {
                 evidence?.pending?.cancel()
                 return
             }
+            self.appendLog("[Speech][\(self.activeLiveSpeechModel.rawValue)] FINAL: '\(text)'")
             CommandTestHarness.shared.finishSpeechTrial(mode: "live", model: self.activeLiveSpeechModel.rawValue, transcript: text)
             PipelineTrace.$current.withValue(trace) {
                 self.handleTranscript(text, isFinal: true, evidence: evidence)
@@ -538,6 +540,8 @@ final class AppState: ObservableObject {
         pendingWakeWordDetected      = false
         pendingWakeWordDetectedAt    = .distantPast
         smoothedAudioLevelSeeded     = false
+        voiceGate.reset()
+        lastAudioLevelAt             = nil
         appendLog("[Voice] Pipeline state hard-reset.")
     }
 
@@ -1038,7 +1042,12 @@ final class AppState: ObservableObject {
         }
     }
 
-    func handleTranscript(_ transcript: String, isFinal: Bool, evidence: UtteranceVerification? = nil) {
+    func handleTranscript(_ rawTranscript: String, isFinal: Bool, evidence: UtteranceVerification? = nil) {
+        // Live listening only: dictation and the action pill never come here.
+        let transcript = enrollmentActive ? rawTranscript : TranscriptSanitizer.canonicalizeWakeWord(rawTranscript)
+        if isFinal, transcript != rawTranscript {
+            appendLog("[Voice] wake word heard as '\(rawTranscript)' → '\(transcript)'")
+        }
         var verificationQueued = false
         defer { if !verificationQueued { evidence?.pending?.cancel() } }
         lastRecognizedSpeech = transcript
@@ -1169,7 +1178,8 @@ final class AppState: ObservableObject {
                                        options: [.regularExpression, .caseInsensitive])
                 .split(separator: "|", omittingEmptySubsequences: true)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
+                // "Jarvis." splits into "." — punctuation is not a command.
+                .filter { $0.contains { $0.isLetter || $0.isNumber } }
             appendLog("[Voice] segments count: \(rawSegments.count) (from wake-word split)")
             NSLog("[Voice] split into %d raw segments", rawSegments.count)
 
@@ -1213,6 +1223,15 @@ final class AppState: ObservableObject {
             cleanedCommands.append(cmd)
         }
 
+        if cleanedCommands.isEmpty, hasWakeWord {
+            // "Hey Jarvis." / "Jarvis, um…": addressed, but no command yet.
+            // Arm the session so the follow-up needs no second "Jarvis".
+            pendingWakeWordDetected = true
+            pendingWakeWordDetectedAt = now
+            extendSessionTimeout(forCommand: "wake word only")
+            appendLog("[Voice] wake word without a command — session armed, listening for the follow-up command.")
+            return
+        }
         guard !cleanedCommands.isEmpty else {
             appendLog("[Voice] dropped: no valid command after cleaning \(rawSegments.count) segment(s) — transcript '\(transcriptForCommand)' ignored.")
             return
@@ -1303,6 +1322,28 @@ final class AppState: ObservableObject {
         liveEndpoint(partial: partial, stableFor: stableFor, inSession: inSession, fallback: fallback).silence
     }
 
+    /// Longest live command recording. Commands are short; a recording this
+    /// long means background sound is holding the gate open.
+    nonisolated static let maxStreamingRecordingSeconds: TimeInterval = 15
+    /// Once the live transcript has words and stops changing for this long,
+    /// the speaker has finished even if the room is too loud to read as silence.
+    nonisolated static let stablePartialEndSeconds: TimeInterval = 1.4
+    /// A recording that has heard no words by now was opened by background
+    /// sound; close it so the next real utterance starts a fresh one.
+    nonisolated static let noWordsEndSeconds: TimeInterval = 6
+
+    /// Why a streaming (Apple / Moonshine) recording should end now, or nil
+    /// to keep listening.
+    nonisolated static func streamingEndReason(silence: TimeInterval, silenceNeeded: TimeInterval, partial: String,
+                                   partialStableFor: TimeInterval, recordingFor: TimeInterval) -> String? {
+        if silence >= silenceNeeded { return "silence detected" }
+        let hasWords = partial.contains { $0.isLetter || $0.isNumber }
+        if hasWords, partialStableFor >= stablePartialEndSeconds { return "speech finished" }
+        if !hasWords, recordingFor >= noWordsEndSeconds { return "no speech heard" }
+        if recordingFor >= maxStreamingRecordingSeconds { return "recording limit reached" }
+        return nil
+    }
+
     private static func liveEndpoint(partial: String, stableFor: TimeInterval, inSession: Bool,
                                      fallback: TimeInterval) -> (silence: TimeInterval, command: String?) {
         let normalized = partial.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
@@ -1376,33 +1417,45 @@ final class AppState: ObservableObject {
         }
 
         let now = Date()
+        let levelElapsed = lastAudioLevelAt.map { now.timeIntervalSince($0) } ?? 0
+        lastAudioLevelAt = now
+        let wasCalibrating = voiceGate.isCalibrating
+        voiceGate.observe(smoothedAudioLevelDB, inVoice: previousVoiceDetected, elapsed: levelElapsed)
+        if wasCalibrating, !voiceGate.isCalibrating {
+            appendLog(String(format: "[Voice] Room noise %.0f dB — speech starts above %.0f dB, ends below %.0f dB.",
+                             voiceGate.noiseFloorDB, voiceGate.startThresholdDB, voiceGate.continueThresholdDB))
+        }
 
         if activeLiveSpeechModel != .whisper {
-            let voice = smoothedAudioLevelDB > (previousVoiceDetected ? voiceContinueThresholdDB : voiceStartThresholdDB)
+            let voice = voiceGate.isVoice(smoothedAudioLevelDB, wasVoice: previousVoiceDetected)
             if voice {
                 lastVoiceTimestamp = now
                 if !previousVoiceDetected {
                     previousVoiceDetected = true; recordingStartedAt = now
                     endpointPartial = ""
+                    endpointPartialChangedAt = now
                     warmedVoiceForUtterance = false
                     partialPlan = nil
                     assistantState = .recording
+                    appendLog(String(format: "Recording started (voice %.0f dB, room %.0f dB).",
+                                     smoothedAudioLevelDB, voiceGate.noiseFloorDB))
                 }
                 warmVoiceDuringUtterance(now: now)
                 if activeLiveSpeechModel == .moonshine { MoonshineStreamingRecognizer.shared.begin() }
                 else { AppleStreamingRecognizer.shared.begin() }
-            } else if previousVoiceDetected, now.timeIntervalSince(lastVoiceTimestamp) >= liveSilenceDuration(now: now, fallback: 0.65) {
+            }
+            if previousVoiceDetected,
+               let reason = Self.streamingEndReason(
+                   silence: voice ? 0 : now.timeIntervalSince(lastVoiceTimestamp),
+                   silenceNeeded: voice ? .infinity : liveSilenceDuration(now: now, fallback: 0.65),
+                   partial: endpointPartial,
+                   partialStableFor: now.timeIntervalSince(endpointPartialChangedAt),
+                   recordingFor: now.timeIntervalSince(recordingStartedAt)) {
                 previousVoiceDetected = false
+                appendLog("Recording ended (\(reason)).")
                 if activeLiveSpeechModel == .moonshine { MoonshineStreamingRecognizer.shared.end() }
                 else { AppleStreamingRecognizer.shared.end() }
                 if assistantState != .executing { assistantState = .listening }
-            }
-            // Streaming sessions retain context during uninterrupted speech.
-            // A bounded 45-second segment avoids an unlimited command buffer.
-            if previousVoiceDetected, now.timeIntervalSince(recordingStartedAt) >= 45 {
-                previousVoiceDetected = false
-                if activeLiveSpeechModel == .moonshine { MoonshineStreamingRecognizer.shared.end() }
-                else { AppleStreamingRecognizer.shared.end() }
             }
             return
         }
@@ -1441,12 +1494,7 @@ final class AppState: ObservableObject {
             }
         }
 
-        let voiceDetected: Bool
-        if previousVoiceDetected {
-            voiceDetected = smoothedAudioLevelDB > voiceContinueThresholdDB
-        } else {
-            voiceDetected = smoothedAudioLevelDB > voiceStartThresholdDB
-        }
+        let voiceDetected = voiceGate.isVoice(smoothedAudioLevelDB, wasVoice: previousVoiceDetected)
 
         if voiceDetected {
             lastVoiceTimestamp = now

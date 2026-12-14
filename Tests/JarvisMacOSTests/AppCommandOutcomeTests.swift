@@ -114,6 +114,30 @@ final class AppCommandOutcomeTests: XCTestCase {
         XCTAssertEqual(executor.calls, 2)
     }
 
+    func testMisheardWakeWordAndWakeThenPauseBothRunTheCommand() async {
+        let previous = UserDefaults.standard.object(forKey: "jarvis.voiceModeRequiresVerify")
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: "jarvis.voiceModeRequiresVerify") }
+            else { UserDefaults.standard.removeObject(forKey: "jarvis.voiceModeRequiresVerify") }
+        }
+        app.voiceModeRequiresVerify = false
+        app.voiceModeEnabled = true
+        app.handleTranscript("Jervis, open Safari.", isFinal: true)
+        app.handleTranscript("Jarvis.", isFinal: true)
+        app.handleTranscript("open Safari", isFinal: true)
+        app.handleTranscript("open Safari", isFinal: true) // follow-up inside the armed session
+        app.voiceSessionState = .idle
+        app.handleTranscript("Hey Jarvis.", isFinal: true)
+        app.handleTranscript("open Safari", isFinal: true)
+        app.voiceSessionState = .idle
+        app.handleTranscript("open Safari", isFinal: true) // no wake word, no session: ignored
+        for _ in 0..<300 {
+            if executor.calls == 4 { break }
+            await Task.yield()
+        }
+        XCTAssertEqual(executor.calls, 4)
+    }
+
     func testFailedStepsProduceOneFailureAndFailureTrainingOutcome() async throws {
         await app.runCommand("open test")
         XCTAssertEqual(stats.snapshot().commandsFailed, 1)

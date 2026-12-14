@@ -8,6 +8,27 @@ enum TranscriptSanitizer {
     static func normalizedTokens(from text: String) -> [String] { coreNormalizedTokens(text: text) }
     static func sanitizeSpokenCommand(_ text: String) -> String { coreSanitizeSpoken(text: text) }
     static func containsWakeWord(_ text: String) -> Bool { coreContainsWakeWord(text: text) }
+
+    /// Spellings speech engines produce for a spoken "Jarvis". Safe anywhere:
+    /// none of them is a common word.
+    private static let wakeVariants = try! NSRegularExpression(
+        pattern: #"\b(?:jarvis(?:'s|es)?|jervis|javis|jarvas|jarvus|jarviss|jarbis|jarviz|jarves|jaarvis|jarwis|jar vis)\b"#,
+        options: [.caseInsensitive])
+    /// Real names or fragments that only mean "Jarvis" when they open the
+    /// utterance, optionally after "hey" / "okay".
+    private static let leadingWakeVariants = try! NSRegularExpression(
+        pattern: #"^(\W*(?:(?:hey|hi|ok|okay)\W+)?)(?:travis|charvis|chavis|garvis|jarvi|jarv)\b"#,
+        options: [.caseInsensitive])
+
+    /// Rewrites misheard wake words to "Jarvis" so the wake-word split and
+    /// live endpointing see the word the user actually said.
+    static func canonicalizeWakeWord(_ text: String) -> String {
+        var result = text
+        var range = NSRange(result.startIndex..., in: result)
+        result = leadingWakeVariants.stringByReplacingMatches(in: result, range: range, withTemplate: "$1Jarvis")
+        range = NSRange(result.startIndex..., in: result)
+        return wakeVariants.stringByReplacingMatches(in: result, range: range, withTemplate: "Jarvis")
+    }
     static func normalizeMisheardTargets(in command: String) -> String { coreNormalizeMisheardTargets(command: command) }
     static func removeTrailingWakeWordFragment(from command: String) -> String { coreRemoveWakeFragment(command: command) }
     static func collapseRepeatedWords(_ text: String) -> String { coreCollapseRepeatedWords(text: text) }
