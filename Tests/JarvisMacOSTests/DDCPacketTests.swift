@@ -1,0 +1,30 @@
+import XCTest
+@testable import JarvisMacOS
+
+final class DDCPacketTests: XCTestCase {
+    func testSetPacketMatchesDDCCIChecksum() {
+        // 0x6E ^ 0x51 ^ 0x84 ^ 0x03 ^ 0x10 ^ 0x00 ^ 0x32
+        XCTAssertEqual(DDCController.setPacket(vcpCode: 0x10, value: 50), [0x84, 0x03, 0x10, 0x00, 0x32, 0x9A])
+    }
+
+    func testGetPacketMatchesDDCCIChecksum() {
+        XCTAssertEqual(DDCController.getPacket(vcpCode: 0x12), [0x82, 0x01, 0x12, 0xAE])
+    }
+
+    func testParsesReplyCapturedFromBenQ() {
+        let reply: [UInt8] = [0x6E, 0x88, 0x02, 0x00, 0x12, 0x00, 0x00, 0x64, 0x00, 0x32, 0xF0, 0x3D]
+        let value = DDCController.parseReply(reply, vcpCode: 0x12)
+        XCTAssertEqual(value?.current, 50)
+        XCTAssertEqual(value?.max, 100)
+    }
+
+    func testRejectsNullAndMismatchedReplies() {
+        // Null message a busy monitor sends instead of an answer.
+        XCTAssertNil(DDCController.parseReply([0x6E, 0x80, 0xBE, 0x00, 0x10, 0x00, 0x00, 0x64, 0x00, 0x0B, 0xCB, 0x3D], vcpCode: 0x10))
+        // Answer for a different feature code.
+        XCTAssertNil(DDCController.parseReply([0x6E, 0x88, 0x02, 0x00, 0x12, 0x00, 0x00, 0x64, 0x00, 0x32, 0xF0, 0x3D], vcpCode: 0x10))
+        // Unsupported feature (result code 0x01).
+        XCTAssertNil(DDCController.parseReply([0x6E, 0x88, 0x02, 0x01, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], vcpCode: 0x10))
+        XCTAssertNil(DDCController.parseReply([0x02, 0x00], vcpCode: 0x10))
+    }
+}

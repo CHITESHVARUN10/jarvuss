@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IOKit
 import CoreGraphics
@@ -26,26 +27,70 @@ private let kDDCHostAddress: UInt8  = 0x51
 /// Reply source address in get-VCP responses.
 private let kDDCReplyAddress: UInt8 = 0x6E
 
+// MARK: - Display topology generation
+
+/// Bumped whenever macOS reconfigures displays or wakes. DDC service handles
+/// (IOAVService) die across sleep, cable reconnects and mode changes; using a
+/// dead one fails with MACH_SEND_INVALID_DEST (0x10000003). Every DDCController
+/// compares its cache against this generation and rebuilds when it moves.
+enum DisplayTopology {
+    private static let lock = NSLock()
+    private static var value = 0
+    private static var installed = false
+
+    static var generation: Int {
+        installIfNeeded()
+        lock.lock(); defer { lock.unlock() }
+        return value
+    }
+
+    static func bump() {
+        lock.lock(); value &+= 1; lock.unlock()
+    }
+
+    private static func installIfNeeded() {
+        lock.lock()
+        guard !installed else { lock.unlock(); return }
+        installed = true
+        lock.unlock()
+        // CoreGraphics delivers reconfiguration callbacks on the main run loop.
+        if Thread.isMainThread { register() } else { DispatchQueue.main.async(execute: register) }
+    }
+
+    private static func register() {
+        CGDisplayRegisterReconfigurationCallback({ _, flags, _ in
+            // Ignore the "about to change" pass; act once the change has happened.
+            if !flags.contains(.beginConfigurationFlag) { DisplayTopology.bump() }
+        }, nil)
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            center.addObserver(forName: name, object: nil, queue: nil) { _ in DisplayTopology.bump() }
+        }
+    }
+}
+
 // MARK: - DDCController
 
 /// Performs DDC/CI read/write operations on external monitors via the
-/// IOAVService SPI — the correct mechanism on Apple Silicon (M1/M2/M3/M4).
+/// IOAVService SPI — the correct mechanism on Apple Silicon (M1/M2/M3/M4),
+/// the same route BetterDisplay and MonitorControl use.
 ///
-/// The old IOI2CRequest / IOFBGetI2CInterfaceCount path (used by the legacy
-/// MonitorVolumeController) does NOT work on Apple Silicon. This class
-/// uses IOAVServiceWriteI2C / IOAVServiceReadI2C instead.
+/// Discovery walks the IORegistry in tree order. Each external framebuffer
+/// publishes `DisplayAttributes` (EDID vendor/product/serial) just before its
+/// `DCPAVServiceProxy`, so the pair is matched to a CGDirectDisplayID by EDID.
 ///
-/// Discovery: Walks the IORegistry for DCPAVServiceProxy entries and matches
-/// them to CGDirectDisplayIDs via EDID vendor/product/serial numbers.
+/// Handles are rebuilt after any display reconfiguration or wake, and once
+/// more after an I2C failure, so a stale handle never leaves controls dead.
 final class DDCController {
 
     var onLog: ((String) -> Void)?
 
     // MARK: - Cached service map
 
-    /// displayID → IOAVService (opaque CFTypeRef). Cached per session.
+    /// displayID → IOAVService (opaque CFTypeRef). Rebuilt when the topology changes.
     private var serviceCache: [CGDirectDisplayID: IOAVService] = [:]
-    private var cacheBuilt = false
+    private var cacheGeneration: Int?
+    private let lock = NSRecursiveLock()
 
     // MARK: - Public convenience API
 
@@ -83,68 +128,67 @@ final class DDCController {
 
     /// All currently connected external (non-built-in) display IDs.
     static func externalDisplayIDs() -> [CGDirectDisplayID] {
-        var displayIDs = [CGDirectDisplayID](repeating: 0, count: 8)
+        var displayIDs = [CGDirectDisplayID](repeating: 0, count: 16)
         var count: UInt32 = 0
-        CGGetOnlineDisplayList(8, &displayIDs, &count)
-        return displayIDs.prefix(Int(count)).filter { CGDisplayIsBuiltin($0) == 0 }
+        CGGetOnlineDisplayList(16, &displayIDs, &count)
+        return displayIDs.prefix(Int(count)).filter { CGDisplayIsBuiltin($0) == 0 && CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
+    }
+
+    // MARK: - Packets
+
+    static func setPacket(vcpCode: UInt8, value: UInt16) -> [UInt8] {
+        // IOAVServiceWriteI2C sends dataAddress (0x51) as the sub-address, so the
+        // payload starts at the length byte. Checksum per DDC/CI: 0x6E ^ 0x51 ^ bytes.
+        withChecksum([0x84, 0x03, vcpCode, UInt8((value >> 8) & 0xFF), UInt8(value & 0xFF)])
+    }
+
+    static func getPacket(vcpCode: UInt8) -> [UInt8] {
+        withChecksum([0x82, 0x01, vcpCode])
+    }
+
+    private static func withChecksum(_ bytes: [UInt8]) -> [UInt8] {
+        var checksum: UInt8 = 0x6E ^ kDDCDataAddress
+        for b in bytes { checksum ^= b }
+        return bytes + [checksum]
+    }
+
+    /// Parses a Get VCP Feature reply. Returns nil for null/busy/unsupported replies.
+    static func parseReply(_ reply: [UInt8], vcpCode: UInt8) -> (current: UInt16, max: UInt16)? {
+        guard reply.count >= 8 else { return nil }
+        for i in 0...(reply.count - 8) where reply[i] == 0x02 && reply[i + 1] == 0x00 && reply[i + 2] == vcpCode {
+            let maxValue = (UInt16(reply[i + 4]) << 8) | UInt16(reply[i + 5])
+            let current = (UInt16(reply[i + 6]) << 8) | UInt16(reply[i + 7])
+            guard maxValue > 0 else { return nil }
+            return (current, maxValue)
+        }
+        return nil
     }
 
     // MARK: - DDC Write (set VCP value)
 
-    /// Writes a VCP value to the display via DDC/CI.
-    /// Returns true on success.
+    /// Writes a VCP value to the display via DDC/CI. Returns true on success.
     func write(displayID: CGDirectDisplayID, vcpCode: UInt8, value requested: UInt16) -> Bool {
         let value = DisplaySafety.safeVCPValue(vcpCode, requested)
-        guard let service = resolvedService(for: displayID) else {
-            emit("[DDC] No IOAVService found for displayID \(displayID)")
+        let packet = Self.setPacket(vcpCode: vcpCode, value: value)
+        let ok = withService(displayID) { service in
+            var lastError: IOReturn = kIOReturnSuccess
+            for attempt in 0..<3 {
+                if attempt > 0 { usleep(20_000) }
+                var bytes = packet
+                lastError = bytes.withUnsafeMutableBytes {
+                    IOAVServiceWriteI2C(service, UInt32(kDDCChipAddress), UInt32(kDDCDataAddress), $0.baseAddress!, UInt32($0.count))
+                }
+                if lastError == kIOReturnSuccess { return true }
+            }
+            emit("[DDC] Write VCP 0x\(String(vcpCode, radix: 16)) failed on display \(displayID): 0x\(String(UInt32(bitPattern: lastError), radix: 16))")
             return false
         }
-
-        // Build DDC/CI set-VCP packet per MCCS v2.2 §7.4.
-        // IOAVServiceWriteI2C passes dataAddress (0x51) as sub-address, so payload starts with length byte 0x84.
-        // Payload (6 bytes):
-        //   [0] = 0x84                        ← combined: type(0x80) | length(4 bytes follow)
-        //   [1] = 0x03                        ← DDC command: Set VCP Feature
-        //   [2] = vcpCode                     ← feature code
-        //   [3] = high byte of value
-        //   [4] = low byte of value
-        //   [5] = XOR checksum (0x6E ^ 0x51 ^ 0x84 ^ 0x03 ^ vcpCode ^ high ^ low)
-        var packet: [UInt8] = [
-            0x84,                       // type 0x80 | length 0x04
-            0x03,                       // Set VCP Feature opcode
-            vcpCode,
-            UInt8((value >> 8) & 0xFF), // value high byte
-            UInt8(value & 0xFF)         // value low byte
-        ]
-        // Standard DDC/CI checksum: 0x6E (dest) ^ 0x51 (source) ^ payload bytes
-        var checksum: UInt8 = 0x6E ^ kDDCDataAddress
-        for b in packet { checksum ^= b }
-        packet.append(checksum)
-
-        var success = false
-        // Try write up to 2 attempts with a short retry
-        for _ in 1...2 {
-            let result = packet.withUnsafeMutableBytes { buf -> IOReturn in
-                IOAVServiceWriteI2C(
-                    service,
-                    UInt32(kDDCChipAddress),
-                    UInt32(kDDCDataAddress),
-                    buf.baseAddress!,
-                    UInt32(buf.count)
-                )
-            }
-
-            if result == kIOReturnSuccess {
-                emit("[DDC] Write VCP 0x\(String(vcpCode, radix: 16)) = \(value) on display \(displayID): OK")
-                success = true
-                break
-            }
-            usleep(10_000)
+        if ok {
+            emit("[DDC] Write VCP 0x\(String(vcpCode, radix: 16)) = \(value) on display \(displayID): OK")
+            // Give the monitor's controller time to apply the value before the next command.
+            usleep(20_000)
         }
-
-        // Allow 20ms for display hardware processing after write
-        usleep(20_000)
-        return success
+        return ok
     }
 
     // MARK: - DDC Read (get VCP value)
@@ -152,144 +196,151 @@ final class DDCController {
     /// Reads the current and maximum value for a VCP code from the display.
     /// Returns nil if the display doesn't respond or DDC is unsupported.
     func read(displayID: CGDirectDisplayID, vcpCode: UInt8) -> (current: UInt16, max: UInt16)? {
-        guard let service = resolvedService(for: displayID) else {
-            emit("[DDC] No IOAVService found for displayID \(displayID)")
-            return nil
-        }
-
-        // Build DDC/CI get-VCP request packet (4 bytes payload).
-        // Layout:
-        //   [0] = 0x82                   ← type 0x80 | length 0x02
-        //   [1] = 0x01                   ← Get VCP Feature opcode
-        //   [2] = vcpCode
-        //   [3] = XOR checksum
-        var request: [UInt8] = [0x82, 0x01, vcpCode]
-        var checksum: UInt8 = 0x6E ^ kDDCDataAddress
-        for b in request { checksum ^= b }
-        request.append(checksum)
-
-        let writeResult = request.withUnsafeMutableBytes { buf -> IOReturn in
-            IOAVServiceWriteI2C(
-                service,
-                UInt32(kDDCChipAddress),
-                UInt32(kDDCDataAddress),
-                buf.baseAddress!,
-                UInt32(buf.count)
-            )
-        }
-
-        guard writeResult == kIOReturnSuccess else {
-            emit("[DDC] Read request write failed for VCP 0x\(String(vcpCode, radix: 16)): 0x\(String(writeResult, radix: 16))")
-            return nil
-        }
-
-        // Per DDC/CI spec §7.6, wait ≥40ms after request before reading reply.
-        usleep(50_000)
-
-        var reply = [UInt8](repeating: 0, count: 12)
-        let readResult = reply.withUnsafeMutableBytes { buf -> IOReturn in
-            IOAVServiceReadI2C(
-                service,
-                UInt32(kDDCChipAddress),
-                UInt32(kDDCDataAddress),
-                buf.baseAddress!,
-                UInt32(buf.count)
-            )
-        }
-
-        guard readResult == kIOReturnSuccess else {
-            emit("[DDC] Read reply failed for VCP 0x\(String(vcpCode, radix: 16)): 0x\(String(readResult, radix: 16))")
-            return nil
-        }
-
-        // Flexible reply matching: find Get VCP reply opcode 0x02 followed by no-error (0x00) and vcpCode
-        var matchedIdx: Int? = nil
-        for i in 0..<(reply.count - 7) {
-            if reply[i] == 0x02 && reply[i + 1] == 0x00 && reply[i + 2] == vcpCode {
-                matchedIdx = i
-                break
+        var result: (current: UInt16, max: UInt16)?
+        var lastReply: [UInt8] = []
+        let transportOK = withService(displayID) { service in
+            var anyTransport = false
+            // Monitors sometimes answer with a null message while busy; ask again.
+            for attempt in 0..<3 {
+                if attempt > 0 { usleep(40_000) }
+                var request = Self.getPacket(vcpCode: vcpCode)
+                let w = request.withUnsafeMutableBytes {
+                    IOAVServiceWriteI2C(service, UInt32(kDDCChipAddress), UInt32(kDDCDataAddress), $0.baseAddress!, UInt32($0.count))
+                }
+                guard w == kIOReturnSuccess else { continue }
+                // DDC/CI §7.6: wait ≥40 ms before reading the reply.
+                usleep(50_000)
+                var reply = [UInt8](repeating: 0, count: 12)
+                let r = reply.withUnsafeMutableBytes {
+                    IOAVServiceReadI2C(service, UInt32(kDDCChipAddress), UInt32(kDDCDataAddress), $0.baseAddress!, UInt32($0.count))
+                }
+                guard r == kIOReturnSuccess else { continue }
+                anyTransport = true
+                lastReply = reply
+                if let parsed = Self.parseReply(reply, vcpCode: vcpCode) { result = parsed; return true }
             }
+            return anyTransport
         }
-
-        guard let idx = matchedIdx else {
-            emit("[DDC] Read reply malformed for VCP 0x\(String(vcpCode, radix: 16)): \(reply.map { String(format: "%02X", $0) }.joined(separator: " "))")
-            return nil
+        if let result {
+            emit("[DDC] Read VCP 0x\(String(vcpCode, radix: 16)): current=\(result.current) max=\(result.max) on display \(displayID)")
+        } else if transportOK {
+            emit("[DDC] Read reply malformed for VCP 0x\(String(vcpCode, radix: 16)): \(lastReply.map { String(format: "%02X", $0) }.joined(separator: " "))")
+        } else {
+            emit("[DDC] Read VCP 0x\(String(vcpCode, radix: 16)) got no answer from display \(displayID)")
         }
-
-        let maxValue     = (UInt16(reply[idx + 4]) << 8) | UInt16(reply[idx + 5])
-        let currentValue = (UInt16(reply[idx + 6]) << 8) | UInt16(reply[idx + 7])
-        emit("[DDC] Read VCP 0x\(String(vcpCode, radix: 16)): current=\(currentValue) max=\(maxValue) on display \(displayID)")
-        return (current: currentValue, max: maxValue)
+        return result
     }
 
     // MARK: - Service Discovery
 
-    /// Invalidates the cache (call on display reconfiguration).
+    /// Forces the next operation to rediscover DDC services.
     func invalidateCache() {
+        lock.lock(); defer { lock.unlock() }
         serviceCache.removeAll()
-        cacheBuilt = false
-        emit("[DDC] Service cache invalidated")
+        cacheGeneration = nil
     }
 
-    /// Resolves (or returns cached) IOAVService for a given displayID.
-    private func resolvedService(for displayID: CGDirectDisplayID) -> IOAVService? {
-        if !cacheBuilt { buildServiceCache() }
-        return serviceCache[displayID]
+    /// Runs `body` with this display's service. If it fails, rediscovers the
+    /// services once (the handle may have died across sleep or a reconnect)
+    /// and tries again.
+    private func withService(_ displayID: CGDirectDisplayID, _ body: (IOAVService) -> Bool) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let generation = DisplayTopology.generation
+        var fresh = false
+        if cacheGeneration != generation {
+            buildServiceCache(generation: generation)
+            fresh = true
+        }
+        if let service = serviceCache[displayID], body(service) { return true }
+        guard !fresh else {
+            if serviceCache[displayID] == nil { emit("[DDC] No DDC service for display \(displayID)") }
+            return false
+        }
+        emit("[DDC] Display \(displayID) did not respond; reconnecting to its DDC service")
+        buildServiceCache(generation: generation)
+        guard let service = serviceCache[displayID] else {
+            emit("[DDC] No DDC service for display \(displayID)")
+            return false
+        }
+        return body(service)
     }
 
-    /// Walks IORegistry for DCPAVServiceProxy entries and matches them to
-    /// display IDs using EDID vendor/product/serial numbers.
-    private func buildServiceCache() {
-        cacheBuilt = true
+    private struct DiscoveredService {
+        let service: IOAVService
+        let vendor: UInt32?
+        let product: UInt32?
+        let serial: UInt32?
+        let name: String
+    }
+
+    private func buildServiceCache(generation: Int) {
+        cacheGeneration = generation
         serviceCache.removeAll()
 
-        // Find all DCPAVServiceProxy entries in the IORegistry.
-        // This IOKit class is the Apple Silicon AV service host.
-        let matching = IOServiceMatching("DCPAVServiceProxy")
+        var discovered = discoverServices()
+        let externals = Self.externalDisplayIDs()
+        emit("[DDC] Discovered \(discovered.count) external DDC service(s) for \(externals.count) external display(s)")
+
+        // First pass: exact EDID match (vendor + product, plus serial when both report one).
+        var unmatched: [CGDirectDisplayID] = []
+        for displayID in externals {
+            let vendor = CGDisplayVendorNumber(displayID), product = CGDisplayModelNumber(displayID)
+            let serial = CGDisplaySerialNumber(displayID)
+            let candidates = discovered.indices.filter {
+                discovered[$0].vendor == vendor && discovered[$0].product == product
+            }
+            let best = candidates.first {
+                serial != 0 && discovered[$0].serial == serial
+            } ?? (candidates.count == 1 ? candidates.first : nil)
+            if let index = best {
+                let match = discovered.remove(at: index)
+                serviceCache[displayID] = match.service
+                emit("[DDC] Matched display \(displayID) → \(match.name) by EDID")
+            } else {
+                unmatched.append(displayID)
+            }
+        }
+        // Fallback: pair the rest in registry order (identical twin monitors, odd adapters).
+        for displayID in unmatched where !discovered.isEmpty {
+            let match = discovered.removeFirst()
+            serviceCache[displayID] = match.service
+            emit("[DDC] Matched display \(displayID) → \(match.name) by order")
+        }
+    }
+
+    /// Walks the IOService plane in tree order, pairing each framebuffer's
+    /// `DisplayAttributes` with the next external `DCPAVServiceProxy`.
+    private func discoverServices() -> [DiscoveredService] {
+        guard let root = Optional(IORegistryGetRootEntry(kIOMainPortDefault)), root != 0 else { return [] }
+        defer { IOObjectRelease(root) }
         var iterator: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else {
-            emit("[DDC] IOServiceGetMatchingServices(DCPAVServiceProxy) failed")
-            return
+        guard IORegistryEntryCreateIterator(root, kIOServicePlane, IOOptionBits(kIORegistryIterateRecursively), &iterator) == KERN_SUCCESS else {
+            emit("[DDC] Could not walk the IORegistry")
+            return []
         }
         defer { IOObjectRelease(iterator) }
 
-        var discoveredServices: [(service: IOAVService, location: String)] = []
+        var results: [DiscoveredService] = []
+        var pending: [String: Any]?
         var entry = IOIteratorNext(iterator)
         while entry != 0 {
             defer { IOObjectRelease(entry); entry = IOIteratorNext(iterator) }
-
-            // Create the IOAVService for this registry entry.
-            // IOAVServiceCreateWithService returns Unmanaged<IOAVService>? on Swift;
-            // takeRetainedValue() transfers ownership to us.
-            guard let avServiceUnmanaged = IOAVServiceCreateWithService(kCFAllocatorDefault, entry) else { continue }
-            let avService: IOAVService = avServiceUnmanaged.takeRetainedValue()
-
-            // Extract the IODisplayLocation property to use as a stable match key.
-            let location = ioProperty(entry, key: "IODisplayLocation") as? String ?? ""
-            discoveredServices.append((service: avService, location: location))
+            if let attributes = ioProperty(entry, key: "DisplayAttributes") as? [String: Any] {
+                pending = attributes["ProductAttributes"] as? [String: Any]
+                continue
+            }
+            guard IOObjectConformsTo(entry, "DCPAVServiceProxy") != 0,
+                  (ioProperty(entry, key: "Location") as? String) == "External",
+                  let unmanaged = IOAVServiceCreateWithService(kCFAllocatorDefault, entry) else { continue }
+            let attrs = pending
+            pending = nil
+            func number(_ key: String) -> UInt32? { (attrs?[key] as? NSNumber)?.uint32Value }
+            results.append(DiscoveredService(
+                service: unmanaged.takeRetainedValue(),
+                vendor: number("LegacyManufacturerID"), product: number("ProductID"),
+                serial: number("SerialNumber"), name: attrs?["ProductName"] as? String ?? "external display"))
         }
-
-        emit("[DDC] Discovered \(discoveredServices.count) DCPAVServiceProxy entries")
-
-        // Match each service to a CGDirectDisplayID.
-        // CoreGraphics exposes vendor/model/serial that we can compare against EDID.
-        var displayIDs = [CGDirectDisplayID](repeating: 0, count: 8)
-        var displayCount: UInt32 = 0
-        CGGetOnlineDisplayList(8, &displayIDs, &displayCount)
-
-        for i in 0..<Int(displayCount) {
-            let displayID = displayIDs[i]
-            guard CGDisplayIsBuiltin(displayID) == 0 else { continue }   // built-in has no DDC
-
-            // Try the first unmatched service (simple 1:1 on single-monitor setups).
-            // On multi-monitor setups, location-based matching is more reliable but
-            // requires IODisplayLocation from both CoreGraphics and IOKit —
-            // using index order as best-effort for now.
-            if discoveredServices.isEmpty { break }
-            let matched = discoveredServices.removeFirst()
-            serviceCache[displayID] = matched.service
-            emit("[DDC] Matched display \(displayID) → IOAVService (location: '\(matched.location)')")
-        }
+        return results
     }
 
     // MARK: - IORegistry helpers
