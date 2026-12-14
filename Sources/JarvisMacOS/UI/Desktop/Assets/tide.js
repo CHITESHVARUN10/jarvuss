@@ -1,0 +1,983 @@
+(() => {
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = tideEscape, icon = tideIcon;
+const app = $('#app'), view = $('#view'), shade = $('#shade'), sheetEl = $('#sheet');
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+tideIcons();
+
+/* ------------------------------------------------------------------ data */
+// Keys are the stored AccentTheme values; names and colours are Tide's.
+const ACCENTS = {
+  mint: ['Sea glass', '#94e9e1'], cobalt: ['Sky', '#96bdff'], violet: ['Lilac', '#ceb1ff'],
+  coral: ['Rose', '#f2aabb'], amber: ['Amber', '#f3c184'], silver: ['Silver', '#dbdfe8']
+};
+const ORBS = {
+  tide: ['Tide', 'Woven strands of blue and sea glass'],
+  liquid: ['Liquid', 'Polished, fluid chrome'],
+  halo: ['Halo', 'A dark core with orbital rings'],
+  aurora: ['Aurora', 'Soft layers of moving light'],
+  lattice: ['Lattice', 'A precise particle structure'],
+  prism: ['Prism', 'Faceted, reflective geometry']
+};
+const TITLES = {assistant: 'Assistant', voice: 'Voice & Speech', routines: 'Routines', activity: 'Activity', appearance: 'Appearance', settings: 'Settings'};
+const NAMES = {whisper: 'Whisper Turbo', apple: 'Apple Speech', moonshine: 'Moonshine v2 Medium', speedasr: 'SpeedASR v1', fluid: 'Fluid Speech Pro'};
+const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const S = {view: 'assistant', accent: 'mint', orb: 'tide', animate: true, scale: 1, glass: 90, contrast: 100, listening: false, scope: ''};
+let state, settingsTab = 'general', voiceTab = 'recognition', activityFilter = 'all', range = 'week';
+let searchControls = {kinds: [], dates: []};
+const text = (target, value) => { const node = typeof target === 'string' ? $(target) : target; if (node && node.textContent !== String(value)) node.textContent = value; };
+
+/* ------------------------------------------------------------------ bridge */
+let toastTimer;
+function toast(message) {
+  const node = $('#toast'); clearTimeout(toastTimer);
+  node.textContent = message; node.hidden = false;
+  toastTimer = setTimeout(() => { node.hidden = true; }, 2500);
+}
+async function act(action, payload = {}) {
+  try { return await native(action, payload); }
+  catch (error) { toast(error.message || String(error)); }
+}
+const pref = (key, value) => act('setting', {key, value});
+async function copyText(value) {
+  if (value && await act('copy', {text: value})) toast('Copied to clipboard');
+}
+
+/* ------------------------------------------------------------------ orbs */
+Orb.main = Orb.add($('#orbMain'), S.orb);
+Orb.preview = Orb.add($('#orbPreview'), S.orb);
+const voicePrint = Orb.add($('#voiceprint'), 'lattice');
+
+/* ------------------------------------------------------------------ appearance */
+function applyLook() {
+  const [, hex] = ACCENTS[S.accent] ?? ACCENTS.mint;
+  const rgb = hexRgb(hex);
+  applyTideMaterial({hex, rgb: rgb.join(', '), glass: S.glass / 100, contrast: S.contrast / 100, scale: S.scale});
+  Orb.accent = rgb; Orb.cfg.animate = S.animate;
+  app.classList.toggle('motion', S.animate);
+  $$('#accents button').forEach(b => {
+    const on = b.dataset.a === S.accent;
+    b.setAttribute('aria-checked', on); b.innerHTML = on ? icon('check') : '';
+  });
+  $$('#orbGrid button').forEach(b => b.setAttribute('aria-checked', b.dataset.o === S.orb));
+  $('#sizeSelect').value = String(S.scale);
+  text('#orbName', ORBS[S.orb][0]); text('#orbDesc', ORBS[S.orb][1]);
+  $('#glassSlider').value = S.glass; text('#glassVal', S.glass + '%');
+  $('#contrastSlider').value = S.contrast; text('#contrastVal', S.contrast + '%');
+  $('#animateOrb').setAttribute('aria-checked', S.animate);
+  Orb.setStyle(Orb.main, S.orb); Orb.setStyle(Orb.preview, S.orb);
+  Orb.redrawStatic(); Orb.wake();
+}
+function setAppearance(appearance) {
+  const preset = Object.keys(ACCENTS).find(key => ACCENTS[key][1] === String(appearance.hex).toLowerCase());
+  Object.assign(S, {accent: preset ?? 'mint', orb: ORBS[appearance.orb] ? appearance.orb : 'tide', animate: appearance.motion,
+    scale: Number(appearance.scale), glass: Math.round(appearance.glass * 100), contrast: Math.round(appearance.contrast * 100)});
+  applyLook();
+}
+async function changeAppearance(key, value) {
+  const result = await act('appearance', {key, value: typeof value === 'boolean' ? value : String(value)});
+  if (result) setAppearance(result);
+}
+$('#accents').innerHTML = Object.entries(ACCENTS).map(([key, [name, hex]]) =>
+  `<button role="radio" data-a="${key}" aria-label="${name}" title="${name}" aria-checked="false" style="background:${hex}"></button>`).join('');
+$('#accents').onclick = event => { const b = event.target.closest('[data-a]'); if (b) changeAppearance('accent', b.dataset.a); };
+$('#orbGrid').innerHTML = Object.entries(ORBS).map(([key, [name]]) =>
+  `<button role="radio" data-o="${key}" aria-checked="false"><canvas width="168" height="168" aria-hidden="true"></canvas>${name}</button>`).join('');
+$$('#orbGrid button').forEach(button => {
+  Orb.add($('canvas', button), button.dataset.o);
+  button.onclick = () => changeAppearance('orb', button.dataset.o);
+});
+$('#sizeSelect').onchange = event => changeAppearance('scale', event.target.value);
+for (const [selector, key] of [['#glassSlider', 'glass'], ['#contrastSlider', 'contrast']]) {
+  $(selector).oninput = event => { S[key] = Number(event.target.value); applyLook(); };
+  $(selector).onchange = event => changeAppearance(key, event.target.value);
+}
+$('#animateOrb').onclick = () => changeAppearance('motion', !S.animate);
+$('#resetLook').onclick = async () => {
+  const result = await act('resetAppearance');
+  if (result) { setAppearance(result); toast('Appearance restored'); }
+};
+
+/* ------------------------------------------------------------------ window and navigation */
+$$('[data-window]').forEach(button => button.onclick = () => act('window', {operation: button.dataset.window}));
+$$('[data-native]').forEach(button => button.onclick = () => act(button.dataset.native));
+function sidebar(open) {
+  const narrow = app.clientWidth <= 670;
+  app.classList.toggle('open', narrow && open);
+  $('#scrim').hidden = !(narrow && open);
+  $('main').inert = narrow && open;
+  if (!narrow) app.classList.toggle('compact', !open);
+}
+function layout() {
+  if (app.clientWidth > 670 && app.classList.contains('open')) sidebar(true);
+  if (app.clientWidth <= 670) app.classList.remove('compact');
+}
+new ResizeObserver(layout).observe(app);
+
+function navigate(section, tab, notify = true) {
+  if (!Object.hasOwn(TITLES, section)) return;
+  const entering = S.view !== section;
+  S.view = section;
+  if (section === 'settings') {
+    const next = ['general', 'setup', 'about'].includes(tab) ? tab : settingsTab;
+    if (entering || settingsTab !== next) closeSub();
+    settingsTab = next;
+    press($('#settingsSeg'), 'tab', next);
+    for (const key of ['general', 'setup', 'about']) $('#set-' + key).hidden = key !== next;
+  }
+  if (section === 'voice') {
+    voiceTab = ['recognition', 'dictation'].includes(tab) ? tab : voiceTab;
+    press($('#voiceSeg'), 'tab', voiceTab);
+    for (const key of ['recognition', 'dictation']) $('#voice-' + key).hidden = key !== voiceTab;
+  }
+  for (const node of $$('.view')) node.hidden = node.id !== 'view-' + section;
+  $$('nav [data-view]').forEach(button => button.dataset.view === section ? button.setAttribute('aria-current', 'page') : button.removeAttribute('aria-current'));
+  text('#viewTitle', TITLES[section]);
+  if (entering) view.scrollTop = 0;
+  if (app.classList.contains('open')) sidebar(false);
+  if (section === 'activity' && entering && activityFilter === 'stats') renderActivity();
+  if (notify) act('navigate', {section, tab: section === 'voice' ? voiceTab : section === 'settings' ? settingsTab : ''});
+  Orb.redrawStatic(); Orb.wake();
+}
+function press(segment, attribute, value) {
+  $$('button', segment).forEach(button => button.setAttribute('aria-pressed', button.dataset[attribute] === String(value)));
+}
+function segment(selector, attribute, change) {
+  const root = $(selector);
+  root.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button || !root.contains(button) || button.disabled) return;
+    press(root, attribute, button.dataset[attribute]); change(button.dataset[attribute]);
+  });
+}
+document.addEventListener('click', event => {
+  const target = event.target.closest('[data-view]');
+  if (target && !target.closest('#sheet')) navigate(target.dataset.view);
+});
+segment('#voiceSeg', 'tab', tab => navigate('voice', tab));
+segment('#settingsSeg', 'tab', tab => navigate('settings', tab));
+
+/* ------------------------------------------------------------------ assistant */
+function renderMeter(level) {
+  Orb.cfg.level = level;
+  $('#orbBtn').style.setProperty('--level', S.listening ? Math.max(0, Math.min(1, level)).toFixed(3) : 0);
+}
+function renderAssistant(a) {
+  S.listening = a.live;
+  Orb.main.listening = a.live;
+  Orb.main.state = a.working ? 'thinking' : 'idle';
+  Orb.wake();
+  $('#live').setAttribute('aria-checked', a.live);
+  app.classList.toggle('listening', a.live);
+  const standby = !a.live && !a.mic && !a.working && a.title === 'Ready for a command';
+  text('#presTitle', standby ? 'Ready when you are' : a.live && a.handsFree && !a.working ? 'Listening for “Jarvis”' : a.title);
+  text('#presSub', standby && !a.error ? '' : a.subtitle);
+  $('#engDot').className = 'dot' + (a.live ? ' live' : a.mic ? ' live' : '');
+  text('#engStatus', a.live ? 'Live · ' + (NAMES[a.liveEngine] ?? a.liveEngine) : a.mic ? 'Microphone on' : 'On device');
+  if (!a.mic) renderMeter(0);
+  if (currentDialog === 'controls') syncControls();
+}
+$('#live').onclick = () => act('live', {enabled: !S.listening});
+
+const input = $('#cmdInput'), stream = $('#stream');
+function syncMic() {
+  const send = input.value.trim().length > 0;
+  $('#speak').innerHTML = icon(send ? 'up' : 'mic');
+  $('#speak').setAttribute('aria-label', send ? 'Run command' : 'Run a voice command');
+  $('#speak').title = $('#speak').getAttribute('aria-label');
+}
+input.oninput = syncMic;
+$('#ask').onsubmit = event => {
+  event.preventDefault();
+  const value = input.value.trim();
+  if (!value) { act('record', {mode: 'command'}); return; }
+  runCommand(value);
+  input.value = ''; syncMic();
+};
+// Recording keeps focus in the composer, so a dictation pastes into it.
+for (const button of [$('#speak'), $('#orbBtn'), ...$$('[data-record]')]) button.addEventListener('mousedown', event => event.preventDefault());
+$$('[data-record]').forEach(button => button.onclick = () => act('record', {mode: button.dataset.record}));
+$('#orbBtn').onclick = () => act('record', {mode: 'command'});
+
+const now = () => new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+const pendingTurns = new Map();
+function setSession(on) {
+  $('#home').classList.toggle('session', on);
+  $('#hero').hidden = on; $('#recentSection').hidden = on; stream.hidden = !on;
+}
+function addTurn(command, source) {
+  setSession(true);
+  const turn = document.createElement('div'); turn.className = 'turn'; turn.style.display = 'contents';
+  turn.innerHTML = `<div class="me">${esc(command)}<small>${esc(source)} · ${now()}</small></div>
+    <div class="reply"><div class="steps"><div class="step"><span class="busy"></span>Understanding…</div></div></div>`;
+  stream.append(turn);
+  while (stream.children.length > 50) {
+    pendingTurns.delete(stream.firstElementChild.dataset.requestId);
+    stream.firstElementChild.remove();
+  }
+  stream.scrollTop = stream.scrollHeight;
+  return turn;
+}
+function dropTurn(turn) {
+  turn.remove();
+  if (!stream.children.length) setSession(false);
+}
+function commandResult(result) {
+  const turn = pendingTurns.get(result.id) ?? addTurn(result.command, 'Command');
+  pendingTurns.delete(result.id);
+  const body = $('.reply', turn);
+  const success = result.outcome === 'success';
+  const badge = success ? 'Handled' : result.outcome === 'cancelled' ? 'Cancelled' : 'Needs attention';
+  body.innerHTML = `<div class="reply-text">${esc(result.message)}</div>
+    ${result.steps.length ? `<div class="steps">${result.steps.map(step => `<div class="step ${success ? 'done' : 'fail'}">${icon(success ? 'check' : 'close')}<span>${esc(step)}</span></div>`).join('')}</div>` : ''}
+    <div class="reply-meta"><span class="pill ${success ? '' : result.outcome === 'cancelled' ? 'warn' : 'bad'}">${badge}</span><span>${Number(result.ms)} ms</span>
+      <span class="acts">${result.steps.some(step => step.startsWith('File search:')) ? `<button class="mini" data-files>${icon('search')}Show results</button>` : ''}<button class="mini" data-correct>${icon('edit')}Correct</button></span></div>
+    <form class="correct" hidden><input class="field" placeholder="What should Jarvis have done?" maxlength="4096" required aria-label="Correction"><button class="cta">Save</button></form>`;
+  const form = $('.correct', body);
+  $('[data-correct]', body).onclick = () => { form.hidden = !form.hidden; if (!form.hidden) $('input', form).focus(); };
+  $('[data-files]', body)?.addEventListener('click', () => openSpot());
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const intended = $('input', form).value.trim();
+    if (intended && await act('correction', {requestID: result.id ?? '', heard: result.command, intended})) {
+      form.hidden = true; toast('Correction saved on this Mac');
+    }
+  };
+  stream.scrollTop = stream.scrollHeight;
+}
+async function runCommand(command, source = 'Typed') {
+  const clean = command.trim();
+  if (!clean) return;
+  const id = crypto.randomUUID().toUpperCase();
+  const turn = addTurn(clean, source);
+  turn.dataset.requestId = id;
+  pendingTurns.set(id, turn);
+  const status = await act('command', {text: clean, id});
+  if (status === 'recovery') {
+    commandResult({id, command: clean, outcome: 'success', message: 'Display recovery started.', steps: [], ms: 0});
+  } else if (status !== 'queued') {
+    pendingTurns.delete(id); dropTurn(turn);
+  } else {
+    setTimeout(() => {
+      if (pendingTurns.has(id) && turn.isConnected) text($('.reply', turn), 'Waiting for a command result…');
+    }, 60000);
+  }
+}
+$('#newSession').onclick = async () => {
+  await act('newSession'); pendingTurns.clear(); stream.replaceChildren(); setSession(false);
+  navigate('assistant'); input.value = ''; syncMic(); input.focus();
+};
+
+function tileFor(value) {
+  const t = String(value).toLowerCase();
+  if (/✗|fail|error|couldn|can.t/.test(t)) return ['pink', 'close'];
+  if (/dictat|transcri/.test(t)) return ['violet', 'mic'];
+  if (/play|music|spotify|song|playlist/.test(t)) return ['pink', 'music'];
+  if (/open|folder|file|download|project|finder/.test(t)) return ['', 'folder'];
+  if (/volume|bright|display|wi-?fi|battery|time/.test(t)) return ['teal', 'wave'];
+  if (/✓|done|success/.test(t)) return ['green', 'check'];
+  return ['orange', 'bolt'];
+}
+const tile = value => { const [color, glyph] = tileFor(value); return `<span class="tile ${color}">${icon(glyph)}</span>`; };
+function renderRecent(recent) {
+  $('#recent').innerHTML = recent.length ? recent.slice(0, 4).map(command =>
+    `<button class="event" data-run="${esc(command)}">${tile(command)}<span class="title">${esc(command)}</span><span class="time">Run again</span>${icon('next', 'go')}</button>`).join('')
+    : '<p class="empty">Commands you run appear here.</p>';
+}
+$('#recent').onclick = event => {
+  const button = event.target.closest('[data-run]');
+  if (button) runCommand(button.dataset.run, 'Recent');
+};
+
+let answerTimer;
+function answer(values) {
+  const node = $('#answer');
+  node.innerHTML = tideAnswer(values);
+  node.classList.add('show'); clearTimeout(answerTimer);
+  answerTimer = setTimeout(() => node.classList.remove('show'), Number(values.duration) || 6000);
+}
+$('#answer').onclick = event => { if (event.target.closest('[data-hud="close"]')) $('#answer').classList.remove('show'); };
+
+/* ------------------------------------------------------------------ dialogs */
+let currentDialog = '', lastFocus;
+function dialog(id, title, body, {pop = false, wide = false} = {}) {
+  if (shade.hidden) lastFocus = document.activeElement;
+  delete shade.dataset.kind;
+  currentDialog = id; shade.hidden = false; shade.classList.toggle('pop', pop);
+  sheetEl.classList.toggle('wide', wide);
+  sheetEl.removeAttribute('aria-label'); sheetEl.setAttribute('aria-labelledby', 'sheetTitle');
+  $('aside').inert = $('main').inert = true;
+  sheetEl.innerHTML = `<div class="rowhead"><h2 id="sheetTitle">${esc(title)}</h2><button class="icon" data-close aria-label="Close">${icon('close')}</button></div>${body}`;
+  tideIcons(sheetEl);
+  if (state) renderPreferences(state.preferences);
+  sheetEl.scrollTop = 0;
+  ($('[autofocus]', sheetEl) || sheetEl).focus({preventScroll: true});
+}
+function closeSheet() {
+  if (shade.hidden) return;
+  if (shade.dataset.kind === 'files') { closeSpot(); return; }
+  shade.hidden = true; sheetEl.replaceChildren(); currentDialog = '';
+  $('aside').inert = $('main').inert = false;
+  if (lastFocus?.isConnected) lastFocus.focus({preventScroll: true});
+}
+shade.addEventListener('mousedown', event => { if (event.target === shade) closeSheet(); });
+sheetEl.addEventListener('click', event => { if (event.target.closest('[data-close]')) closeSheet(); });
+
+const line = (title, help, control) => `<div class="line"><div>${esc(title)}${help ? `<small>${esc(help)}</small>` : ''}</div>${control}</div>`;
+const section = (title, rows) => `<section class="section"><h3>${esc(title)}</h3><div class="group">${rows.join('')}</div></section>`;
+const switchFor = (key, label) => `<button role="switch" data-pref="${key}" aria-label="${esc(label)}" aria-checked="false"><span class="toggle"></span></button>`;
+const nativeButton = (label, action, payload = {}, style = 'plain') => `<button class="${style}" data-action="${action}" data-args="${esc(JSON.stringify(payload))}">${esc(label)}</button>`;
+document.addEventListener('click', event => {
+  const button = event.target.closest('[data-action]');
+  if (button) act(button.dataset.action, JSON.parse(button.dataset.args));
+});
+
+function folderOptions(selected) {
+  const options = [{name: 'All locations', path: ''}, ...(state?.folders ?? [])];
+  return options.map(({name, path}) => `<option value="${esc(path)}" ${path === selected ? 'selected' : ''}>${esc(name)}</option>`).join('');
+}
+function controls() {
+  dialog('controls', 'Quick controls', `
+    ${line('Output volume', '', `<span class="range"><input type="range" min="0" max="100" data-volume aria-label="Output volume"><span data-volume-label>—</span></span>`)}
+    ${line('Verify commands', '', switchFor('verifyAction', 'Verify commands'))}
+    ${line('Spoken replies', '', switchFor('spoken', 'Spoken replies'))}
+    ${line('Hands-free', 'Listen for “Jarvis” while live listening is on.', `<select id="handsFree" aria-label="Hands-free mode"><option value="off">On demand</option><option value="on">Always on</option></select>`)}
+    ${line('Live speech', '', `<select data-pref="engine" aria-label="Live speech model">${$('#liveModel').innerHTML}</select>`)}
+    ${line('Workspace folder', '', `<select class="folder-select" aria-label="Workspace folder">${folderOptions(S.scope)}</select>`)}
+    <div class="row-actions"><button class="plain" data-goto="voice">Manage voice profile</button><button class="plain" data-sheet="behavior">Assistant behavior</button></div>`, {pop: true});
+  $('#handsFree').onchange = event => act('handsFree', {enabled: event.target.value === 'on'});
+  syncControls();
+}
+function syncControls() {
+  if (!state) return;
+  const a = state.assistant, select = $('#handsFree');
+  if (select) { select.value = a.handsFree ? 'on' : 'off'; select.disabled = !a.live || (!a.canUseVoiceMode && !a.handsFree); }
+  renderVolume(state.volume);
+}
+$('#quickControls').onclick = controls;
+sheetEl.addEventListener('click', event => {
+  const target = event.target.closest('[data-goto]');
+  if (target) { closeSheet(); navigate(target.dataset.goto, 'recognition'); }
+});
+function modelsMenu() {
+  const current = state?.preferences.shortcutEngine;
+  dialog('models', 'Shortcut speech', $$('#shortcutModel option').map(option =>
+    `<button class="option" data-model="${esc(option.value)}" ${option.disabled ? 'disabled' : ''}><span class="grow">${esc(option.textContent)}</span>${option.value === current ? icon('check') : ''}</button>`).join('') +
+    '<p class="note">Used for ⇧⌘A and ⇧⌘D. Change live listening separately in Voice &amp; Speech.</p>');
+}
+sheetEl.addEventListener('click', event => {
+  const target = event.target.closest('[data-model]');
+  if (target && !target.disabled) { pref('shortcutEngine', target.dataset.model); closeSheet(); }
+});
+document.addEventListener('click', event => {
+  const target = event.target.closest('[data-act]');
+  if (!target) return;
+  if (target.dataset.act === 'sidebar') sidebar(getComputedStyle($('aside')).display === 'none');
+  if (target.dataset.act === 'models') modelsMenu();
+  if (target.dataset.act === 'find') openSpot();
+});
+function behaviorSheet() {
+  if (!state) return;
+  dialog('behavior', 'Assistant behavior', `<div class="group">
+    ${line('Spoken replies', 'Read confirmations aloud.', switchFor('spoken', 'Spoken replies'))}
+    ${line('Hands-free mode', 'Listen for the wake word while live listening is on.', switchFor('handsFree', 'Hands-free mode'))}
+    ${line('Follow-up window', 'Seconds to keep listening after each command.', '<span class="unit"><input class="field num" type="number" min="1" max="10" data-pref="timeout" aria-label="Follow-up window">sec</span>')}
+    ${line('More controls', 'Session memory and assistant details.', nativeButton('Open', 'settingsDetails', {group: 'behavior'}))}
+  </div><p class="note">These settings are stored on this Mac.</p>`);
+}
+document.addEventListener('click', event => { if (event.target.closest('[data-sheet="behavior"]')) behaviorSheet(); });
+
+/* ------------------------------------------------------------------ preferences */
+document.addEventListener('click', event => {
+  const control = event.target.closest('button[role="switch"][data-pref]');
+  if (!control || control.disabled) return;
+  const key = control.dataset.pref, value = control.getAttribute('aria-checked') !== 'true';
+  $$(`[data-pref="${key}"][role="switch"]`).forEach(peer => peer.setAttribute('aria-checked', value));
+  pref(key, value);
+});
+document.addEventListener('change', event => {
+  const control = event.target;
+  if (control.classList.contains('folder-select')) {
+    S.scope = control.value;
+    $$('.folder-select').forEach(peer => { if (peer !== control) peer.value = S.scope; });
+    return;
+  }
+  if (!control.matches('select[data-pref], input[data-pref]')) return;
+  const key = control.dataset.pref;
+  if (!control.checkValidity() || (control.type === 'number' && control.value === '')) {
+    if (state) control.value = state.preferences[key]; return;
+  }
+  $$(`[data-pref="${key}"]`).forEach(peer => { if (peer !== control && peer.tagName === control.tagName) peer.value = control.value; });
+  pref(key, control.value);
+});
+function renderPreferences(preferences) {
+  $$('[data-pref]').forEach(control => {
+    const value = preferences[control.dataset.pref];
+    if (value === undefined) return;
+    if (control.getAttribute('role') === 'switch') control.setAttribute('aria-checked', value === true);
+    else if (control !== document.activeElement) control.value = value;
+  });
+  for (const id of ['#engShortcut', '#buildSpeech']) text(id, NAMES[preferences.shortcutEngine] ?? preferences.shortcutEngine);
+  text('#engIntent', preferences.rust ? 'T5 Small on Rust' : 'System routing');
+}
+function renderVolume(volume) {
+  $$('[data-volume]').forEach(slider => {
+    slider.disabled = !volume.writable;
+    if (document.activeElement !== slider) slider.value = volume.level ?? 0;
+    const label = slider.parentElement.querySelector('[data-volume-label]');
+    if (label && document.activeElement !== slider) text(label, volume.level === null ? '—' : volume.level + '%');
+  });
+}
+document.addEventListener('input', event => {
+  if (!event.target.matches('[data-volume]')) return;
+  text(event.target.parentElement.querySelector('[data-volume-label]'), event.target.value + '%');
+});
+document.addEventListener('change', event => {
+  if (event.target.matches('[data-volume]')) act('volume', {level: Number(event.target.value)});
+});
+function renderFolders() {
+  const options = [{path: ''}, ...state.folders];
+  if (!options.some(folder => folder.path === S.scope)) S.scope = '';
+  $$('.folder-select').forEach(select => { if (select !== document.activeElement) select.innerHTML = folderOptions(S.scope); });
+}
+
+/* ------------------------------------------------------------------ voice */
+function renderVoice(voice) {
+  const active = voice.phase === 'active' || voice.phase === 'preparing';
+  voicePrint.listening = voice.phase === 'active';
+  Orb.wake();
+  text('#profileBadge', voice.ready ? 'Profile ready' : 'No profile yet');
+  $('#profileBadge').classList.toggle('ok', voice.ready);
+  $('#enrollFlow').hidden = !active;
+  $('#enrollStart').hidden = active || voice.ready;
+  $('#enrollStart').disabled = voice.resetting;
+  text('#enrollStart', voice.phase === 'paused' ? 'Resume enrollment' : 'Start enrollment');
+  $('#enrollRetrain').disabled = active || !voice.ready || voice.resetting;
+  $('#enrollClear').disabled = active || (!voice.ready && !voice.count) || voice.resetting;
+  text('#enrollBlurb', voice.ready ? 'Jarvis recognises your voice. Retrain if your setup or microphone changes.' :
+    `Read ${voice.phrases} short phrases, ${voice.repetitions === 3 ? 'three' : voice.repetitions} times each. It takes about four minutes and the profile never leaves this Mac.`);
+  text('#enrollStep', `Phrase ${Math.min(voice.index + 1, voice.phrases)} of ${voice.phrases}`);
+  text('#enrollPhrase', voice.phrase ? `“${voice.phrase}”` : '');
+  text('#enrollHint', voice.notice || 'Read the phrase aloud.');
+  const total = voice.phrases * voice.repetitions;
+  $('#enrollBar').setAttribute('aria-valuemax', total);
+  $('#enrollBar').setAttribute('aria-valuenow', voice.count);
+  $('#enrollBar > i').style.width = (total ? Math.min(100, 100 * voice.count / total) : 0) + '%';
+  $$('#enrollSamples i').forEach((sample, i) => sample.classList.toggle('on', i < voice.matches));
+  $('#enrollRec').hidden = !voice.awaiting;
+  $('#simSlider').disabled = !voice.ready;
+  controlValue('simSlider', voice.threshold); updateThreshold();
+}
+for (const [selector, operation] of [['#enrollStart', 'start'], ['#enrollPause', 'pause'], ['#enrollRetrain', 'retrain'], ['#enrollClear', 'clear']]) {
+  $(selector).onclick = () => act('enrollment', {operation});
+}
+$('#enrollRec').onclick = () => act('nextPhrase');
+function updateThreshold() { text('#simVal', Number($('#simSlider').value).toFixed(2)); }
+$('#simSlider').oninput = updateThreshold;
+$('#simSlider').onchange = event => pref('threshold', event.target.value);
+
+let dictation = {formatted: '', original: ''}, showOriginal = false;
+function renderDictation() {
+  if (!dictation.original) showOriginal = false;
+  const value = showOriginal ? dictation.original : dictation.formatted;
+  $('#dictToggle').hidden = !dictation.original;
+  text('#dictToggle', showOriginal ? 'View formatted' : 'View original');
+  text('#dictText', value || 'Your last dictation will appear here.');
+  $('#dictText').classList.toggle('original', showOriginal);
+  const words = value ? value.trim().split(/\s+/).length : 0;
+  text('#dictWords', words ? `${words} word${words === 1 ? '' : 's'}${showOriginal ? ' · original' : ''}` : 'No dictation yet');
+  $('#copyDict').disabled = !value;
+}
+$('#dictToggle').onclick = () => { showOriginal = !showOriginal; renderDictation(); };
+$('#copyDict').onclick = () => copyText(showOriginal ? dictation.original : dictation.formatted);
+$('#formatForm').onsubmit = async event => {
+  event.preventDefault();
+  const value = $('#formatInput').value.trim();
+  if (!value) return;
+  const result = await act('formatText', {text: value});
+  if (typeof result !== 'string') return;
+  text('#formatOut', result); $('#formatOut').hidden = false;
+};
+
+/* ------------------------------------------------------------------ routines */
+let routines = [], actionTypes = [];
+const actionType = id => actionTypes.find(type => type.type === id);
+function actionIcon(type) {
+  if (type.includes('website')) return 'globe';
+  if (type.includes('app')) return 'app';
+  if (type.includes('folder')) return 'folder';
+  if (type.includes('file')) return 'doc';
+  if (type.startsWith('play_')) return 'music';
+  return 'bolt';
+}
+function renderRoutines() {
+  $('#routineList').innerHTML = routines.length ? routines.map(r => {
+    const steps = r.actions.map(a => a.target || actionType(a.type)?.title || a.type).join('  →  ');
+    return `<div class="routine ${r.enabled ? '' : 'off'}" data-id="${esc(r.id)}">
+      <button class="open" data-r="edit"><span class="tile orange">${icon(actionIcon(r.actions[0]?.type ?? ''))}</span><div>${esc(r.trigger)}<small>${esc(steps)}${r.offPhrase ? ` · off: “${esc(r.offPhrase)}”` : ''}</small></div></button>
+      <button class="icon" data-r="run" ${r.enabled ? '' : 'disabled'} aria-label="Run ${esc(r.trigger)}" title="Run now">${icon('play')}</button>
+      <button role="switch" data-r="toggle" aria-checked="${r.enabled}" aria-label="Enable ${esc(r.trigger)}"><span class="toggle"></span></button>
+    </div>`;
+  }).join('') : '<p class="empty" style="border:0">No routines yet. Create one to open apps, folders and music with a single phrase.</p>';
+}
+$('#routineList').onclick = event => {
+  const button = event.target.closest('[data-r]');
+  if (!button) return;
+  const routine = routines.find(r => r.id === button.closest('.routine').dataset.id);
+  if (!routine) return;
+  if (button.dataset.r === 'edit') openRoutine(routine);
+  if (button.dataset.r === 'run') { navigate('assistant'); act('runRoutine', {id: routine.id}); }
+  if (button.dataset.r === 'toggle') act('toggleRoutine', {id: routine.id, enabled: !routine.enabled});
+};
+$('#newRoutine').onclick = () => openRoutine(null);
+function openRoutine(routine) {
+  const actions = routine ? routine.actions.map(action => ({...action})) : [{type: 'command', target: '', requires: false}];
+  dialog('routine', routine ? 'Edit routine' : 'New routine', `
+    <label>When I say<input autofocus class="field" id="rtTrig" maxlength="256" value="${esc(routine?.trigger ?? '')}" placeholder="Focus time"></label>
+    <label>Off phrase (optional)<input class="field" id="rtOff" maxlength="256" value="${esc(routine?.offPhrase ?? '')}" placeholder="End focus"></label>
+    <div class="rowhead" style="margin:14px 0 0"><span style="color:var(--dim)">Steps, in order</span><button class="plain" id="rtAdd">${icon('plus')}Add step</button></div>
+    <div class="steps-editor" id="rtRows"></div>
+    <label class="check"><input type="checkbox" id="rtStrict" ${actions.length > 1 && actions.slice(1).every(a => a.requires) ? 'checked' : ''}>Stop if a step fails</label>
+    <div class="row-actions">${routine ? `<button class="plain danger" id="rtDelete">${icon('trash')}Delete</button><button class="plain" id="rtRun">${icon('play')}Run</button>` : ''}<span class="grow"></span><button class="plain" data-close>Cancel</button><button class="cta" id="rtSave">Save</button></div>`, {wide: true});
+  function drawRows() {
+    $('#rtRows').innerHTML = actions.map((a, i) => {
+      const type = actionType(a.type);
+      return `<div class="step-row"><span class="n">${i + 1}</span><select aria-label="Step ${i + 1}">${actionTypes.filter(t => t.selectable || t.type === a.type).map(t =>
+        `<option value="${esc(t.type)}" ${t.type === a.type ? 'selected' : ''}>${esc(t.title)}</option>`).join('')}</select>
+        <input class="field" maxlength="4096" aria-label="Target ${i + 1}" placeholder="${esc(type?.placeholder ?? '')}" value="${esc(a.target)}" ${type?.requiresValue ? '' : 'disabled'}>
+        <button class="icon" aria-label="Remove step ${i + 1}" ${actions.length === 1 ? 'disabled' : ''}>${icon('close')}</button></div>`;
+    }).join('');
+    $$('#rtRows .step-row').forEach((row, i) => {
+      $('select', row).onchange = ({target}) => { actions[i].type = target.value; actions[i].target = ''; drawRows(); $$('#rtRows select')[i].focus(); };
+      $('input', row).oninput = ({target}) => { actions[i].target = target.value; };
+      $('button', row).onclick = () => { actions.splice(i, 1); drawRows(); };
+    });
+    $('#rtAdd').disabled = actions.length >= 100;
+  }
+  $('#rtStrict').onchange = ({target}) => actions.forEach((action, index) => { action.requires = index > 0 && target.checked; });
+  $('#rtAdd').onclick = () => { actions.push({type: 'command', target: '', requires: $('#rtStrict').checked}); drawRows(); };
+  $('#rtSave').onclick = async () => {
+    const saved = await act('saveRoutine', {id: routine?.id ?? '', trigger: $('#rtTrig').value.trim(), off: $('#rtOff').value.trim(), actions});
+    if (saved === true) closeSheet();
+  };
+  if (routine) {
+    $('#rtDelete').onclick = async () => {
+      if (await act('deleteRoutine', {id: routine.id}) !== true) return;
+      await new Promise(resolve => setTimeout(resolve, 150));
+      if (!routines.some(r => r.id === routine.id)) closeSheet();
+    };
+    $('#rtRun').onclick = () => { closeSheet(); navigate('assistant'); act('runRoutine', {id: routine.id}); };
+  }
+  drawRows();
+}
+
+/* ------------------------------------------------------------------ activity */
+segment('#activitySeg', 'f', filter => {
+  activityFilter = filter;
+  $('#activityLog').hidden = filter === 'stats';
+  $('#activityStats').hidden = filter !== 'stats';
+  if (filter === 'stats') renderActivity(); else renderLog();
+});
+segment('#rangeSeg', 'range', value => { range = value; renderActivity(); });
+function renderLog() {
+  if (!state) return;
+  const entries = state.history.filter(entry => activityFilter === 'all' ||
+    (activityFilter === 'dictation') === /dictat/i.test(entry));
+  text('#logCount', state.logCount ? `${state.logCount} entries this session` : '');
+  $('#logList').innerHTML = entries.length
+    ? entries.map(entry => `<div class="event">${tile(entry)}<span class="title">${esc(entry.trim())}</span></div>`).join('')
+    : '<p class="empty">No activity yet.</p>';
+}
+let activityGeneration = 0;
+async function renderActivity() {
+  const generation = ++activityGeneration, target = $('#usage');
+  const result = await act('activity', {range});
+  if (!result || generation !== activityGeneration || S.view !== 'activity' || activityFilter !== 'stats') return;
+  const {values: v, bars} = result, monthly = range === 'year' || range === 'lifetime';
+  const metric = (label, key) => `<div><dt>${label}</dt><dd>${esc(v[key])}</dd></div>`;
+  const unit = monthly ? 3600 : 60, suffix = monthly ? 'h' : 'm';
+  const peak = Math.max(2, Math.ceil(Math.max(0, ...bars.map(b => b.seconds)) / unit / 2) * 2);
+  const ticks = [peak, peak / 2, 0].map(x => `<span>${x}${suffix}</span>`).join('');
+  const columns = bars.map(b => {
+    const label = monthly ? new Date(b.date + '-01T12:00:00').toLocaleString('en-GB', {month: 'short'}) : b.date.split('-').reverse().join('/');
+    const info = `${monthly ? b.date : label} · ${b.speak} · ${b.sess} sessions · ${b.words} words`;
+    return `<button class="bar" aria-label="${esc(info)}" title="${esc(info)}"><i style="height:${Math.min(100, 100 * b.seconds / (unit * peak))}%"></i><span>${esc(label)}</span></button>`;
+  }).join('');
+  target.innerHTML = `<div class="group chart">
+      <dl class="summary">${metric('Time spoken', 'kpiTime')}${metric('Sessions', 'kpiSessions')}${metric('Commands', 'kpiCommands')}${metric('Success rate', 'kpiSuccess')}</dl>
+      ${bars.length ? `<div class="graph" role="group" aria-label="Time spoken per ${monthly ? 'month' : 'day'}"><div class="ticks">${ticks}</div><div class="bars">${columns}</div></div>` : '<p class="note">No usage recorded for this period.</p>'}
+      <div class="bar-info">${monthly ? 'Hours spoken per month' : 'Minutes spoken per day'}</div>
+    </div>
+    <dl class="group counts">
+      ${metric('Words dictated (est.)', 'statWords')}${metric('Time saved', 'statSaved')}${metric('Copies', 'statCopies')}${metric('Failed commands', 'statFailed')}${metric('Prompt tokens (est.)', 'statPromptTokens')}${metric('Reply tokens (est.)', 'statCompletionTokens')}
+    </dl><p class="note">Time saved compares speaking with typing at 40 words per minute.</p>`;
+  const detail = $('.bar-info', target), caption = detail.textContent;
+  $$('.bar', target).forEach(bar => {
+    bar.onfocus = bar.onmouseenter = bar.onclick = () => { detail.textContent = bar.title; };
+    bar.onblur = bar.onmouseleave = () => { detail.textContent = caption; };
+  });
+}
+
+/* ------------------------------------------------------------------ panel preview */
+const SAMPLE = {
+  formatted: 'Let’s move the design review to Thursday at 10 AM. Please send the updated prototype before the meeting.',
+  original: 'lets move the design review to thursday at ten am please send the updated prototype before the meeting'
+};
+let previewOriginal = false;
+function panelPreview() {
+  const box = markup => `<div class="float"><div class="voicebox">${markup}</div></div>`;
+  const result = () => box(tideHUD({mode: 'dictation', phase: 'result', original: previewOriginal, hasOriginal: true,
+    message: SAMPLE[previewOriginal ? 'original' : 'formatted'], engine: NAMES[state?.preferences.shortcutEngine] ?? 'Whisper Turbo'}));
+  const engine = NAMES[state?.preferences.shortcutEngine] ?? 'Whisper Turbo';
+  dialog('panels', 'Shortcut panels', `<div class="gallery" id="gallery">
+    <h3>Dictation · ⇧⌘D</h3>${box(tideHUD({mode: 'dictation', phase: 'recording', engine}))}${box(tideHUD({mode: 'dictation', phase: 'processing', engine}))}<div data-slot="result">${result()}</div>
+    <p class="note" style="text-align:center">When pasting succeeds, the panel closes by itself.</p>
+    <h3>Voice command · ⇧⌘A</h3>${box(tideHUD({mode: 'command', phase: 'recording', engine}))}${box(tideHUD({mode: 'command', phase: 'result', message: 'Opened jarvis_code in Visual Studio Code.', commandMeta: '212 ms'}))}
+    <h3>Quick answers</h3><div class="answers">${[{kind: 'time', text: new Date().toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}), meta: 'Local system clock'},
+      {kind: 'info', text: 'Battery 82%', meta: 'On battery power'}, {kind: 'info', text: 'Wi-Fi: Studio 5G', meta: 'Connected'}]
+      .map(values => `<div class="float">${tideAnswer(values, false)}</div>`).join('')}</div>
+  </div>`, {wide: true});
+  $('#gallery').onclick = event => {
+    const action = event.target.closest('[data-hud]')?.dataset.hud;
+    if (action === 'orig') { previewOriginal = !previewOriginal; $('[data-slot="result"]').innerHTML = result(); }
+    if (action === 'copy') copyText(SAMPLE[previewOriginal ? 'original' : 'formatted']);
+  };
+}
+$('#previewPanels').onclick = () => { previewOriginal = false; panelPreview(); };
+
+/* ------------------------------------------------------------------ settings */
+let subpage = '';
+const SUB_TITLES = {display: 'Display & sound', files: 'Files & projects', services: 'Local services', safeguards: 'Advanced & safeguards'};
+function openSub(page) {
+  if (!Object.hasOwn(SUB_TITLES, page) || !state) return;
+  if (S.view !== 'settings' || settingsTab !== 'general') navigate('settings', 'general', false);
+  subpage = page;
+  $('#generalMain').hidden = true; $('#generalSub').hidden = false; $('#settingsSeg').hidden = true;
+  renderSub(); $('#crumb').focus();
+}
+function closeSub() {
+  subpage = ''; $('#generalMain').hidden = false; $('#generalSub').hidden = true; $('#settingsSeg').hidden = false;
+}
+function renderSub() {
+  if (!subpage) return;
+  const {folders, setup, volume} = state;
+  const more = nativeButton('More controls', 'settingsDetails', {group: subpage});
+  const content = {
+    display: () => section('Displays', [
+      line('Display controls', 'Brightness, contrast and display mode.', more),
+      line('Restore display visibility', 'Reset brightness and software dimming. Works any time with ⇧⌘R.', nativeButton('Restore', 'command', {text: 'restore display visibility'}))
+    ]) + section('Sound', [
+      line('Output volume', 'Control the current system output.', `<span class="range"><input type="range" min="0" max="100" value="${volume.level ?? 0}" ${volume.writable ? '' : 'disabled'} aria-label="Output volume" data-volume><span data-volume-label>${volume.level === null ? '—' : volume.level + '%'}</span></span>`)
+    ]),
+    files: () => section('Project folders', [
+      ...folders.filter(folder => folder.custom).map(folder => line(folder.name, folder.path, '')),
+      line('Project roots and aliases', 'Choose where Jarvis looks for projects.', nativeButton('Add project root', 'chooseFolder', {kind: 'project'})),
+      line('Search locations', 'Choose folders for file search.', nativeButton('Add search folder', 'chooseFolder', {kind: 'search'})),
+      line('Manage locations', 'Edit aliases and inspect indexed folders.', more)
+    ]),
+    services: () => section('Local services', [
+      line('Ollama', setup.ollama, nativeButton('Details', 'setupDetails', {topic: 'ollama'})),
+      line('Backend helper', setup.helper, nativeButton('Details', 'setupDetails', {topic: 'helper'}))
+    ]) + section('PostgreSQL', [
+      line('Event logging', 'Write command activity to your database.', switchFor('eventLog', 'Event logging')),
+      line('Connection', setup.postgres, nativeButton('Configure', 'setupDetails', {topic: 'postgres'}))
+    ]) + section('Spotify', [line('Spotify desktop app', setup.spotify, nativeButton('Details', 'setupDetails', {topic: 'spotify'}))]),
+    safeguards: () => section('Command safeguards', [
+      line('Command safeguards', 'Command limits and review prompts.', more),
+      line('Privileged commands', 'Actions that need administrator access.', '<span class="pill bad">Always blocked</span>')
+    ]) + section('Diagnostics', [
+      line('Dictation diagnostics', 'Development logs for raw input and timings.', switchFor('dictationLog', 'Dictation diagnostics')),
+      line('Diagnostics', 'Session logs and crash reports stay on this Mac.', nativeButton('Open logs', 'openLogs'))
+    ])
+  };
+  const root = $('#subContent');
+  const html = `<h2 class="subhead">${esc(SUB_TITLES[subpage])}</h2>` + content[subpage]();
+  if (root.dataset.content === html || (root.dataset.page === subpage && root.contains(document.activeElement))) return;
+  root.dataset.content = html; root.dataset.page = subpage; root.innerHTML = html;
+  renderPreferences(state.preferences);
+}
+$$('[data-sub]').forEach(button => button.onclick = () => openSub(button.dataset.sub));
+$('#crumb').onclick = () => { const key = subpage; closeSub(); $(`[data-sub="${key}"]`)?.focus(); };
+
+const ESSENTIALS = [
+  ['microphone', 'Microphone', 'For dictation and voice commands.', 'mic', 'violet'],
+  ['accessibility', 'Accessibility', 'For inserting text at your cursor and controlling apps.', 'app', ''],
+  ['whisper', 'Whisper speech model', 'On-device transcription.', 'wave', 'teal'],
+  ['intentModel', 'Intent command model', 'On-device command understanding.', 'cpu', 'teal'],
+  ['ollama', 'Ollama and AI model', 'For answers and multi-step planning.', 'server', 'grey'],
+  ['postgres', 'PostgreSQL', 'For activity history and insights.', 'db', 'grey'],
+  ['helper', 'Local helper', 'For voice authentication and native integrations.', 'key', 'orange'],
+  ['spotify', 'Spotify', 'For voice-controlled music.', 'music', 'pink']
+];
+const READY = new Set(['Ready', 'Installed', 'Available', 'Connected', 'Running', 'Healthy', 'Online']);
+function renderModel(model) {
+  text('#modelDesc', [model.installed ? `Version ${model.installed} is installed.` : 'No intent model installed.',
+    model.latest && model.update ? `Version ${model.latest} is available.` : '', model.message].filter(Boolean).join(' '));
+  text('#modelCheck', model.busy && !model.downloading ? 'Checking…' : 'Check for updates');
+  $('#modelCheck').disabled = model.busy;
+  $('#modelCheck').hidden = model.downloading;
+  $('#modelProg').hidden = !model.downloading;
+  $('#modelProg > i').style.width = model.progress + '%';
+  $('#modelInstall').hidden = !model.update && !!model.installed && !model.downloading;
+  text('#modelInstall', model.downloading ? 'Cancel' : model.installed ? 'Install update' : 'Download model');
+  $('#modelInstall').disabled = model.busy && !model.downloading;
+}
+$('#modelCheck').onclick = () => act('checkModel');
+$('#modelInstall').onclick = () => act(state?.model.downloading ? 'cancelModel' : 'installModel');
+function renderSetup(setup, model) {
+  const statuses = {...setup, intentModel: model.installed ? 'Installed' : 'Set up'};
+  const done = ESSENTIALS.filter(([id]) => READY.has(statuses[id])).length;
+  text('#ringVal', done + '/' + ESSENTIALS.length);
+  $('#ringArc').style.strokeDashoffset = 169.6 * (1 - done / ESSENTIALS.length);
+  text('#setupTitle', setup.essentials === 3 ? 'Jarvis is ready' : 'Almost ready');
+  $('#setupList').innerHTML = ESSENTIALS.map(([id, name, desc, glyph, color]) => {
+    const status = statuses[id], ok = READY.has(status);
+    return `<div class="line"><div class="lead"><span class="tile ${color}">${icon(glyph)}</span><div>${name}<small>${desc}</small></div></div>
+      <div class="row-actions"><span class="pill ${ok ? 'ok' : 'warn'}">${ok ? icon('check') : ''}${esc(status)}</span>${nativeButton(ok ? 'Details' : 'Set up', 'setupDetails', {topic: id})}</div></div>`;
+  }).join('');
+  $('#speechModels').innerHTML = setup.speechModels.map(m => `<div class="line" id="speech-model-${esc(m.id)}"><div>${esc(m.name)}<small>${esc(m.detail)}</small></div>
+    <div class="row-actions">${m.busy ? `<div class="progress"><i style="width:${Math.min(100, Math.max(0, parseFloat(m.status) || 0))}%"></i></div>` : ''}
+    ${m.installed && !m.busy ? `<span class="pill ok">${icon('check')}Installed</span>` : `<span class="value" role="status">${esc(m.status)}</span>`}
+    ${m.busy ? nativeButton('Cancel', 'cancelSpeechModel', {id: m.id}) : !m.installed && m.available ? nativeButton('Download', 'installSpeechModel', {id: m.id}, 'cta') : ''}</div></div>`).join('');
+  for (const m of setup.speechModels) {
+    for (const option of $$('#shortcutModel option, #liveModel option').filter(option => option.value === m.id)) {
+      option.disabled = !m.installed; option.textContent = (NAMES[m.id] ?? m.name) + (m.installed ? '' : ' (not installed)');
+    }
+  }
+}
+$('#runnerToggle').onclick = () => {
+  const runner = $('#runner'); runner.hidden = !runner.hidden;
+  text('#runnerToggle', runner.hidden ? 'Start test runner' : 'Close test runner');
+  if (!runner.hidden) $('#runnerInput').focus();
+};
+async function runTest() {
+  const value = $('#runnerInput').value.trim();
+  if (!value) return;
+  $('#runnerGo').disabled = true; text('#runnerStatus', 'Evaluating…');
+  try {
+    const result = await native('testIntent', {text: value});
+    text('#runnerStatus', `${result.outcome} · ${result.elapsedMs} ms`);
+    text('#runnerOut', JSON.stringify(result, null, 2));
+  } catch (error) { text('#runnerStatus', error.message || String(error)); text('#runnerOut', '{ }'); }
+  finally { $('#runnerGo').disabled = false; }
+}
+$('#runnerGo').onclick = runTest;
+$('#runnerInput').onkeydown = event => { if (event.key === 'Enter') runTest(); };
+$('#fullRunner').onclick = () => act(state?.testRunning ? 'stopRunner' : 'openRunner');
+
+/* ------------------------------------------------------------------ file search */
+const DRAFT = {query: '', scope: '', mode: 'name', kind: 'any', date: 'any', minBytes: 0, maxBytes: 0};
+let draft = {...DRAFT}, searchResults = [], selected = 0, searchTimer, searchGeneration = 0;
+const spotOpen = () => !shade.hidden && shade.dataset.kind === 'files';
+function fileKind(file) {
+  if (file.directory) return 'folder';
+  const ext = file.name.split('.').pop().toLowerCase();
+  if (ext === 'pdf') return 'pdf';
+  if (['png', 'jpg', 'jpeg', 'gif', 'heic', 'webp', 'tiff', 'svg'].includes(ext)) return 'image';
+  if (ext === 'app') return 'app';
+  return 'doc';
+}
+function fileIcon(kind) {
+  let art;
+  if (kind === 'folder') art = '<path d="M1 9Q1 6 4 6H13L17 10H31Q35 10 35 14V30H1Z" fill="#328cdc"/><path d="M3 12H33V29H3Z" fill="#e0f7ff"/><rect x="1" y="14" width="34" height="20" rx="3" fill="#68bdf8"/><path d="M2 16H34" stroke="#abe3ff"/>';
+  else if (kind === 'image') art = '<rect x="2" y="6" width="32" height="28" rx="4" fill="#ecf6ff"/><rect x="4" y="8" width="28" height="24" rx="2" fill="#8694eb"/><circle cx="24" cy="15" r="4" fill="#ffe9cd"/><path d="M4 28L13 17L25 32H4Z" fill="#d9cdff"/><path d="M12 32L24 21L32 28V32Z" fill="#554fa0"/>';
+  else if (kind === 'app') art = '<rect x="3" y="4" width="30" height="30" rx="8" fill="#5b8cff"/><path d="M12 19h12M18 13v12" stroke="white" stroke-width="2.6" stroke-linecap="round"/>';
+  else art = '<path d="M6 5Q6 2 9 2H22L31 11V35Q31 38 28 38H9Q6 38 6 35Z" fill="#e8edf5"/><path d="M22 2L31 11H24Q22 11 22 9Z" fill="#9aacc3"/><path stroke="#96a3ba" stroke-width="1.4" d="M10 15H27M10 19H27M10 23H27M10 27H23"/>' +
+    (kind === 'pdf' ? '<rect x="2" y="22" width="25" height="12" rx="2.5" fill="#ed575e"/><text x="14.5" y="31" fill="white" text-anchor="middle" font-family="system-ui" font-size="8.5" font-weight="700">PDF</text>' : '');
+  return `<svg class="file-glyph" viewBox="0 0 36 40" aria-hidden="true">${art}</svg>`;
+}
+const KIND_NAMES = {folder: 'Folder', pdf: 'PDF document', image: 'Image', app: 'Application', doc: 'Document'};
+function finderMarkup() {
+  const options = (list, value) => list.map(o => `<option value="${esc(o.value)}" ${o.value === value ? 'selected' : ''}>${esc(o.title)}</option>`).join('');
+  return `<section class="float finder"><div class="lookup">${icon('search')}<input id="spotInput" type="search" autocomplete="off" aria-label="Search files" placeholder="Search files and folders"><button class="icon" data-spot="clear" aria-label="Clear search">${icon('close')}</button></div>
+    <div class="filterbar"><div class="segment" id="spotMode"><button data-mode="name" aria-pressed="true">Name</button><button data-mode="content" aria-pressed="false">Contents</button></div>
+      <select id="spotScope" aria-label="Location">${folderOptions(draft.scope)}</select><span class="grow"></span>
+      <button class="plain" data-spot="filters" aria-expanded="false">${icon('sliders')}Filters</button></div>
+    <div class="filterbar" id="spotMore" hidden><select id="spotKind" aria-label="File type">${options(searchControls.kinds, draft.kind)}</select>
+      <select id="spotDate" aria-label="Modified">${options(searchControls.dates, draft.date)}</select><button class="link" data-spot="reset">Reset</button></div>
+    <div class="file-body empty" id="spotBody"><div class="results" id="spotList" role="listbox" aria-label="Search results"></div><div class="file-preview" id="spotPreview"></div></div>
+    <div class="file-footer"><small role="status" id="spotCount"></small><button class="hud-btn" data-file="preview">Quick Look</button><button class="hud-btn" data-file="finder">Show in Finder</button><button class="hud-btn primary" data-file="open">Open ↵</button></div></section>`;
+}
+function applyDraft(next) {
+  draft = {...DRAFT, ...next};
+  $('#spotInput').value = draft.query ?? '';
+  $('#spotScope').value = draft.scope && $$('#spotScope option').some(o => o.value === draft.scope) ? draft.scope : '';
+  $('#spotKind').value = draft.kind; $('#spotDate').value = draft.date;
+  press($('#spotMode'), 'mode', draft.mode);
+  const filtered = draft.kind !== 'any' || draft.date !== 'any';
+  $('#spotMore').hidden = !filtered; $('[data-spot="filters"]').setAttribute('aria-expanded', filtered);
+}
+async function openSpot(next) {
+  if (spotOpen()) {
+    if (next && next.query !== $('#spotInput').value.trim()) { clearTimeout(searchTimer); searchGeneration++; applyDraft(next); }
+    $('#spotInput').focus(); return;
+  }
+  if (shade.hidden) lastFocus = document.activeElement;
+  if (app.classList.contains('open')) sidebar(false);
+  currentDialog = 'files'; shade.hidden = false; shade.dataset.kind = 'files'; shade.classList.remove('pop');
+  sheetEl.classList.remove('wide'); sheetEl.removeAttribute('aria-labelledby'); sheetEl.setAttribute('aria-label', 'Search files');
+  $('aside').inert = $('main').inert = true;
+  sheetEl.innerHTML = finderMarkup();
+  applyDraft(next ?? {scope: S.scope});
+  $('#spotInput').focus();
+  renderSearch({files: [], status: '', selectedID: ''});
+  const generation = ++searchGeneration;
+  const result = await act('searchState');
+  if (!spotOpen() || generation !== searchGeneration || !result) return;
+  if (result.hasContext) applyDraft(result.draft);
+  renderSearch(result);
+}
+function closeSpot(notify = true) {
+  if (!spotOpen()) return;
+  clearTimeout(searchTimer); searchGeneration++;
+  delete shade.dataset.kind;
+  shade.hidden = true; sheetEl.replaceChildren(); currentDialog = '';
+  $('aside').inert = $('main').inert = false;
+  if (lastFocus?.isConnected) lastFocus.focus({preventScroll: true});
+  if (notify) act('closeSearch');
+}
+function runSearch(delay = 210) {
+  clearTimeout(searchTimer); searchGeneration++;
+  draft.query = $('#spotInput').value.trim();
+  if (!draft.query) { act('cancelSearch'); renderSearch({files: [], status: '', selectedID: ''}); return; }
+  searchTimer = setTimeout(() => act('search', {...draft}), delay);
+}
+function renderSearch(result) {
+  if (!spotOpen() || !result || (result.draft?.query && result.draft.query !== $('#spotInput').value.trim())) return;
+  searchResults = result.files;
+  selected = Math.max(0, searchResults.findIndex(file => file.id === result.selectedID));
+  const list = $('#spotList');
+  $('#spotBody').classList.toggle('empty', !searchResults.length);
+  text('#spotCount', searchResults.length ? `${searchResults.length} result${searchResults.length === 1 ? '' : 's'}` : result.searching ? 'Searching…' : '');
+  $$('[data-file]', sheetEl).forEach(button => { button.disabled = !searchResults.length; });
+  if (!searchResults.length) {
+    list.replaceChildren();
+    $('#spotPreview').innerHTML = `<div class="files-empty" role="status">${esc(result.status || ($('#spotInput').value ? 'No matching files yet.\nTry a shorter name or change the filters.' : 'Type a file, folder or project name.'))}</div>`;
+    return;
+  }
+  let group;
+  list.innerHTML = searchResults.map((file, i) => {
+    const heading = file.folder !== group ? `<div class="group-label">${esc(file.folder)}</div>` : '';
+    group = file.folder;
+    return heading + `<button class="match" role="option" tabindex="-1" data-i="${i}">${fileIcon(fileKind(file))}<span><b>${esc(file.name)}</b><small>${esc(file.path ?? file.folder)}</small></span></button>`;
+  }).join('');
+  previewFile();
+}
+function previewFile() {
+  const file = searchResults[selected];
+  $$('#spotList .match').forEach((item, i) => { item.setAttribute('aria-selected', i === selected); item.tabIndex = i === selected ? 0 : -1; });
+  if (!file) { $('#spotPreview').replaceChildren(); return; }
+  const kind = fileKind(file);
+  $('#spotPreview').innerHTML = `${fileIcon(kind)}<b>${esc(file.name)}</b><small>${KIND_NAMES[kind]}${file.directory ? '' : ' · ' + esc(file.size)}</small>
+    <dl><dt>Modified</dt><dd>${esc(file.date)}</dd><dt>Where</dt><dd>${esc(file.path ?? file.folder)}</dd></dl>`;
+}
+async function fileAction(operation, index = selected) {
+  const file = searchResults[index];
+  if (!file) return;
+  const result = await act('fileAction', {operation, index: index + 1, id: file.id});
+  if (result?.success && operation !== 'preview') closeSpot();
+  if (result?.message) toast(result.message);
+}
+sheetEl.addEventListener('input', event => { if (event.target.id === 'spotInput') runSearch(); });
+sheetEl.addEventListener('change', event => {
+  if (!spotOpen()) return;
+  if (event.target.id === 'spotScope') draft.scope = event.target.value;
+  else if (event.target.id === 'spotKind') draft.kind = event.target.value;
+  else if (event.target.id === 'spotDate') draft.date = event.target.value;
+  else return;
+  runSearch(0);
+});
+sheetEl.addEventListener('click', event => {
+  if (!spotOpen()) return;
+  const mode = event.target.closest('#spotMode [data-mode]');
+  if (mode) { draft.mode = mode.dataset.mode; press($('#spotMode'), 'mode', draft.mode); runSearch(0); return; }
+  const control = event.target.closest('[data-spot]')?.dataset.spot;
+  if (control === 'clear') { $('#spotInput').value = ''; runSearch(); $('#spotInput').focus(); }
+  if (control === 'filters') { const more = $('#spotMore'); more.hidden = !more.hidden; $('[data-spot="filters"]').setAttribute('aria-expanded', !more.hidden); }
+  if (control === 'reset') { draft.kind = 'any'; draft.date = 'any'; $('#spotKind').value = 'any'; $('#spotDate').value = 'any'; runSearch(0); }
+  const match = event.target.closest('.match');
+  if (match) { selected = Number(match.dataset.i); previewFile(); }
+  const file = event.target.closest('[data-file]');
+  if (file && !file.disabled) fileAction(file.dataset.file);
+});
+sheetEl.addEventListener('dblclick', event => { const match = event.target.closest('.match'); if (match) fileAction('open', Number(match.dataset.i)); });
+function keySearch(event) {
+  if (!spotOpen() || event.target.tagName === 'SELECT') return false;
+  if (['ArrowDown', 'ArrowUp'].includes(event.key) && searchResults.length) {
+    event.preventDefault();
+    selected = Math.min(searchResults.length - 1, Math.max(0, selected + (event.key === 'ArrowDown' ? 1 : -1)));
+    previewFile(); $('.match[aria-selected="true"]')?.scrollIntoView({block: 'nearest'});
+    return true;
+  }
+  if (event.key === 'Enter' && searchResults[selected] && (event.target.id === 'spotInput' || event.target.closest('.match'))) {
+    event.preventDefault();
+    fileAction(event.altKey ? 'preview' : event.metaKey ? 'finder' : 'open');
+    return true;
+  }
+  return false;
+}
+
+/* ------------------------------------------------------------------ state */
+function updateDesktop(snapshot) {
+  const previous = state; state = snapshot;
+  const changed = key => !previous || JSON.stringify(snapshot[key]) !== JSON.stringify(previous[key]);
+  if (changed('preferences')) renderPreferences(snapshot.preferences);
+  if (changed('assistant')) renderAssistant(snapshot.assistant);
+  if (changed('volume')) renderVolume(snapshot.volume);
+  if (changed('voice')) renderVoice(snapshot.voice);
+  if (changed('model')) renderModel(snapshot.model);
+  if (changed('setup') || changed('model')) renderSetup(snapshot.setup, snapshot.model);
+  if (changed('dictation')) { dictation = snapshot.dictation; renderDictation(); }
+  if (changed('recent')) renderRecent(snapshot.recent);
+  if (changed('folders')) renderFolders();
+  if (changed('actionTypes')) actionTypes = snapshot.actionTypes;
+  if (changed('routines') || changed('actionTypes')) { routines = snapshot.routines; renderRoutines(); }
+  if (changed('build')) for (const [id, value] of Object.entries(snapshot.build)) text('#' + id, value);
+  if (changed('history') || changed('logCount')) renderLog();
+  text('#fullRunner', snapshot.testRunning ? 'Stop full runner' : 'Open full runner');
+  if (subpage) renderSub();
+}
+
+document.addEventListener('keydown', event => {
+  if (event.isComposing) return;
+  if (keySearch(event)) return;
+  if (event.key === 'Escape') {
+    if (!shade.hidden) { event.preventDefault(); closeSheet(); }
+    else if ($('#answer').classList.contains('show')) $('#answer').classList.remove('show');
+    else if (app.classList.contains('open')) sidebar(false);
+    return;
+  }
+  if (!shade.hidden && event.key === 'Tab') {
+    const all = $$('button,input,select,textarea,summary', sheetEl).filter(b => !b.disabled && b.tabIndex >= 0 && b.getClientRects().length);
+    if (event.shiftKey && (document.activeElement === all[0] || document.activeElement === sheetEl)) { event.preventDefault(); all.at(-1)?.focus(); }
+    else if (!event.shiftKey && document.activeElement === all.at(-1)) { event.preventDefault(); all[0]?.focus(); }
+    return;
+  }
+  if (!event.metaKey || event.shiftKey) return;
+  const key = event.key.toLowerCase();
+  if (event.altKey) {
+    if (event.code === 'KeyK') { event.preventDefault(); closeSpot(false); act('advancedSearch'); }
+    return;
+  }
+  if (key === 'k') { event.preventDefault(); openSpot(); }
+  else if (key === 'o') { event.preventDefault(); pref('verifyAction', !state?.preferences.verifyAction); }
+  else if (/^[1-6]$/.test(key) && shade.hidden) { event.preventDefault(); navigate(Object.keys(TITLES)[Number(key) - 1]); }
+});
+
+window.jarvisUI = {
+  state: updateDesktop, result: commandResult, appearance: setAppearance, meter: renderMeter, toast, answer,
+  activityChanged: () => { if (S.view === 'activity' && activityFilter === 'stats') renderActivity(); },
+  visibility: on => { Orb.cfg.visible = on; if (on) { Orb.redrawStatic(); Orb.wake(); } },
+  navigate: ({section, tab}) => navigate(section, tab, false), settingsGroup: openSub,
+  openSearch: openSpot, search: renderSearch, closeSearch: () => closeSpot(false)
+};
+syncMic(); applyLook();
+native('ready').then(payload => {
+  searchControls = payload.search ?? searchControls;
+  setAppearance(payload.appearance); updateDesktop(payload.state);
+  navigate(payload.state.nav.section, payload.state.nav.tab, false);
+  payload.results.forEach(commandResult);
+}).catch(error => toast(error.message || String(error)));
+})();

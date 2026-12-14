@@ -14,6 +14,8 @@ final class DesktopRecordingPanel: NSView {
     private var loaded = false
     private var active = false
     private var currentAppearance: [String: Any] = [:]
+    private(set) var resultHeight: CGFloat?
+    var onResultResize: (() -> Void)?
 
     init(model: DictationController) {
         self.model = model
@@ -25,7 +27,7 @@ final class DesktopRecordingPanel: NSView {
         material.state = .active
         material.appearance = NSAppearance(named: .darkAqua)
         material.wantsLayer = true
-        material.layer?.cornerRadius = 24
+        material.layer?.cornerRadius = 22
         material.layer?.masksToBounds = true
         for child in [fallback, material, web] {
             child.frame = bounds
@@ -43,11 +45,19 @@ final class DesktopRecordingPanel: NSView {
         web.handle = { [weak self] action, args in
             guard let self, self.active, let model = self.model else { return nil }
             switch action {
+            case "resultHeight":
+                guard model.phase == .TranscriptReady, model.showsTranscriptResult,
+                      args["session"] as? String == (model.pipelineTrace?.id.uuidString ?? ""),
+                      let height = args["height"] as? Double, (80...480).contains(height),
+                      self.resultHeight != CGFloat(height) else { return nil }
+                self.resultHeight = CGFloat(height)
+                self.onResultResize?()
             case "finish":
                 if model.mode == .action { model.toggleAction() } else { model.toggleDictation() }
             case "cancel", "close": model.dismissTranscript()
             case "copy":
-                if args["original"] as? Bool == true { model.copyOriginalTranscript() } else { model.copyTranscript() }
+                if args["original"] as? Bool == true { return model.copyOriginalTranscript() }
+                return model.copyTranscript(dismissAfterCopy: false)
             case "permission": model.openAccessibilityPane()
             default: break
             }
@@ -63,6 +73,7 @@ final class DesktopRecordingPanel: NSView {
 
     func setActive(_ active: Bool) {
         self.active = active
+        if !active { resultHeight = nil }
         render()
     }
 
@@ -78,6 +89,7 @@ final class DesktopRecordingPanel: NSView {
             default: phase = nil
             }
         }
+        if phase != "result" { resultHeight = nil }
         let showGlass = loaded && phase != nil
         fallback.isHidden = showGlass
         material.isHidden = !showGlass
@@ -101,7 +113,8 @@ final class DesktopRecordingPanel: NSView {
             "partial": model.livePreviewEnabled ? model.partialTranscript : "",
             "engine": engines[.selected] ?? "Whisper Turbo",
             "message": model.transcript, "original": model.copyOriginalEnabled ? model.originalTranscript : "",
-            "notice": model.insertNotice, "permission": model.insertNotice.localizedCaseInsensitiveContains("Accessibility")
+            "resultTitle": model.copyCardTitle, "notice": model.insertNotice,
+            "permission": model.insertNotice.localizedCaseInsensitiveContains("Accessibility")
         ])
     }
 }

@@ -66,6 +66,7 @@ final class DictationController: ObservableObject {
     }
     private var insertedAtCursor = false
     @Published var insertNotice: String = ""
+    private(set) var copyCardTitle = "Paste at the cursor is off"
 
     @Published private(set) var shortcutPreparing = false
     @Published private(set) var captureStarting = false
@@ -839,6 +840,7 @@ final class DictationController: ObservableObject {
         transcript = text
         persistLastDictation(polished: text)
         guard insertAtCursorEnabled else {
+            copyCardTitle = "Paste at the cursor is off"
             showCopyableResult()
             writeDevLog(finalText: text, polishMs: polishMs, outcome: outcome)
             return
@@ -864,6 +866,12 @@ final class DictationController: ObservableObject {
             if confirmed {
                 self.dismissTranscript()
             } else {
+                switch result {
+                case .confirmed: return
+                case .noEditableFocus: self.copyCardTitle = "No text field to paste into"
+                case .permissionRequired: self.copyCardTitle = "Accessibility permission needed"
+                case .unconfirmed: self.copyCardTitle = "Paste not confirmed"
+                }
                 self.insertNotice = result.notice
                 self.showCopyableResult()
             }
@@ -974,21 +982,24 @@ final class DictationController: ObservableObject {
         open_accessibility_pane()
     }
 
-    func copyTranscript() {
+    @discardableResult
+    func copyTranscript(dismissAfterCopy: Bool = true) -> Bool {
         // Direct NSPasteboard write — one atomic clipboard event.
         // clearContents() then setString(_:forType:) bumps changeCount once,
         // so clipboard managers record the transcript as a single new entry.
         let pb = NSPasteboard.general
         pb.clearContents()
-        guard pb.setString(transcript, forType: .string) else { return }
+        guard pb.setString(transcript, forType: .string) else { return false }
         NSLog("[Jarvis][STT] Copied to clipboard (\(transcript.count) chars)")
 
         StatsRecorder.shared.recordCopy(chars: transcript.count)
+        guard dismissAfterCopy else { return true }
         let generation = formattingTask.generation
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             guard let self, self.formattingTask.generation == generation else { return }
             self.dismissTranscript()
         }
+        return true
     }
 
     func closeTranscript() {
@@ -1082,7 +1093,12 @@ final class DictationController: ObservableObject {
         p.isMovable = false
         p.isMovableByWindowBackground = false
 
-        p.contentView = DesktopRecordingPanel(model: self)
+        let surface = DesktopRecordingPanel(model: self)
+        surface.onResultResize = { [weak self] in
+            self?.resizePanelForCurrentState()
+            self?.positionPanelForCurrentState()
+        }
+        p.contentView = surface
         panel = p
     }
 
@@ -1096,6 +1112,9 @@ final class DictationController: ObservableObject {
         case .Processing: return DictationHUDLayout.processingSize
         case .TranscriptReady:
             if !showsTranscriptResult { return DictationHUDLayout.processingSize }
+            if let height = (panel?.contentView as? DesktopRecordingPanel)?.resultHeight {
+                return CGSize(width: DictationHUDLayout.transcriptWidth, height: height)
+            }
             return DictationHUDLayout.transcriptSize(transcript: transcript, original: originalTranscript,
                 showsOriginal: copyOriginalEnabled && !originalTranscript.isEmpty, notice: insertNotice)
         case .Error:
@@ -1137,9 +1156,8 @@ final class DictationController: ObservableObject {
         }
 
         guard let anchor = recordingAnchor else { return }
-        let resultOffset = mode == .dictate && phase == .TranscriptReady ? DictationHUDLayout.recordingSize.height + 24 : 0
         let x = min(max(anchor.x - panel.frame.width / 2, visible.minX), max(visible.minX, visible.maxX - panel.frame.width))
-        let y = min(max(anchor.y + resultOffset, visible.minY), max(visible.minY, visible.maxY - panel.frame.height))
+        let y = min(max(anchor.y, visible.minY), max(visible.minY, visible.maxY - panel.frame.height))
         panel.setFrameOrigin(NSPoint(x: x, y: y))
     }
 

@@ -52,7 +52,7 @@ function applyLook() {
   $('#animateOrb').checked = S.animate;
   Orb.main.style = S.orb; Orb.preview.style = S.orb;
   $$('input[type=range]').forEach(fillRange);
-  Orb.redrawStatic();
+  Orb.redrawStatic(); Orb.wake();
 }
 function fillRange(el) {
   const p = (el.value - el.min) / (el.max - el.min) * 100;
@@ -178,14 +178,29 @@ const Orb = (() => {
       const ay = t * .25, ax = .35 + Math.sin(t * .2) * .15;
       const P = fib.pts.map(p => rot(p, ax, ay)).map(([x, y, z]) => { const k = 1 / (1.9 - z * .35); return [cx + x * R * k * 1.6, cy + y * R * k * 1.6, z]; });
       const W = ctx.canvas.width / 180;
-      const drawEdges = front => { fib.edges.forEach(([a, b]) => { const z = (P[a][2] + P[b][2]) / 2; if ((z >= 0) !== front) return;
-        ctx.strokeStyle = rgba(mix(A, [255, 255, 255], .5), front ? .14 + z * .3 : .07); ctx.lineWidth = W * .8; ctx.beginPath(); ctx.moveTo(P[a][0], P[a][1]); ctx.lineTo(P[b][0], P[b][1]); ctx.stroke(); }); };
+      // Batched by depth band: a handful of strokes and fills per frame
+      // instead of one per edge (~400) and one per point (~170).
+      const BANDS = 4, band = z => Math.min(BANDS - 1, Math.max(0, Math.floor(z * BANDS)));
+      const edge = mix(A, [255, 255, 255], .5);
+      const drawEdges = front => {
+        const paths = front ? Array.from({ length: BANDS }, () => new Path2D()) : [new Path2D()];
+        for (const [a, b] of fib.edges) {
+          const z = (P[a][2] + P[b][2]) / 2; if ((z >= 0) !== front) continue;
+          const path = paths[front ? band(z) : 0]; path.moveTo(P[a][0], P[a][1]); path.lineTo(P[b][0], P[b][1]);
+        }
+        ctx.lineWidth = W * .8;
+        paths.forEach((path, i) => { ctx.strokeStyle = rgba(edge, front ? .14 + (i + .5) / BANDS * .3 : .07); ctx.stroke(path); });
+      };
       drawEdges(false);
-      P.forEach(p => { if (p[2] < 0) { ctx.fillStyle = rgba(A, .25); ctx.beginPath(); ctx.arc(p[0], p[1], W * 1.1, 0, 7); ctx.fill(); } });
+      const back = new Path2D();
+      for (const p of P) if (p[2] < 0) { back.moveTo(p[0] + W * 1.1, p[1]); back.arc(p[0], p[1], W * 1.1, 0, 7); }
+      ctx.fillStyle = rgba(A, .25); ctx.fill(back);
       const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * .82); core.addColorStop(0, rgba(mix(A, [0, 0, 0], .7), .9)); core.addColorStop(1, 'rgba(3,5,10,.6)');
       ctx.fillStyle = core; ctx.beginPath(); ctx.arc(cx, cy, R * .8, 0, 7); ctx.fill();
       drawEdges(true);
-      P.forEach(p => { if (p[2] >= 0) { ctx.fillStyle = rgba(mix(A, [255, 255, 255], .6 * p[2]), .55 + p[2] * .45); ctx.beginPath(); ctx.arc(p[0], p[1], W * (1.2 + p[2] * 1.3), 0, 7); ctx.fill(); } });
+      const dots = Array.from({ length: BANDS }, () => new Path2D());
+      for (const p of P) if (p[2] >= 0) { const r = W * (1.2 + p[2] * 1.3); const d = dots[band(p[2])]; d.moveTo(p[0] + r, p[1]); d.arc(p[0], p[1], r, 0, 7); }
+      dots.forEach((d, i) => { const z = (i + .5) / BANDS; ctx.fillStyle = rgba(mix(A, [255, 255, 255], .6 * z), .55 + z * .45); ctx.fill(d); });
     },
     prism(ctx, cx, cy, R, t, A) {
       const ay = t * .3, ax = .4 + Math.sin(t * .25) * .2;
@@ -205,13 +220,24 @@ const Orb = (() => {
 
   api.add = (canvas, style, opts = {}) => { const o = { canvas, ctx: canvas.getContext('2d'), style, state: 'idle', listening: false, ...opts }; list.push(o); draw(o, 3.1); return o; };
   api.redrawStatic = () => { if (!S.animate || reduceMotion.matches) list.forEach(o => draw(o, 3.1)); else list.forEach(o => { if (!o.canvas.offsetParent) draw(o, 3.1); }); };
-  let t0 = performance.now();
-  const loop = now => {
+  // Frames are requested only when one is due: 30 fps at rest, 60 while
+  // listening or thinking. A per-refresh requestAnimationFrame loop keeps
+  // WebKit rendering at the display rate (up to 120 Hz) even when nothing
+  // changes; with no orb on screen the loop drops to a cheap 400 ms check.
+  const t0 = performance.now();
+  let timer = 0;
+  const schedule = ms => { if (!timer) timer = setTimeout(() => { timer = 0; requestAnimationFrame(tick); }, ms); };
+  const tick = now => {
+    const still = !S.animate || reduceMotion.matches;
+    const shown = visible && !document.hidden ? list.filter(o => o.canvas.offsetParent) : [];
+    const moving = shown.filter(o => !still || o.listening || o.state !== 'idle');
     const t = (now - t0) / 1000;
-    if (visible && !document.hidden) list.forEach(o => { if (!o.canvas.offsetParent) return; if (!S.animate || reduceMotion.matches) { if (o.listening || o.state !== 'idle') draw(o, 3.1 + Math.sin(t) * .02); return; } draw(o, t * (o.state === 'thinking' ? 2.2 : 1) + 3.1); });
-    requestAnimationFrame(loop);
+    for (const o of moving) draw(o, still ? 3.1 + Math.sin(t) * .02 : t * (o.state === 'thinking' ? 2.2 : 1) + 3.1);
+    const active = moving.some(o => o.listening || o.state !== 'idle');
+    schedule(moving.length ? (active ? 1000 / 60 : 1000 / 30) : 400);
   };
-  requestAnimationFrame(loop);
+  api.wake = () => { clearTimeout(timer); timer = 0; requestAnimationFrame(tick); };
+  schedule(0);
   return api;
 })();
 
@@ -264,7 +290,7 @@ function navigate(section, tab, notify = true) {
   text('#viewTitle', titles[section]);
   if (section === 'activity' && entering) renderActivity();
   if (notify) act('navigate', {section, tab: section === 'voice' ? voiceTab : section === 'settings' ? settingsTab : ''});
-  Orb.redrawStatic();
+  Orb.redrawStatic(); Orb.wake();
 }
 $$('.nav button, [data-go]').forEach(button => button.onclick = () => navigate(button.dataset.view || button.dataset.go));
 segment('#voiceSeg', 'tab', tab => navigate('voice', tab));
@@ -290,6 +316,7 @@ function renderAssistant(a) {
   S.listening = a.live;
   Orb.main.listening = a.live;
   Orb.main.state = a.working ? 'thinking' : 'idle';
+  Orb.wake();
   $('#liveToggle').checked = a.live;
   $('#orbBtn').setAttribute('aria-pressed', a.live);
   $('#orbBtn').setAttribute('aria-label', a.live ? 'Stop live listening' : 'Start live listening');
@@ -449,8 +476,9 @@ function renderPreview() {
   const phase = $('#pvPhase').value;
   const root = $('#hudPreview');
   const mode = $('#pvMode').value;
+  root.classList.toggle('hud-result', phase === 'result' && mode === 'dictation');
   root.innerHTML = glassHUD({mode, phase, original:showOriginalPreview, hasOriginal:true,
-    resultTitle:'Pasted into Notes', commandMeta:'212 ms',
+    commandMeta:'212 ms',
     message:mode === 'command' ? 'Opened jarvis_code in Visual Studio Code.' : DICT_SAMPLE[showOriginalPreview ? 'original' : 'formatted']});
   for (const [i, bar] of Array.from(root.querySelectorAll('.wave i')).entries()) {
     bar.style.height = (3 + Math.sin(i / 55 * Math.PI) * (4 + (i * 13 % 15))) + 'px';
@@ -485,6 +513,7 @@ const voicePrint = Orb.add($('#voiceprint'), 'lattice');
 function renderVoice(voice) {
   const active = voice.phase === 'active' || voice.phase === 'preparing';
   voicePrint.listening = voice.phase === 'active';
+  Orb.wake();
   for (const [id, label] of [['#profileBadge',voice.ready ? 'Profile ready' : 'No profile yet'], ['#inspProfile',voice.ready ? 'Ready' : 'Not set']]) {
     text(id, label); $(id).classList.toggle('ok', voice.ready);
   }
@@ -985,7 +1014,7 @@ document.addEventListener('keydown', event => {
 window.jarvisUI = {
   state:updateDesktop, result:commandResult, appearance:setAppearance, meter:renderMeter, toast, answer,
   activityChanged:() => { if (S.view === 'activity') renderActivity(); },
-  visibility:on => { visible = on; if (on) Orb.redrawStatic(); },
+  visibility:on => { visible = on; if (on) { Orb.redrawStatic(); Orb.wake(); } },
   navigate:({section,tab}) => navigate(section,tab,false), settingsGroup:openSub,
   openSearch:openSpot, search:renderSearch, closeSearch:() => closeSpot(false)
 };

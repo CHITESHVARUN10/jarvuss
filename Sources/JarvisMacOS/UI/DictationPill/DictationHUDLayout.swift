@@ -3,8 +3,8 @@ import AppKit
 /// Shared by SwiftUI content and its NSPanel. Measure before resizing the panel;
 /// never resize it from a SwiftUI layout callback.
 enum DictationHUDLayout {
-    static let recordingSize = CGSize(width: 460, height: 126)
-    static let processingSize = CGSize(width: 460, height: 113)
+    static let recordingSize = CGSize(width: 460, height: 146)
+    static let processingSize = CGSize(width: 460, height: 106)
     static let transcriptWidth: CGFloat = 460
     static let inset: CGFloat = 18
     static let maximumTextHeight: CGFloat = 220

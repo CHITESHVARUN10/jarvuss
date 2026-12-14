@@ -11,10 +11,10 @@ final class AppAppearanceTests: XCTestCase {
     func testAppearancePersistsAcrossInstances() {
         isolated { defaults in
             let settings = AppAppearance(defaults: defaults)
-            settings.accent = .mint; settings.orbStyle = .halo; settings.textSize = .large
+            settings.accent = .violet; settings.orbStyle = .halo; settings.textSize = .large
             settings.glassOpacity = 0.45; settings.borderContrast = 1.35; settings.animateOrb = false
             let restored = AppAppearance(defaults: defaults)
-            XCTAssertEqual(restored.accent, .mint)
+            XCTAssertEqual(restored.accent, .violet)
             XCTAssertEqual(restored.orbStyle, .halo)
             XCTAssertEqual(restored.textSize, .large)
             XCTAssertEqual(restored.glassOpacity, 0.45)
@@ -30,14 +30,14 @@ final class AppAppearanceTests: XCTestCase {
             defaults.set(-4, forKey: "jarvis.appearance.glass")
             defaults.set(900, forKey: "jarvis.appearance.contrast")
             let settings = AppAppearance(defaults: defaults)
-            XCTAssertEqual(settings.accent, .cobalt)
-            XCTAssertEqual(settings.orbStyle, .liquid)
+            XCTAssertEqual(settings.accent, .mint)
+            XCTAssertEqual(settings.orbStyle, .tide)
             XCTAssertEqual(settings.textSize, .standard)
             XCTAssertEqual(settings.glassOpacity, 0.35)
             XCTAssertEqual(settings.borderContrast, 1.8)
             settings.glassOpacity = .nan
             settings.borderContrast = .infinity
-            XCTAssertEqual(settings.glassOpacity, 0.78)
+            XCTAssertEqual(settings.glassOpacity, 0.9)
             XCTAssertEqual(settings.borderContrast, 1)
         }
     }
@@ -48,10 +48,10 @@ final class AppAppearanceTests: XCTestCase {
             let settings = AppAppearance(defaults: defaults)
             settings.accent = .coral; settings.orbStyle = .prism; settings.glassOpacity = 1
             settings.reset()
-            XCTAssertEqual(settings.accent, .cobalt)
-            XCTAssertEqual(settings.orbStyle, .liquid)
+            XCTAssertEqual(settings.accent, .mint)
+            XCTAssertEqual(settings.orbStyle, .tide)
             XCTAssertEqual(settings.textSize, .standard)
-            XCTAssertEqual(settings.glassOpacity, 0.78)
+            XCTAssertEqual(settings.glassOpacity, 0.9)
             XCTAssertEqual(defaults.string(forKey: "jarvis.intent.release"), "existing-release")
             XCTAssertTrue(defaults.bool(forKey: "jarvis.actionPillRequiresVerify"))
         }

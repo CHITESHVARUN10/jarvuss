@@ -48,6 +48,50 @@ final class DictationInsertionTests: XCTestCase {
         ))
     }
 
+    private typealias Snap = DictationInsertion.Snapshot
+
+    func testJudgeAcceptsEditorsThatRestyleThePastedText() {
+        let text = "Let's ship it.\n- first\n- second"
+        // Smart quotes, bullets and collapsed spaces: the words survive.
+        XCTAssertEqual(DictationInsertion.judge(text,
+            before: Snap(count: 6, selection: NSRange(location: 6, length: 0), text: "Notes "),
+            after: Snap(count: 33, selection: nil, text: "Notes Let’s ship it.\n• first\n• second"),
+            notified: false), .folded)
+    }
+
+    func testJudgeFindsTheTailOfTextAReflowingEditorScrolled() {
+        let text = "Please refactor the dictation verifier so that it confirms pastes from terminal prompts quickly."
+        let before = Snap(count: 40, selection: nil, text: "╭──────╮\n│ > │\n╰──────╯")
+        // A TUI composer wrapped the text and only shows its last lines inside borders.
+        let after = Snap(count: 90, selection: nil,
+                         text: "╭──────╮\n│ > it confirms pastes from    │\n│ terminal prompts quickly. │\n╰──────╯")
+        XCTAssertEqual(DictationInsertion.judge(text, before: before, after: after, notified: true), .fragment)
+    }
+
+    func testJudgeUsesCaretAndCountWhenTextIsHidden() {
+        XCTAssertEqual(DictationInsertion.judge("hello",
+            before: Snap(count: 10, selection: NSRange(location: 4, length: 0), text: nil),
+            after: Snap(count: 15, selection: NSRange(location: 9, length: 0), text: nil),
+            notified: false), .caret)
+        XCTAssertEqual(DictationInsertion.judge("hello",
+            before: Snap(count: 10, selection: nil, text: nil),
+            after: Snap(count: 15, selection: nil, text: nil), notified: false), .count)
+    }
+
+    func testJudgeRejectsUnrelatedEditsAndNoChange() {
+        let before = Snap(count: 9, selection: NSRange(location: 9, length: 0), text: "Draft: hi")
+        XCTAssertNil(DictationInsertion.judge("a much longer dictated sentence", before: before, after: before, notified: false))
+        XCTAssertNil(DictationInsertion.judge("a much longer dictated sentence", before: before,
+            after: Snap(count: 10, selection: NSRange(location: 10, length: 0), text: "Draft: hi!"), notified: true))
+    }
+
+    func testWindowedReadbackForLargeFieldsUsesWindowRelativeSelection() {
+        // Only a window starting at 1_000 was read; the caret sits 4 characters into it.
+        let before = Snap(count: 300_000, selection: NSRange(location: 1_004, length: 0), text: "abc def", windowStart: 1_000)
+        let after = Snap(count: 300_004, selection: nil, text: "abc new def", windowStart: 1_000)
+        XCTAssertEqual(DictationInsertion.judge("new ", before: before, after: after, notified: false), .exact)
+    }
+
     func testConfirmedInsertDismissesAndMissingFocusShowsCopyCard() async throws {
         for outcome in [DictationInsertion.Outcome.confirmed, .noEditableFocus, .permissionRequired, .unconfirmed] {
             let suite = "jarvis-dictation-insert-\(UUID())"

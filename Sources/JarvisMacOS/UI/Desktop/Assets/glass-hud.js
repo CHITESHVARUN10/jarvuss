@@ -1,7 +1,7 @@
 // Shared by Appearance's preview and the real shortcut panel.
 function glassHUD({mode, phase, elapsed = 8, limit = 5, starting = false, partial = '',
                    engine = 'Whisper Turbo', message = '', original = false, hasOriginal = false,
-                   notice = '', permission = false, commandMeta = '', resultTitle = 'Dictation ready'}) {
+                   notice = '', permission = false, commandMeta = '', resultTitle = 'No text field to paste into'}) {
   const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[c]);
   const icon = name => `<svg class="i"><use href="#i-${name}"/></svg>`;
   const command = mode === 'command';
@@ -17,9 +17,10 @@ function glassHUD({mode, phase, elapsed = 8, limit = 5, starting = false, partia
     <p class="hud-text">${esc(message)}</p><div class="hud-foot"><span class="hint">“Open project jarvis code”</span>
     <span class="acts"><button class="btn sm quiet" data-hud="close">Dismiss</button></span></div>`;
   const words = message.trim() ? message.trim().split(/\s+/).length : 0;
-  return `<div class="hud-head"><span class="lbl">${icon('text')}${original ? 'Original transcript' : esc(resultTitle)}</span><span class="meta">${words} words</span></div>
-    <p class="hud-text">${esc(message)}</p>${notice ? `<p class="hud-notice">${esc(notice)} ${permission ? '<button class="btn sm quiet" data-hud="permission">Review access</button>' : ''}</p>` : ''}
-    <div class="hud-foot"><span class="acts"><button class="btn sm primary" data-hud="copy">${icon('copy')}Copy text</button>
-      ${hasOriginal ? `<button class="btn sm quiet" data-hud="orig">${original ? 'Show formatted' : 'View original'}</button>` : ''}</span>
-      <button class="btn sm icon quiet" data-hud="close" aria-label="Dismiss">${icon('x')}</button></div>`;
+  return `<div class="hud-head"><span class="lbl">${icon('copy')}<span class="ttl">${original ? 'Original transcript' : esc(resultTitle)}</span></span><span class="meta">${words} words</span><button class="btn sm icon quiet" data-hud="close" aria-label="Dismiss">${icon('x')}</button></div>
+    <p class="hud-text">${esc(message)}</p>
+    <div class="hud-foot"><span class="hint" data-status>${esc(notice || 'Copy it and paste where you need it.')}</span>
+      ${permission ? '<button class="btn sm quiet" data-hud="permission">Review access</button>' : ''}
+      <span class="acts">${hasOriginal ? `<button class="btn sm quiet" data-hud="orig">${original ? 'Show formatted' : 'View original'}</button>` : ''}
+      <button class="btn sm primary" data-hud="copy">${icon('copy')}Copy text</button></span></div>`;
 }

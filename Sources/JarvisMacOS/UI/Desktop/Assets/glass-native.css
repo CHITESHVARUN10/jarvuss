@@ -17,5 +17,13 @@
 .floating-surface .answer strong { overflow-wrap: anywhere; }
 .floating-surface .answer small:first-of-type { display: block; padding-right: 28px; }
 .floating-surface .hud-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.floating-surface .hud-notice { margin: 0; color: var(--ink-3); font-size: .88rem; }
+.hud-result .hud-head { min-height: 24px; }
+.hud-result .hud-head .lbl { flex: 1 1 auto; min-width: 0; }
+.hud-result .hud-head .ttl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hud-result .hud-head .meta { margin-left: 0; flex: none; }
+.hud-result .hud-head .btn { flex: none; margin: -2px -4px -2px 0; }
+.hud-result .hud-foot { flex-wrap: wrap; gap: 8px 12px; }
+.hud-result .hint { flex: 1 1 160px; min-width: 0; }
+.hud-result .hint.ok { color: var(--ok); }
+.hud-result .acts { flex: none; margin-left: auto; }
 .floating-surface .hud-partial { max-height: 2.5em; overflow: hidden; margin: 0; color: var(--ink-2); }

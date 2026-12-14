@@ -3,17 +3,27 @@ import Observation
 import SwiftUI
 
 enum AccentTheme: String, CaseIterable, Identifiable {
-    case cobalt, violet, mint, coral, amber, silver
+    // Stored raw values stay stable; colours and names follow the Tide design.
+    case mint, cobalt, violet, coral, amber, silver
     var id: String { rawValue }
-    var title: String { rawValue.capitalized }
+    var title: String {
+        switch self {
+        case .mint: return "Sea glass"
+        case .cobalt: return "Sky"
+        case .violet: return "Lilac"
+        case .coral: return "Rose"
+        case .amber: return "Amber"
+        case .silver: return "Silver"
+        }
+    }
     var hex: UInt32 {
         switch self {
-        case .cobalt: return 0x8CA5FF
-        case .violet: return 0xA58BFF
-        case .mint: return 0x3ECF8E
-        case .coral: return 0xF27983
-        case .amber: return 0xE5A93B
-        case .silver: return 0xC8CCD6
+        case .mint: return 0x94E9E1
+        case .cobalt: return 0x96BDFF
+        case .violet: return 0xCEB1FF
+        case .coral: return 0xF2AABB
+        case .amber: return 0xF3C184
+        case .silver: return 0xDBDFE8
         }
     }
     var foregroundHex: UInt32 {
@@ -35,11 +45,12 @@ enum AccentTheme: String, CaseIterable, Identifiable {
 }
 
 enum AssistantOrbStyle: String, CaseIterable, Identifiable {
-    case liquid, halo, aurora, lattice, prism
+    case tide, liquid, halo, aurora, lattice, prism
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
     var detail: String {
         switch self {
+        case .tide: return "Woven strands of blue and sea glass"
         case .liquid: return "Polished, fluid chrome"
         case .halo: return "A dark core with orbital rings"
         case .aurora: return "Soft layers of moving light"
@@ -62,7 +73,7 @@ enum AssistantOrbStyle: String, CaseIterable, Identifiable {
     var glassOpacity: Double {
         get { storedGlassOpacity }
         set {
-            storedGlassOpacity = Self.clamped(newValue, to: 0.35...1, fallback: 0.78)
+            storedGlassOpacity = Self.clamped(newValue, to: 0.35...1, fallback: 0.9)
             defaults.set(storedGlassOpacity, forKey: "jarvis.appearance.glass")
         }
     }
@@ -77,15 +88,15 @@ enum AssistantOrbStyle: String, CaseIterable, Identifiable {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        accent = AccentTheme(rawValue: defaults.string(forKey: "jarvis.appearance.accent") ?? "") ?? .cobalt
+        accent = AccentTheme(rawValue: defaults.string(forKey: "jarvis.appearance.accent") ?? "") ?? .mint
         textSize = InterfaceTextSize(rawValue: defaults.string(forKey: "jarvis.appearance.textSize") ?? "") ?? .standard
-        orbStyle = AssistantOrbStyle(rawValue: defaults.string(forKey: "jarvis.appearance.orb") ?? "") ?? .liquid
-        storedGlassOpacity = Self.clamped((defaults.object(forKey: "jarvis.appearance.glass") as? NSNumber)?.doubleValue ?? 0.78, to: 0.35...1, fallback: 0.78)
+        orbStyle = AssistantOrbStyle(rawValue: defaults.string(forKey: "jarvis.appearance.orb") ?? "") ?? .tide
+        storedGlassOpacity = Self.clamped((defaults.object(forKey: "jarvis.appearance.glass") as? NSNumber)?.doubleValue ?? 0.9, to: 0.35...1, fallback: 0.9)
         storedBorderContrast = Self.clamped((defaults.object(forKey: "jarvis.appearance.contrast") as? NSNumber)?.doubleValue ?? 1, to: 0.5...1.8, fallback: 1)
         animateOrb = (defaults.object(forKey: "jarvis.appearance.motion") as? NSNumber)?.boolValue ?? true
     }
     func reset() {
-        accent = .cobalt; orbStyle = .liquid; textSize = .standard; glassOpacity = 0.78; borderContrast = 1; animateOrb = true
+        accent = .mint; orbStyle = .tide; textSize = .standard; glassOpacity = 0.9; borderContrast = 1; animateOrb = true
     }
     private static func clamped(_ value: Double, to range: ClosedRange<Double>, fallback: Double) -> Double {
         value.isFinite ? min(range.upperBound, max(range.lowerBound, value)) : fallback
