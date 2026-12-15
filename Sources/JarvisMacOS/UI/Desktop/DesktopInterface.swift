@@ -238,16 +238,14 @@ final class DesktopSession {
         ]
         let microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         let accessibility = AXIsProcessTrusted()
-        let speechReady = dictation.modelPhase == .Ready || dictation.modelPhase == .Inference
         let alternativeModels = speechModels.values
         let shortcut = ShortcutSpeechModel.selected
-        let shortcutReady = shortcut == .whisper ? speechReady : alternativeModels.contains {
+        let shortcutReady = alternativeModels.contains {
             $0["id"] as? String == shortcut.rawValue && $0["installed"] as? Bool == true
         }
         let setup: [String: Any] = [
             "microphone": microphone ? "Ready" : "Set up",
             "accessibility": accessibility ? "Ready" : "Set up",
-            "whisper": speechReady ? "Installed" : "Set up",
             "helper": app.backendStatus,
             "postgres": app.postgresStatusText,
             "spotify": app.spotifyNativeAvailable ? "Available" : "Optional",
@@ -484,7 +482,7 @@ final class DesktopSession {
             }
         case "shortcutEngine":
             if let engine = ShortcutSpeechModel(rawValue: text),
-               engine == .whisper || (try? speechModels.runtime(text)) != nil {
+               (try? speechModels.runtime(text)) != nil {
                 UserDefaults.standard.set(text, forKey: "jarvis.shortcutSpeech.engine")
             }
         case "modelIdle":

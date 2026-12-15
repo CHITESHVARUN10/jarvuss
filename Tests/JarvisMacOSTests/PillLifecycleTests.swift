@@ -299,11 +299,5 @@ final class PillLifecycleTests: XCTestCase {
         XCTAssertEqual(STTRouter.shared.owner, .pill)
     }
 
-    func testWakeCommandPreRollIncludesAsynchronousMicrophoneStartup() {
-        let window = WhisperCommandListener.preRollWindow(elapsed: 1.2, captured: 0.1)
-        XCTAssertEqual(window.duration, 1.9, accuracy: 0.0001)
-        XCTAssertEqual(window.duplicateSamples, 1600)
-        XCTAssertEqual(WhisperCommandListener.preRollWindow(elapsed: 30, captured: 0).duration, 8)
-    }
 
 }

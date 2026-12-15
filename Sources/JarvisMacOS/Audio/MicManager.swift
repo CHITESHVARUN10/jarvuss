@@ -289,7 +289,7 @@ final class MicManager: @unchecked Sendable {
     /// Minimal linear-interpolation resampler (mono). No dependency, no
     /// allocation beyond the output — good enough for 48 kHz → 16 kHz
     /// downsampling of short voice clips. `internal` because the pre-roll
-    /// splice (WhisperCommandListener) shares this exact path.
+    /// splice shares this exact path.
     static func resampleLinear(_ samples: [Float], from sourceRate: Double, to targetRate: Double) -> [Float] {
         guard !samples.isEmpty, sourceRate > 0, targetRate > 0, sourceRate != targetRate else {
             return samples

@@ -3,7 +3,7 @@ import AVFoundation
 import AppKit
 
 /// First-run checklist: one row per dependency, each with an inline fix.
-/// Nothing here blocks the app — dictation needs only mic + Whisper; the
+/// Nothing here blocks the app — dictation needs only the mic and a bundled speech model; the
 /// rest (Ollama, Postgres, Spotify) are optional upgrades.
 struct SetupPane: View {
     @ObservedObject var appState: AppState
@@ -103,13 +103,6 @@ struct SetupPane: View {
             return micAuthorized ? ("Ready", .ok) : ("Grant", .warn)
         case .accessibility:
             return has_accessibility_permission() ? ("Ready", .ok) : ("Grant", .warn)
-        case .whisper:
-            let phase = dictation.modelPhase
-            if case .Ready = phase { return ("Installed", .ok) }
-            if case .Inference = phase { return ("Installed", .ok) }
-            if case .NotInstalled = phase { return ("Missing", .warn) }
-            if case .Error = phase { return ("Failed", .danger) }
-            return ("Working", .accent)
         case .ollama:
             if appState.ollamaReachable {
                 return appState.ollamaModelInstalled ? ("Ready", .ok) : ("Pull model", .warn)
@@ -166,25 +159,6 @@ struct SetupPane: View {
                     _ = request_event_posting_permission()
                     return ""
                 }
-            }
-        case .whisper:
-            JRow(title: "Model folder",
-                 sub: "Choose where the speech model is stored (about 1.5 GB)",
-                 first: true) {
-                actionButton("Browse") {
-                    chooseModelFolder()
-                    return ""
-                }
-            }
-            modelPhaseRow
-            Text(get_model_path().toString())
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(JColor.ink3)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            if dictation.modelPhase == .Error || dictation.modelPhase == .NotInstalled {
-                Button("Retry model setup") { dictation.retryModelSetup() }
-                    .jButton()
             }
         case .ollama:
             JRow(title: ollamaInstalled ? "Start Ollama" : "Install Ollama",
@@ -383,16 +357,6 @@ struct SetupPane: View {
         return granted ? "" : "Denied — allow Jarvis in System Settings → Privacy & Security → Microphone."
     }
 
-    private func chooseModelFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.message = "Folder for ggml-large-v3-turbo.bin (applies on next launch)"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        UserDefaults.standard.set(url.path, forKey: "jarvis.stt.modelDir")
-        activity.message = "Model folder set: \(url.path) — applies on next launch."
-    }
-
     private func createJarvisDatabase() async -> String {
         let saved = RuntimeConfiguration.mergedValues()
         let sameConnection = saved["PGUSER"] == pgUser.trimmingCharacters(in: .whitespaces)
@@ -445,7 +409,6 @@ struct SetupPane: View {
 private enum SetupItemKind: String, CaseIterable, Identifiable {
     case microphone
     case accessibility
-    case whisper
     case ollama
     case postgres
     case backend
@@ -457,7 +420,6 @@ private enum SetupItemKind: String, CaseIterable, Identifiable {
         switch self {
         case .microphone:    return "Microphone"
         case .accessibility: return "Accessibility (auto-paste)"
-        case .whisper:       return "Whisper model"
         case .ollama:        return "Ollama + AI model"
         case .postgres:      return "PostgreSQL"
         case .spotify:       return "Spotify"
@@ -469,7 +431,6 @@ private enum SetupItemKind: String, CaseIterable, Identifiable {
         switch self {
         case .microphone:    return "Required for dictation and commands"
         case .accessibility: return "Required for pasting at the cursor"
-        case .whisper:       return "Required — about 1.5 GB, downloads automatically"
         case .ollama:        return "Optional — AI answers and planning"
         case .postgres:      return "Optional — history and usage stats"
         case .spotify:       return "Optional — voice-controlled playback"
@@ -481,7 +442,6 @@ private enum SetupItemKind: String, CaseIterable, Identifiable {
         switch self {
         case .microphone:    return "mic"
         case .accessibility: return "accessibility"
-        case .whisper:       return "waveform"
         case .ollama:        return "brain"
         case .postgres:      return "cylinder.split.1x2"
         case .spotify:       return "music.note"

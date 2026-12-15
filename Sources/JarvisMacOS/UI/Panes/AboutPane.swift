@@ -19,7 +19,7 @@ struct AboutPane: View {
                     kv("arm64")
                 }
                 JRow(title: "Speech core") {
-                    kv("whisper large-v3-turbo")
+                    kv("Fluid Speech Pro · Moonshine v2")
                 }
                 JRow(title: "Intent router") {
                     kv("t5-small")

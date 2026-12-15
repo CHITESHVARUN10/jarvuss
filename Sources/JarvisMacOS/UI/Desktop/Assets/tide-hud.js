@@ -19,7 +19,7 @@ const TIDE_STRANDS = (() => {
 })();
 
 function tideHUD({mode, phase, elapsed = 8, limit = 5, starting = false, partial = '',
-                  engine = 'Whisper Turbo', message = '', original = false, hasOriginal = false,
+                  engine = 'Fluid Speech Pro', message = '', original = false, hasOriginal = false,
                   notice = '', permission = false, commandMeta = '', resultTitle = 'No text field to paste into'}) {
   const e = tideEscape, icon = tideIcon;
   const command = mode === 'command';

@@ -28,13 +28,12 @@ use std::sync::{mpsc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use model_manager::{ModelManager, ModelState};
+use model_manager::ModelState;
 use state::{AppStateMachine, SessionPhase};
 
 static APP: Mutex<Option<AppStateMachine>> = Mutex::new(None);
 static SESSION_EPOCH: state::session::SessionEpoch = state::session::SessionEpoch::new();
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
-static MODEL_SETUP_RUNNING: AtomicBool = AtomicBool::new(false);
 static ALTERNATIVE: Mutex<Option<(u64, alternative::Decoder)>> = Mutex::new(None);
 static MODEL_RESIDENT: AtomicBool = AtomicBool::new(false);
 
@@ -480,73 +479,19 @@ fn get_model_path() -> String {
         .as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// Speech models ship inside the app and are decoded by external runtimes,
+/// so there is nothing to download or verify. Report the core as ready.
 fn retry_model_setup() -> bool {
     if !with_app(|app| matches!(app.phase, SessionPhase::Idle | SessionPhase::Preparing
-        | SessionPhase::Ready | SessionPhase::Error))
-        || MODEL_SETUP_RUNNING.swap(true, Ordering::SeqCst) { return false; }
+        | SessionPhase::Ready | SessionPhase::Error)) { return false; }
     with_app(|app| {
-        app.phase = SessionPhase::Preparing;
-        app.model_state = ModelState::Verifying;
+        app.model_state = ModelState::Ready;
         app.error_message = None;
+        if matches!(app.phase, SessionPhase::Idle | SessionPhase::Preparing | SessionPhase::Error) {
+            app.phase = SessionPhase::Ready;
+        }
     });
     notify_state();
-    // Use the exact path captured at initialization for both download and inference.
-    let directory = std::path::PathBuf::from(get_model_path()).parent().map(|p| p.to_path_buf());
-    thread::spawn(move || {
-        struct SetupGuard;
-        impl Drop for SetupGuard {
-            fn drop(&mut self) { MODEL_SETUP_RUNNING.store(false, Ordering::SeqCst); }
-        }
-        let _guard = SetupGuard;
-        let mut mgr = match ModelManager::new_with_dir_override(directory) {
-            Ok(m) => m,
-            Err(e) => {
-                tracing::error!("Failed to create model manager: {}", e);
-                with_app(|app| {
-                    app.model_state = ModelState::Error;
-                    if alternative_for(SESSION_EPOCH.current()).is_none() {
-                        app.set_error(format!("Cannot open the speech model folder: {e}"));
-                    }
-                });
-                notify_state();
-                return;
-            }
-        };
-
-        with_app(|app| {
-            app.model_state = if mgr.is_installed() { ModelState::Verifying } else { ModelState::Downloading };
-        });
-        notify_state();
-
-        let download_result = mgr.download_with_progress(|progress, speed, remaining| {
-            with_app(|app| {
-                app.set_download_progress(progress, speed.to_string(), remaining.to_string());
-                if remaining == "verifying" { app.model_state = ModelState::Verifying; }
-            });
-            if remaining == "verifying" { notify_state(); }
-            ffi::on_download_progress(progress, speed.to_string(), remaining.to_string());
-        });
-
-        with_app(|app| match download_result {
-            Ok(()) => {
-                app.model_state = ModelState::Ready;
-                if alternative_for(SESSION_EPOCH.current()).is_none() {
-                    app.phase = SessionPhase::Ready;
-                }
-                app.note_activity();
-            }
-            Err(e) => {
-                tracing::error!("Model download failed: {}", e);
-                app.model_state = ModelState::Error;
-                if alternative_for(SESSION_EPOCH.current()).is_none() {
-                    app.set_error(format!("Speech model setup failed: {e}. Retry to resume, or choose a writable model folder."));
-                }
-            }
-        });
-        wake_idle_policy();
-        notify_state();
-    });
-
     true
 }
 

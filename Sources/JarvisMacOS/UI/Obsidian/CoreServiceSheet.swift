@@ -100,7 +100,7 @@ struct ConnectionSheet: View {
                 NoirDivider()
                 factRow("Intent router", "t5-small · int8 ONNX")
                 NoirDivider()
-                factRow("Speech to text", "Apple live speech · Whisper shortcuts")
+                factRow("Speech to text", "Apple or Moonshine live · Fluid Speech Pro shortcuts")
                 NoirDivider()
                 factRow("Endpoint", "127.0.0.1:11434")
                 NoirDivider()

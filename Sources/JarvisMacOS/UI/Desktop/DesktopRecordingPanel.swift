@@ -101,8 +101,7 @@ final class DesktopRecordingPanel: NSView {
             web.deliver("appearance", values)
         }
         let engines: [ShortcutSpeechModel: String] = [
-            .whisper: "Whisper Turbo", .moonshine: "Moonshine v2 Medium",
-            .speedasr: "SpeedASR v1", .fluid: "Fluid Speech Pro"
+            .moonshine: "Moonshine v2 Medium", .fluid: "Fluid Speech Pro"
         ]
         web.deliver("recording", [
             "mode": model.mode == .action ? "command" : "dictation", "phase": phase,
@@ -111,7 +110,7 @@ final class DesktopRecordingPanel: NSView {
             "elapsed": Int(model.recordedSeconds), "limit": model.activeRecordingLimitMinutes,
             "starting": model.captureStarting, "level": model.audioLevel.isFinite ? min(1, max(0, model.audioLevel)) : 0,
             "partial": model.livePreviewEnabled ? model.partialTranscript : "",
-            "engine": engines[.selected] ?? "Whisper Turbo",
+            "engine": engines[.selected] ?? "Fluid Speech Pro",
             "message": model.transcript, "original": model.copyOriginalEnabled ? model.originalTranscript : "",
             "resultTitle": model.copyCardTitle, "notice": model.insertNotice,
             "permission": model.insertNotice.localizedCaseInsensitiveContains("Accessibility")

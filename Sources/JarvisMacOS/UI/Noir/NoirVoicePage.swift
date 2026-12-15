@@ -119,7 +119,7 @@ struct NoirVoicePage: View {
                     NoirSettingRow(title: "Live speech", sub: "Applies when you restart listening.") {
                         Picker("Live speech recognizer", selection: $liveSpeechEngine) {
                             Text("Apple · on device").tag("apple")
-                            Text("Whisper · local fallback").tag("whisper")
+                            Text("Moonshine v2 Medium").tag("moonshine")
                         }.labelsHidden().frame(width: 215)
                     }
                     NoirDivider()
@@ -128,7 +128,7 @@ struct NoirVoicePage: View {
                     }
                     NoirDivider()
                     NoirSettingRow(title: "Shortcut dictation", sub: "Speech recognition runs on this Mac.") {
-                        Text("Whisper Turbo").obsidianFont(size: 11).foregroundStyle(NoirPalette.secondary)
+                        Text(ShortcutSpeechModel.selected == .moonshine ? "Moonshine v2 Medium" : "Fluid Speech Pro").obsidianFont(size: 11).foregroundStyle(NoirPalette.secondary)
                     }
                 }
             }

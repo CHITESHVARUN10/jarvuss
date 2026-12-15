@@ -3,15 +3,16 @@ import CryptoKit
 import Foundation
 
 enum ShortcutSpeechModel: String, CaseIterable {
-    case whisper, moonshine, speedasr, fluid
+    case moonshine, fluid
 
+    /// Whisper Turbo and SpeedASR were removed; old saved choices fall back to Fluid Speech Pro.
     static var selected: Self {
-        UserDefaults.standard.string(forKey: "jarvis.shortcutSpeech.engine").flatMap(Self.init(rawValue:)) ?? .whisper
+        UserDefaults.standard.string(forKey: "jarvis.shortcutSpeech.engine").flatMap(Self.init(rawValue:)) ?? .fluid
     }
 }
 
 enum LiveSpeechModel: String {
-    case apple, whisper, moonshine
+    case apple, moonshine
 
     static var selected: Self {
         let value = ProcessInfo.processInfo.environment["JARVIS_LIVE_SPEECH"]

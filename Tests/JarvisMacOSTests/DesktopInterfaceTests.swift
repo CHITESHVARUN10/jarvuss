@@ -20,9 +20,9 @@ final class DesktopInterfaceTests: XCTestCase {
                 catalog: Array.from(document.getElementById('speechModels').children, row => row.id)
             };
             """, arguments: [:], in: nil, contentWorld: .page) as? [String: [String]]
-        XCTAssertEqual(speech?["shortcuts"], ["whisper", "moonshine", "speedasr", "fluid"])
-        XCTAssertEqual(speech?["live"], ["apple", "whisper", "moonshine"])
-        XCTAssertEqual(speech?["catalog"], ["speech-model-moonshine", "speech-model-speedasr", "speech-model-fluid"])
+        XCTAssertEqual(speech?["shortcuts"], ["fluid", "moonshine"])
+        XCTAssertEqual(speech?["live"], ["apple", "moonshine"])
+        XCTAssertEqual(speech?["catalog"], ["speech-model-moonshine", "speech-model-fluid"])
 
         let badges = try await web.callAsyncJavaScript("""
             const {state} = await native('ready');
@@ -36,7 +36,7 @@ final class DesktopInterfaceTests: XCTestCase {
             return result;
             """, arguments: [:], in: nil, contentWorld: .page) as? [String: String]
         XCTAssertEqual(badges, ["shortcut": "Fluid Speech Pro", "live": "Live · Moonshine v2 Medium",
-                               "value": "0", "min": "0", "max": "1440", "label": "Whisper idle timeout in minutes",
+                               "value": "0", "min": "0", "max": "1440", "label": "Speech model idle timeout in minutes",
                                "toggle": "true"])
 
         let initialTitle = try await web.evaluateJavaScript("document.getElementById('presTitle').textContent") as? String

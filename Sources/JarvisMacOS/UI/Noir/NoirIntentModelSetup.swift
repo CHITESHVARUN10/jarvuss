@@ -41,7 +41,7 @@ struct NoirIntentModelDetail: View {
     @ObservedObject var model: IntentModelSetup
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("This small model helps Jarvis understand commands locally. It is separate from Whisper transcription and the Ollama model. A Hugging Face account is not required.")
+            Text("This small model helps Jarvis understand commands locally. It is separate from speech transcription and the Ollama model. A Hugging Face account is not required.")
                 .obsidianFont(size: 12).lineSpacing(4).foregroundStyle(NoirPalette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             NoirCard {

@@ -177,7 +177,7 @@ private struct OllamaDetail: View {
             }
             JRow(title: "Speech to text",
                  sub: "On-device transcription") {
-                Text("Whisper large-v3-turbo")
+                Text("Fluid Speech Pro · Moonshine v2")
                     .font(JType.kv)
                     .foregroundStyle(JColor.ink2)
             }

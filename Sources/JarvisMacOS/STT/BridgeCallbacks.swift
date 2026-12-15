@@ -159,10 +159,6 @@ func on_download_progress(progress: Float, speed: RustString, remaining: RustStr
 
 func on_capture_started(session_id: UInt64) {
     CrashDiagnostics.shared.record("capture_started", fields: ["generation": String(session_id)])
-    DispatchQueue.main.async {
-        guard session_id == get_session_generation() else { return }
-        WhisperCommandListener.shared.captureDidStart()
-    }
 }
 
 func on_verification_audio_ready(session_id: UInt64) {
@@ -174,7 +170,7 @@ func on_verification_audio_ready(session_id: UInt64) {
                 trace: DictationController.shared.pipelineTrace)
         case .command:
             AppState.shared?.prepareNativeVoiceEvidence(generation: session_id, isAction: false,
-                trace: WhisperCommandListener.shared.captureTrace)
+                trace: nil)
         default: break
         }
     }

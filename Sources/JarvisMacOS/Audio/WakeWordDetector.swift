@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Why this exists: the VAD is reactive — it fires 250–400 ms after speech
 /// starts, so the wake word's first syllables only survive because the
-/// pre-roll (WhisperCommandListener) splices them back in from the mic ring.
+/// pre-roll splices them back in from the mic ring.
 /// A real-time acoustic detector removes the dependency on the wake word
 /// surviving transcription at all: on detection the app anchors the pre-roll
 /// precisely, confirms with a cue, and accepts the following utterance as the

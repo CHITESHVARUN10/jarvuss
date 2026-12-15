@@ -184,7 +184,6 @@ final class STTRouter {
         // inference, NO callback wait. Waiting for a silent final (the old
         // behavior) left the pill dead whenever the empty-stop path emitted
         // no job; AgentTalk never waits, it just starts.
-        WhisperCommandListener.shared.cancelUtterance()
         cancelCapture()
         owner = .none
         onLog?("[STT] Pill preempted a command utterance — abandoned instantly, starting pill.")
@@ -220,7 +219,6 @@ final class STTRouter {
         pendingActionAfterCommand = false
         pendingActionRetries = 0
         suppressCommandResult = false
-        WhisperCommandListener.shared.cancelUtterance()
         cancelCapture()
         releaseModalOwner()
     }
@@ -319,7 +317,6 @@ final class STTRouter {
         pendingActionRetries = 0
         pillSuppressesCommandVAD = true
         suppressCommandClaimsUntil = Date().addingTimeInterval(0.5)
-        WhisperCommandListener.shared.cancelUtterance()
         cancelCapture()
         owner = .none
         onLog?("[STT] Action preempted a command utterance — abandoned instantly, starting action pill.")

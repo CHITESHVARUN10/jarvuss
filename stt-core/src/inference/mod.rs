@@ -1,5 +1,4 @@
-//! Whisper inference wrapper.
-//! Manages model lifecycle and transcription pipeline.
+//! Legacy engine stub plus the speech filters shared by every decoder.
 
 pub mod engine;
 

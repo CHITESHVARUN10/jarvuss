@@ -345,20 +345,6 @@ final class AppState: ObservableObject {
         displayController.onLog = { [weak self] msg in
             Task { @MainActor in self?.appendLog(msg) }
         }
-        // Wire Whisper command transcripts (VAD-segmented utterances from the
-        // Rust STT core) into the existing transcript pipeline.
-        STTRouter.shared.onCommandTranscript = { [weak self] text in
-            MainActor.assumeIsolated {
-                guard let self, self.isLiveListening, !self.isStoppingMicrophone else { return }
-                self.appendLog("[Speech][Whisper] FINAL: '\(text)'")
-                let trace = WhisperCommandListener.shared.takeTrace(for: text)
-                CommandTestHarness.shared.finishSpeechTrial(mode: "live", model: "whisper", transcript: text)
-                let evidence = self.takeNativeVoiceEvidence(required: self.voiceModeRequiresVerify)
-                PipelineTrace.$current.withValue(trace) {
-                    self.handleTranscript(text, isFinal: true, evidence: evidence)
-                }
-            }
-        }
         // Action pill (⌘⇧A): the press is the intent — no wake word, no
         // voice-mode gate. Runs through the SAME verify/execute path as
         // typed commands (verify per the user setting above).
@@ -707,23 +693,23 @@ final class AppState: ObservableObject {
             isStoppingMicrophone = false
 
             // Hard reset mic session state before reinitializing.
-            // Speech recognition is fully offline (Whisper STT core) —
+            // Speech recognition is fully offline (bundled speech models) —
             // no Speech permission needed, mic permission only.
             resetVoicePipelineState()
-            WhisperCommandListener.shared.reset()
-            AppleStreamingRecognizer.shared.cancel()
+                AppleStreamingRecognizer.shared.cancel()
             MoonshineStreamingRecognizer.shared.stop()
             micManager.stopListening()
 
-            activeLiveSpeechModel = presentsUI ? LiveSpeechModel.selected : .whisper
-            switch activeLiveSpeechModel {
-            case .apple:
-                appendLog("Preparing Apple on-device speech…")
-                try await AppleStreamingRecognizer.shared.prepare()
-            case .moonshine:
-                appendLog("Preparing Moonshine v2 Medium…")
-                try await MoonshineStreamingRecognizer.shared.prepare()
-            case .whisper: break
+            activeLiveSpeechModel = LiveSpeechModel.selected
+            if presentsUI {
+                switch activeLiveSpeechModel {
+                case .apple:
+                    appendLog("Preparing Apple on-device speech…")
+                    try await AppleStreamingRecognizer.shared.prepare()
+                case .moonshine:
+                    appendLog("Preparing Moonshine v2 Medium…")
+                    try await MoonshineStreamingRecognizer.shared.prepare()
+                }
             }
             guard microphoneSessionID == sessionID, !Task.isCancelled else { return }
 
@@ -801,7 +787,6 @@ final class AppState: ObservableObject {
         // Stopping a transient pill mic leaves its separate Rust capture
         // alive until the sealed audio is handed off.
         if cancelPill || STTRouter.shared.owner == .command { discardNativeVoiceEvidence() }
-        WhisperCommandListener.shared.reset()
         AppleStreamingRecognizer.shared.cancel()
         MoonshineStreamingRecognizer.shared.stop()
         micManager.stopListening()
@@ -1426,139 +1411,35 @@ final class AppState: ObservableObject {
                              voiceGate.noiseFloorDB, voiceGate.startThresholdDB, voiceGate.continueThresholdDB))
         }
 
-        if activeLiveSpeechModel != .whisper {
-            let voice = voiceGate.isVoice(smoothedAudioLevelDB, wasVoice: previousVoiceDetected)
-            if voice {
-                lastVoiceTimestamp = now
-                if !previousVoiceDetected {
-                    previousVoiceDetected = true; recordingStartedAt = now
-                    endpointPartial = ""
-                    endpointPartialChangedAt = now
-                    warmedVoiceForUtterance = false
-                    partialPlan = nil
-                    assistantState = .recording
-                    appendLog(String(format: "Recording started (voice %.0f dB, room %.0f dB).",
-                                     smoothedAudioLevelDB, voiceGate.noiseFloorDB))
-                }
-                warmVoiceDuringUtterance(now: now)
-                if activeLiveSpeechModel == .moonshine { MoonshineStreamingRecognizer.shared.begin() }
-                else { AppleStreamingRecognizer.shared.begin() }
-            }
-            if previousVoiceDetected,
-               let reason = Self.streamingEndReason(
-                   silence: voice ? 0 : now.timeIntervalSince(lastVoiceTimestamp),
-                   silenceNeeded: voice ? .infinity : liveSilenceDuration(now: now, fallback: 0.65),
-                   partial: endpointPartial,
-                   partialStableFor: now.timeIntervalSince(endpointPartialChangedAt),
-                   recordingFor: now.timeIntervalSince(recordingStartedAt)) {
-                previousVoiceDetected = false
-                appendLog("Recording ended (\(reason)).")
-                if activeLiveSpeechModel == .moonshine { MoonshineStreamingRecognizer.shared.end() }
-                else { AppleStreamingRecognizer.shared.end() }
-                if assistantState != .executing { assistantState = .listening }
-            }
-            return
-        }
-
-        // Whisper STT processes the utterance only when VAD sees silence.
-        // Continuous speech NEVER ends the utterance on its own — the end
-        // comes from the 30 s WhisperCommandListener failsafe, and by then
-        // the tail is cut, the embedding is garbage, and nothing executes.
-        // So: treat a long run of UNBROKEN voice as its own boundary.
-        // Mid-speech split (8.0 s voiced): end the current utterance so its
-        // transcript routes; the next voiced tick re-opens a fresh one.
-        // Short natural pauses still end via the silence rule below.
-        // All split/end claims are suppressed while the pill owns the core.
-        if previousVoiceDetected, !STTRouter.shared.pillSuppressesCommandVAD {
-            let voicedRun = now.timeIntervalSince(recordingStartedAt)
-            if voicedRun >= Self.maxContinuousSpeechSeconds {
-                previousVoiceDetected = false
-                recordingStartedAt = now
-                lastVoiceTimestamp = now
-                assistantState = .processing
-                appendLog("Recording split (continuous speech \(String(format: "%.1f", voicedRun))s) — transcribing segment; tail re-arms.")
-                WhisperCommandListener.shared.endUtterance()
-                // Re-arm NOW instead of waiting for a fresh rising edge: the
-                // user is still mid-sentence. The core is busy inferring the
-                // segment just ended, so this claim usually loses and the
-                // per-tick retry below opens the follow-up recording the
-                // moment it frees — pre-roll covering the inference gap.
-                WhisperCommandListener.shared.beginUtterance()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                    guard let self else { return }
-                    if self.assistantState != .executing {
-                        self.assistantState = self.micActive ? .listening : .idle
-                    }
-                }
-                return
-            }
-        }
-
-        let voiceDetected = voiceGate.isVoice(smoothedAudioLevelDB, wasVoice: previousVoiceDetected)
-
-        if voiceDetected {
+        let voice = voiceGate.isVoice(smoothedAudioLevelDB, wasVoice: previousVoiceDetected)
+        if voice {
             lastVoiceTimestamp = now
-            if previousVoiceDetected { warmVoiceDuringUtterance(now: now) }
             if !previousVoiceDetected {
-                previousVoiceDetected = true
+                previousVoiceDetected = true; recordingStartedAt = now
                 endpointPartial = ""
+                endpointPartialChangedAt = now
                 warmedVoiceForUtterance = false
                 partialPlan = nil
-                recordingStartedAt = now
                 assistantState = .recording
-                appendLog("Recording started (voice detected).")
-                // Start a Whisper utterance on the STT core — unless a
-                // push-to-talk pill owns it (⌘⇧D / ⌘⇧A active): then VAD
-                // must not steal claims, or the next pill toggle loses
-                // the race. Level metering above keeps running regardless.
-                if !STTRouter.shared.pillSuppressesCommandVAD {
-                    WhisperCommandListener.shared.beginUtterance()
-                }
-            } else if !STTRouter.shared.pillSuppressesCommandVAD,
-                      !WhisperCommandListener.shared.isUtteranceActive {
-                // Core-busy retry: the rising edge tried to claim the core
-                // while it was busy (previous final inferring, model
-                // reloading) and the whole voiced run would otherwise be lost
-                // with no retry — the "phantom recording" (Swift shows
-                // Recording, Rust captured nothing). One cheap attempt per
-                // VAD tick; once the core frees, this lands and the pre-roll
-                // covers the gap since speech actually started.
-                WhisperCommandListener.shared.beginUtterance()
+                appendLog(String(format: "Recording started (voice %.0f dB, room %.0f dB).",
+                                 smoothedAudioLevelDB, voiceGate.noiseFloorDB))
             }
-            return
+            warmVoiceDuringUtterance(now: now)
+            if activeLiveSpeechModel == .moonshine { MoonshineStreamingRecognizer.shared.begin() }
+            else { AppleStreamingRecognizer.shared.begin() }
         }
-
-        if previousVoiceDetected {
-            let silenceDuration = now.timeIntervalSince(lastVoiceTimestamp)
-            let recordingDuration = now.timeIntervalSince(recordingStartedAt)
-
-            if recordingDuration >= minimumRecordingDuration && silenceDuration >= liveSilenceDuration(now: now, fallback: requiredSilenceDuration) {
-                previousVoiceDetected = false
-                assistantState = .processing
-                appendLog("Recording ended (silence detected).")
-                // Finish the Whisper utterance — its transcript arrives
-                // asynchronously via STTRouter → handleTranscript(isFinal:).
-                // Suppressed while a pill owns the core (pills stop their
-                // own recordings via toggle, not via VAD).
-                if !STTRouter.shared.pillSuppressesCommandVAD {
-                    WhisperCommandListener.shared.endUtterance()
-                }
-
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                    guard let self else { return }
-                    if self.assistantState != .executing {
-                        self.assistantState = self.micActive ? .listening : .idle
-                    }
-                }
-            }
-            return
-        }
-
-        // Only when the state actually needs to change: @Published emits on
-        // every assignment, equal or not, so re-setting .listening each tick
-        // would re-render every observer at audio rate while idle-listening.
-        if micActive && assistantState != .executing && assistantState != .processing && assistantState != .listening {
-            assistantState = .listening
+        if previousVoiceDetected,
+           let reason = Self.streamingEndReason(
+               silence: voice ? 0 : now.timeIntervalSince(lastVoiceTimestamp),
+               silenceNeeded: voice ? .infinity : liveSilenceDuration(now: now, fallback: 0.65),
+               partial: endpointPartial,
+               partialStableFor: now.timeIntervalSince(endpointPartialChangedAt),
+               recordingFor: now.timeIntervalSince(recordingStartedAt)) {
+            previousVoiceDetected = false
+            appendLog("Recording ended (\(reason)).")
+            if activeLiveSpeechModel == .moonshine { MoonshineStreamingRecognizer.shared.end() }
+            else { AppleStreamingRecognizer.shared.end() }
+            if assistantState != .executing { assistantState = .listening }
         }
     }
 

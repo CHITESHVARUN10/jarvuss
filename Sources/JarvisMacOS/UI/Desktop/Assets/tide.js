@@ -22,7 +22,7 @@ const ORBS = {
   prism: ['Prism', 'Faceted, reflective geometry']
 };
 const TITLES = {assistant: 'Assistant', voice: 'Voice & Speech', routines: 'Routines', activity: 'Activity', appearance: 'Appearance', settings: 'Settings'};
-const NAMES = {whisper: 'Whisper Turbo', apple: 'Apple Speech', moonshine: 'Moonshine v2 Medium', speedasr: 'SpeedASR v1', fluid: 'Fluid Speech Pro'};
+const NAMES = {apple: 'Apple Speech', moonshine: 'Moonshine v2 Medium', fluid: 'Fluid Speech Pro'};
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const S = {view: 'assistant', accent: 'mint', orb: 'tide', animate: true, scale: 1, glass: 90, contrast: 100, listening: false, scope: ''};
 let state, settingsTab = 'general', voiceTab = 'recognition', activityFilter = 'all', range = 'week';
@@ -629,8 +629,8 @@ let previewOriginal = false;
 function panelPreview() {
   const box = markup => `<div class="float"><div class="voicebox">${markup}</div></div>`;
   const result = () => box(tideHUD({mode: 'dictation', phase: 'result', original: previewOriginal, hasOriginal: true,
-    message: SAMPLE[previewOriginal ? 'original' : 'formatted'], engine: NAMES[state?.preferences.shortcutEngine] ?? 'Whisper Turbo'}));
-  const engine = NAMES[state?.preferences.shortcutEngine] ?? 'Whisper Turbo';
+    message: SAMPLE[previewOriginal ? 'original' : 'formatted'], engine: NAMES[state?.preferences.shortcutEngine] ?? 'Fluid Speech Pro'}));
+  const engine = NAMES[state?.preferences.shortcutEngine] ?? 'Fluid Speech Pro';
   dialog('panels', 'Shortcut panels', `<div class="gallery" id="gallery">
     <h3>Dictation · ⇧⌘D</h3>${box(tideHUD({mode: 'dictation', phase: 'recording', engine}))}${box(tideHUD({mode: 'dictation', phase: 'processing', engine}))}<div data-slot="result">${result()}</div>
     <p class="note" style="text-align:center">When pasting succeeds, the panel closes by itself.</p>
@@ -704,7 +704,6 @@ $('#crumb').onclick = () => { const key = subpage; closeSub(); $(`[data-sub="${k
 const ESSENTIALS = [
   ['microphone', 'Microphone', 'For dictation and voice commands.', 'mic', 'violet'],
   ['accessibility', 'Accessibility', 'For inserting text at your cursor and controlling apps.', 'app', ''],
-  ['whisper', 'Whisper speech model', 'On-device transcription.', 'wave', 'teal'],
   ['intentModel', 'Intent command model', 'On-device command understanding.', 'cpu', 'teal'],
   ['ollama', 'Ollama and AI model', 'For answers and multi-step planning.', 'server', 'grey'],
   ['postgres', 'PostgreSQL', 'For activity history and insights.', 'db', 'grey'],

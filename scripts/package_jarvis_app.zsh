@@ -12,7 +12,7 @@ for option in "$@"; do
     --no-open) OPEN_APP=0 ;;
     --install) INSTALL_APP=1 ;;
     --speech-models=*) speech_selection="${option#--speech-models=}"; SPEECH_MODELS+=("${(@s:,:)speech_selection}") ;;
-    *) echo "Usage: $0 [--refresh-app] [--install] [--no-open] [--speech-models=all|moonshine,speedasr,fluid]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--refresh-app] [--install] [--no-open] [--speech-models=all|moonshine,fluid]" >&2; exit 2 ;;
   esac
 done
 
@@ -98,8 +98,10 @@ rsync -a --delete "$ROOT_DIR/.build/speech-runtime/" "$APP_CONTENTS/Frameworks/J
 mkdir -p "$APP_RESOURCES/punctuation-model"
 rsync -a --delete "$ROOT_DIR/.build/punctuation-model/" "$APP_RESOURCES/punctuation-model/"
 if (( ${#SPEECH_MODELS} )); then
+  # Rebuild the folder so removed models (Whisper, SpeedASR) never linger.
+  rm -rf "$APP_RESOURCES/speech-models"
   mkdir -p "$APP_RESOURCES/speech-models"
-  for speech_model in moonshine speedasr fluid; do
+  for speech_model in moonshine fluid; do
     if (( ${SPEECH_MODELS[(Ie)all]} || ${SPEECH_MODELS[(Ie)$speech_model]} )); then
       mkdir -p "$APP_RESOURCES/speech-models/$speech_model"
       rsync -a --delete "$ROOT_DIR/.build/speech-weights/$speech_model/" "$APP_RESOURCES/speech-models/$speech_model/"
@@ -214,6 +216,9 @@ if (( INSTALL_APP )); then
       exit 1
     fi
   fi
+  # Replace, never merge: ditto onto an existing bundle keeps files that were
+  # removed from the build (old speech models) and breaks the signature seal.
+  rm -rf /Applications/Jarvis.app
   ditto "$APP_BUNDLE" /Applications/Jarvis.app
   codesign --verify --deep /Applications/Jarvis.app
   INSTALLED_UUID="$(xcrun dwarfdump --uuid /Applications/Jarvis.app/Contents/MacOS/Jarvis | awk '{print $2; exit}')"

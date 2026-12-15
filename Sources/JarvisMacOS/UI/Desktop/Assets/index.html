@@ -85,15 +85,14 @@
             <section class="section"><h3>Speech models</h3><div class="group">
               <div class="line"><div>Shortcut speech<small>For voice commands and dictation.</small></div>
                 <select id="shortcutModel" data-pref="shortcutEngine" aria-label="Shortcut speech model">
-                  <option value="whisper">Whisper Turbo</option><option value="moonshine">Moonshine v2 Medium</option>
-                  <option value="speedasr" disabled>SpeedASR v1 (not installed)</option><option value="fluid" disabled>Fluid Speech Pro (not installed)</option>
+                  <option value="fluid" disabled>Fluid Speech Pro (not installed)</option><option value="moonshine">Moonshine v2 Medium</option>
                 </select></div>
               <div class="line"><div>Live listening<small>Takes effect the next time live listening starts.</small></div>
                 <select id="liveModel" data-pref="engine" aria-label="Live speech model">
-                  <option value="apple">Apple Speech</option><option value="whisper">Whisper Turbo</option><option value="moonshine">Moonshine v2 Medium</option>
+                  <option value="apple">Apple Speech</option><option value="moonshine">Moonshine v2 Medium</option>
                 </select></div>
-              <div class="line"><div>Unload when idle<small>Minutes before Whisper leaves memory. Enter 0 to keep it loaded.</small></div>
-                <span class="unit"><input class="field num" type="number" min="0" max="1440" value="15" data-pref="modelIdle" aria-label="Whisper idle timeout in minutes">min</span></div>
+              <div class="line"><div>Unload when idle<small>Minutes before the speech model leaves memory. Enter 0 to keep it loaded.</small></div>
+                <span class="unit"><input class="field num" type="number" min="0" max="1440" value="15" data-pref="modelIdle" aria-label="Speech model idle timeout in minutes">min</span></div>
               <div class="line"><div>Apple Speech language<small>A locale such as en-IN, en-US or en-GB.</small></div>
                 <input class="field short" value="en-IN" data-pref="locale" maxlength="32" aria-label="Apple Speech language"></div>
             </div></section>

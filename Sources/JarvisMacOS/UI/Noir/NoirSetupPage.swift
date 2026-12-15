@@ -7,7 +7,6 @@ import AVFoundation
 enum NoirSetupKind: String, CaseIterable, Identifiable {
     case microphone
     case accessibility
-    case whisper
     case intentModel
     case ollama
     case postgres
@@ -20,7 +19,6 @@ enum NoirSetupKind: String, CaseIterable, Identifiable {
         switch self {
         case .microphone:    return "Microphone"
         case .accessibility: return "Accessibility"
-        case .whisper:       return "Whisper speech model"
         case .intentModel:   return "Intent command model"
         case .ollama:        return "Ollama + AI model"
         case .postgres:      return "PostgreSQL"
@@ -33,7 +31,6 @@ enum NoirSetupKind: String, CaseIterable, Identifiable {
         switch self {
         case .microphone:    return "For dictation and voice commands."
         case .accessibility: return "For inserting text at your cursor."
-        case .whisper:       return "On-device transcription · approximately 1.5 GB."
         case .intentModel:   return "On-device command understanding · approximately 206 MB."
         case .ollama:        return "For AI answers and command planning."
         case .postgres:      return "For activity history and usage insights."
@@ -46,7 +43,6 @@ enum NoirSetupKind: String, CaseIterable, Identifiable {
         switch self {
         case .microphone:    return "mic"
         case .accessibility: return "accessibility"
-        case .whisper:       return "waveform"
         case .intentModel:   return "point.3.connected.trianglepath.dotted"
         case .ollama:        return "sparkle"
         case .postgres:      return "cylinder"
@@ -235,13 +231,6 @@ struct NoirSetupPage: View {
                                ready: granted)
         case .intentModel:
             return SetupStatus(text: intentModel.isInstalled ? "Installed" : "Optional", kind: intentModel.isInstalled ? .green : .neutral, ready: intentModel.isInstalled)
-        case .whisper:
-            let phase = dictation.modelPhase
-            if case .Ready = phase { return SetupStatus(text: "Installed", kind: .green, ready: true) }
-            if case .Inference = phase { return SetupStatus(text: "Installed", kind: .green, ready: true) }
-            if case .NotInstalled = phase { return SetupStatus(text: "Missing", kind: .amber, ready: false) }
-            if case .Error = phase { return SetupStatus(text: "Failed", kind: .red, ready: false) }
-            return SetupStatus(text: "Working", kind: .accent, ready: false)
         case .ollama:
             if appState.ollamaReachable {
                 return appState.ollamaModelInstalled
@@ -431,33 +420,6 @@ struct SetupDetailSheet: View {
         case .intentModel:
             NoirIntentModelDetail(model: intentModel)
 
-        case .whisper:
-            Text("Shortcut dictation uses Whisper large-v3-turbo (approximately 1.5 GB). Live commands use Apple on-device speech by default; choose its language or the Whisper fallback in Voice & speech → Recognition.")
-                .obsidianFont(size: 11)
-                .lineSpacing(5)
-                .foregroundStyle(NoirPalette.muted)
-
-            statusRow("Model", whisperStatusText,
-                      kind: whisperReady ? .green : .amber)
-
-            Text(whisperPhaseNote)
-                .obsidianFont(size: 11)
-                .foregroundStyle(NoirPalette.muted)
-
-            Text(get_model_path().toString())
-                .obsidianFont(size: 10, design: .monospaced)
-                .foregroundStyle(NoirPalette.secondary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if dictation.modelPhase == .Error || dictation.modelPhase == .NotInstalled {
-                Button("Retry model setup") { dictation.retryModelSetup() }
-                    .buttonStyle(NoirButtonStyle(intent: .primary))
-            }
-
-            Button("Choose model folder") { chooseModelFolder() }
-                .buttonStyle(NoirButtonStyle(intent: .primary))
-
         case .ollama:
             NoirCard {
                 VStack(spacing: 0) {
@@ -581,40 +543,6 @@ struct SetupDetailSheet: View {
 
     // MARK: Status helpers
 
-    private var whisperReady: Bool {
-        if case .Ready = dictation.modelPhase { return true }
-        if case .Inference = dictation.modelPhase { return true }
-        return false
-    }
-
-    private var whisperStatusText: String {
-        let phase = dictation.modelPhase
-        if case .Ready = phase { return "Installed" }
-        if case .Inference = phase { return "Installed" }
-        if case .NotInstalled = phase { return "Missing" }
-        if case .Error = phase { return "Failed" }
-        return "Working"
-    }
-
-    private var whisperPhaseNote: String {
-        let phase = dictation.modelPhase
-        if case .NotInstalled = phase {
-            return "The model is not ready. Use Retry model setup to resume the download."
-        }
-        if case .Ready = phase { return "Installed and ready." }
-        if case .Downloading = phase {
-            let pct = Int(dictation.downloadProgress * 100)
-            return "Downloading: \(pct)% · \(dictation.downloadSpeed) · \(dictation.downloadRemaining) remaining"
-        }
-        if case .Error = phase {
-            return dictation.errorMessage.isEmpty
-                ? "Model setup failed. Use Retry to resume the download."
-                : dictation.errorMessage
-        }
-        if case .Verifying = phase { return "Download complete. Verifying the model before it can be used…" }
-        return "Phase: \(phase)"
-    }
-
     private var postgresConfiguredSub: String {
         appState.postgresConfigured
             ? "Write commands and stats to Postgres."
@@ -696,16 +624,6 @@ struct SetupDetailSheet: View {
                 ? "Microphone access granted."
                 : "Denied — allow Jarvis in System Settings → Privacy & Security → Microphone."
         }
-    }
-
-    private func chooseModelFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.message = "Folder for ggml-large-v3-turbo.bin (applies on next launch)"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        UserDefaults.standard.set(url.path, forKey: "jarvis.stt.modelDir")
-        notice = "Model folder set: \(url.path) — applies on next launch."
     }
 
     private func installOllama() {

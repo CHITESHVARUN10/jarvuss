@@ -28,7 +28,7 @@ struct NoirAboutPage: View {
                             NoirDivider()
                             fact("Architecture", "arm64")
                             NoirDivider()
-                            fact("Speech engine", "Whisper large-v3-turbo")
+                            fact("Speech engine", "Fluid Speech Pro · Moonshine v2")
                             NoirDivider()
                             fact("Intent router", "t5-small")
                         }

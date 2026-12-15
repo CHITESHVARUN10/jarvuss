@@ -28,12 +28,16 @@ struct DictationCapture {
     var seconds: () -> Double = { 0 }
     var configureLimit: (UInt64) -> Void = { _ in }
     var configureIdleTimeout: (UInt64) -> Void = { _ in }
+    /// The real Rust capture decodes with a bundled speech runtime
+    /// (Fluid Speech Pro or Moonshine). Injected test captures start directly.
+    var usesSpeechRuntime = false
 
     static let native = DictationCapture(phase: { get_app_phase() }, start: { start_recording() },
         stop: { stop_recording() }, cancel: { cancel_recording() },
         fail: { fail_recording($0) }, error: { get_error_message().toString() },
         ready: { is_capture_ready() }, seconds: { get_recorded_seconds() },
-        configureLimit: { set_recording_limit($0) }, configureIdleTimeout: { set_model_idle_timeout($0) })
+        configureLimit: { set_recording_limit($0) }, configureIdleTimeout: { set_model_idle_timeout($0) },
+        usesSpeechRuntime: true)
 }
 
 @MainActor
@@ -314,7 +318,7 @@ final class DictationController: ObservableObject {
         shortcutPreparing = false
         captureStarting = false
         if let mode { self.mode = mode }
-        activeSpeechModel = presentsUI ? ShortcutSpeechModel.selected : .whisper
+        activeSpeechModel = ShortcutSpeechModel.selected
         pendingStartExpiry?.cancel()
         pendingStartOnReady = false
         if !STTRouter.shared.isModalOwner {
@@ -549,17 +553,17 @@ final class DictationController: ObservableObject {
 
     private func shortcutStartPhase() -> AppPhase {
         let nativePhase = capture.phase()
-        guard presentsUI, ShortcutSpeechModel.selected != .whisper else { return nativePhase }
+        guard presentsUI, capture.usesSpeechRuntime else { return nativePhase }
         switch nativePhase {
         case .Idle, .Preparing, .Error: return .Ready
         default: return nativePhase
         }
     }
 
-    private(set) var activeSpeechModel: ShortcutSpeechModel = .whisper
+    private(set) var activeSpeechModel: ShortcutSpeechModel = .fluid
 
     private func startDictation() {
-        activeSpeechModel = presentsUI ? ShortcutSpeechModel.selected : .whisper
+        activeSpeechModel = ShortcutSpeechModel.selected
         stopRequestedAt = nil
         diagnosticSessionID = UUID().uuidString
         pipelineTrace = presentsUI ? PipelineTrace(id: UUID(uuidString: diagnosticSessionID)!, source: mode == .action ? "action_pill" : "dictation") : nil
@@ -592,11 +596,11 @@ final class DictationController: ObservableObject {
         showPanel()
         let ok: Bool
         do {
-            if activeSpeechModel == .whisper {
-                ok = capture.start()
-            } else {
+            if capture.usesSpeechRuntime {
                 let runtime = try SpeechModels.shared.runtime(activeSpeechModel.rawValue)
                 ok = start_alternative_recording(activeSpeechModel.rawValue, runtime.executable.path, runtime.directory.path)
+            } else {
+                ok = capture.start()
             }
         } catch {
             receiveCaptureError(error.localizedDescription)

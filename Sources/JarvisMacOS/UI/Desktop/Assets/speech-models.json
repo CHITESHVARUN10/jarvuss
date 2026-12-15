@@ -50,44 +50,6 @@
     ]
   },
   {
-    "id": "speedasr",
-    "name": "SpeedASR v1",
-    "source": "SpeedAudio",
-    "detail": "English \u00b7 Shortcuts \u00b7 266 MB",
-    "files": [
-      {
-        "name": "encoder-epoch-99-avg-1.onnx",
-        "url": "https://huggingface.co/SpeedAudio261119/SpeedASR-v1-65M/resolve/222829c201d4f94538af7c3af83a1d933d312721/onnx/encoder-epoch-99-avg-1.onnx",
-        "sha256": "768fedad168901e872e46477b347adc95cc304ed9ee60ee57c95b60916da42f0",
-        "bytes": 263111425
-      },
-      {
-        "name": "decoder-epoch-99-avg-1.onnx",
-        "url": "https://huggingface.co/SpeedAudio261119/SpeedASR-v1-65M/resolve/222829c201d4f94538af7c3af83a1d933d312721/onnx/decoder-epoch-99-avg-1.onnx",
-        "sha256": "1fc497358cc2f63d4dcd3f249da1e4f29a04315c5d7e4aa358cfaf17ea8d5db1",
-        "bytes": 2101273
-      },
-      {
-        "name": "joiner-epoch-99-avg-1.onnx",
-        "url": "https://huggingface.co/SpeedAudio261119/SpeedASR-v1-65M/resolve/222829c201d4f94538af7c3af83a1d933d312721/onnx/joiner-epoch-99-avg-1.onnx",
-        "sha256": "c26540ac6d9ac00191436193bc22a8dd3ceae7bd3a83058aa2d18e1470bed5f4",
-        "bytes": 1026462
-      },
-      {
-        "name": "tokens.txt",
-        "url": "https://huggingface.co/SpeedAudio261119/SpeedASR-v1-65M/resolve/222829c201d4f94538af7c3af83a1d933d312721/tokens.txt",
-        "sha256": "a238b7a0fa67aa6be998ca13dd129d69c50639970583e32232dd149e5448210a",
-        "bytes": 5180
-      },
-      {
-        "name": "LICENSE",
-        "url": "https://huggingface.co/SpeedAudio261119/SpeedASR-v1-65M/resolve/222829c201d4f94538af7c3af83a1d933d312721/LICENSE",
-        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-        "bytes": 11358
-      }
-    ]
-  },
-  {
     "id": "fluid",
     "name": "Fluid Speech Pro",
     "source": "FluidVoice",
