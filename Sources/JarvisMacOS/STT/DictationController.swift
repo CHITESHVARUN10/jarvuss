@@ -591,6 +591,10 @@ final class DictationController: ObservableObject {
         insertedAtCursor = false
         errorMessage = ""
 
+        // Give browsers and Electron apps the length of the recording to expose
+        // the focused field, so the paste does not have to wait for it.
+        if presentsUI && mode == .dictate && insertAtCursorEnabled { DictationInsertion.prepareFrontmostApp() }
+
         // Panel FIRST (agentTalk order): the press must always produce
         // something visible, even if the core then refuses to record.
         showPanel()
@@ -1026,6 +1030,7 @@ final class DictationController: ObservableObject {
         pendingStartMode = .dictate
         STTRouter.shared.cancelPendingModalStarts()
         invalidateFormatting()
+        if presentsUI { DictationInsertion.releaseWokenApps() }
         formattingInProgress = false
         showsTranscriptResult = false
         if ownedCapture { capture.cancel() }

@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 
 @MainActor
 enum DictationInsertion {
@@ -20,7 +21,7 @@ enum DictationInsertion {
     /// false copy card can be traced to the app and the evidence that failed.
     enum Evidence: String {
         case exact, folded, fragment, grew, caret, count, notified, assumed
-        case unchanged, mismatched, focusLost, noEvents, postFailed
+        case unchanged, mismatched, focusLost, noEvents, postFailed, sentBlind
     }
 
     /// Per-AX-call ceiling. The default is six seconds per call, and focused
@@ -171,6 +172,87 @@ enum DictationInsertion {
         }
     }
 
+    // MARK: - Waking Chromium and Electron apps
+
+    /// Chromium and Electron build their accessibility tree only after an
+    /// assistive client asks for it. Until then they report no focused element
+    /// even while the user is typing. The tree takes about two seconds to
+    /// appear, so it is requested when recording starts.
+    private static let manualAccessibility = "AXManualAccessibility"
+    private static let enhancedInterface = "AXEnhancedUserInterface"
+    private static let wakeBudget: Duration = .milliseconds(3500)
+    private static var enhancedPIDs: Set<pid_t> = []
+
+    /// Asks the frontmost app for its accessibility tree if it reports no
+    /// focused element. Apps that already report one are left alone.
+    static func prepareFrontmostApp() {
+        guard AXIsProcessTrusted(),
+              let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              pid != ProcessInfo.processInfo.processIdentifier else { return }
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, axTimeout)
+        guard Target.attribute(application, kAXFocusedUIElementAttribute) == nil else { return }
+        // Electron's switch has no visible side effects, so it stays on and
+        // later dictations need no wait.
+        if AXUIElementSetAttributeValue(application, manualAccessibility as CFString, kCFBooleanTrue) == .success { return }
+        // Browsers only offer the VoiceOver switch, which can disturb window
+        // managers. It is turned off again by `releaseWokenApps`. Chromium
+        // returns an error for this call even when it takes effect.
+        guard !enhancedPIDs.contains(pid),
+              Target.attribute(application, enhancedInterface) as? Bool != true else { return }
+        AXUIElementSetAttributeValue(application, enhancedInterface as CFString, kCFBooleanTrue)
+        enhancedPIDs.insert(pid)
+    }
+
+    static func releaseWokenApps() {
+        for pid in enhancedPIDs {
+            let application = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(application, axTimeout)
+            AXUIElementSetAttributeValue(application, enhancedInterface as CFString, kCFBooleanFalse)
+        }
+        enhancedPIDs = []
+    }
+
+    /// The focused element, waiting for an app that is still building its tree.
+    private static func awaitTarget() async -> Target? {
+        if let target = Target.focused() { return target }
+        let deadline = ContinuousClock.now + wakeBudget
+        var lastPID: pid_t?
+        while ContinuousClock.now < deadline {
+            let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            if pid != lastPID { lastPID = pid; prepareFrontmostApp() }
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return nil }
+            if let target = Target.focused() { return target }
+        }
+        return nil
+    }
+
+    /// The app reported no focused element at all. Send ⌘V anyway: the paste
+    /// usually lands, and the copy card stays up because nothing can prove it.
+    /// Never used when the app did report an element that cannot take text,
+    /// or while a password field has secure input on.
+    private static func pasteBlind(_ text: String, _ started: ContinuousClock.Instant) -> Outcome {
+        guard !Task.isCancelled, !IsSecureEventInputEnabled(),
+              let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              pid != ProcessInfo.processInfo.processIdentifier else { return .noEditableFocus }
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, axTimeout)
+        guard Target.attribute(application, kAXFocusedUIElementAttribute) == nil,
+              let (down, up) = pasteKeystroke(), writePasteboard(text) else { return .noEditableFocus }
+        down.postToPid(pid)
+        up.postToPid(pid)
+        return finish(.unconfirmed, .sentBlind, Target(pid: pid, field: application, kind: .other, role: ""), started)
+    }
+
+    private static func pasteKeystroke() -> (down: CGEvent, up: CGEvent)? {
+        guard let source = CGEventSource(stateID: .privateState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false) else { return nil }
+        down.flags = .maskCommand
+        up.flags = .maskCommand
+        return (down, up)
+    }
+
     private struct PasteboardWrite {
         let count: Int
         let original: [NSPasteboardItem]
@@ -180,16 +262,12 @@ enum DictationInsertion {
     static func insert(_ text: String) async -> Outcome {
         let started = ContinuousClock.now
         guard AXIsProcessTrusted(), has_event_posting_permission() else { return .permissionRequired }
-        guard let target = Target.focused() else { return .noEditableFocus }
+        guard let target = await awaitTarget() else { return pasteBlind(text, started) }
         let pasteLength = text.utf16.count
         let before = snapshot(target, window: nil, pasteLength: pasteLength)
-        guard !Task.isCancelled, let source = CGEventSource(stateID: .privateState),
-              let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false) else {
+        guard !Task.isCancelled, let (down, up) = pasteKeystroke() else {
             return finish(.unconfirmed, .postFailed, target, started)
         }
-        down.flags = .maskCommand
-        up.flags = .maskCommand
 
         guard let current = Target.focused(), current.pid == target.pid, CFEqual(current.field, target.field) else {
             return .noEditableFocus
