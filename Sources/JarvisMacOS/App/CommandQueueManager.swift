@@ -204,7 +204,8 @@ final class CommandQueueManager: ObservableObject {
 
         // Cancel before releasing the slot. Executors check cancellation
         // between actions, so an expired plan cannot resume its side effects.
-        let seconds = Self.executionWatchdogSeconds
+        // An AI assistant may take up to three minutes over several steps.
+        let seconds = LiveAgent.shared.isReady ? max(200, Self.executionWatchdogSeconds) : Self.executionWatchdogSeconds
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             await MainActor.run {

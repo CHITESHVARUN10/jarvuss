@@ -20,12 +20,14 @@ final class FileSearchController: NSObject, ObservableObject, NSWindowDelegate {
         didSet { updatePreviewWindow() }
     }
     @Published private(set) var hasContext = false
-    private let engine: FileSearching
-    private let locations: FileSearchLocationStore
-    private let presentsUI: Bool
+    let engine: FileSearching
+    let locations: FileSearchLocationStore
+    let presentsUI: Bool
+    /// The last search saw every match, so a single result really is the only one.
+    private(set) var isComplete = false
     private let openFile: (URL) -> Bool
     private let revealFile: (URL) -> Void
-    private let now: () -> Date
+    let now: () -> Date
     private var contextDate: Date?
     private var generation = UUID()
     private var task: Task<FileSearchSnapshot, Error>?
@@ -45,20 +47,20 @@ final class FileSearchController: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     @discardableResult
-    func search(_ request: LocalSearchRequest) async -> ControllerResult {
+    func search(_ request: LocalSearchRequest, showsResults: Bool = true, roots chosen: [URL]? = nil) async -> ControllerResult {
         task?.cancel()
         let id = UUID(); generation = id
         let started = Date()
         CrashDiagnostics.shared.record("file_search_started", fields: ["id": id.uuidString, "kind": request.kind.rawValue,
             "mode": request.mode.rawValue, "date": request.date.rawValue, "scope_count": String(request.scopes.count),
             "query_characters": String(request.query.count)])
-        draft = request; results = []; selectedID = nil; preview = nil
+        isComplete = false; draft = request; results = []; selectedID = nil; preview = nil
         hasContext = true; contextDate = nil; searching = true
         status = "Searching your files…"
-        presentResults()
+        if showsResults { presentResults() }
         defer { if generation == id { searching = false; task = nil } }
         do {
-            let roots = try locations.resolve(request.scopes)
+            let roots = try chosen ?? locations.resolve(request.scopes)
             let engine = self.engine
             let work = Task { try await engine.search(request, roots: roots) }
             task = work
@@ -67,6 +69,7 @@ final class FileSearchController: NSObject, ObservableObject, NSWindowDelegate {
             } onCancel: { work.cancel() }
             guard generation == id, !Task.isCancelled else { throw CancellationError() }
             results = snapshot.results
+            isComplete = !snapshot.timedOut && !snapshot.limited
             selectedID = results.first?.id
             contextDate = now()
             let noun = results.count == 1 ? "result" : "results"
@@ -122,6 +125,12 @@ final class FileSearchController: NSObject, ObservableObject, NSWindowDelegate {
             status = "Showing \(target.name) in Finder."
         }
         return ControllerResult(message: status, success: true)
+    }
+
+    /// Drops results a caller doesn't want, so "the second one" matches what it listed.
+    func keep(_ wanted: (FileSearchResult) -> Bool) {
+        results = results.filter(wanted)
+        selectedID = results.first?.id
     }
 
     func cancel() {

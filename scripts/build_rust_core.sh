@@ -126,7 +126,8 @@ TYPES = [
          "NormalizedPriority", "OllamaGenerateOutcome", "OllamaPlanResult", "PlannedAction",
          "PlanResult", "SafetyVerdict", "SystemInfoAction", "VolumeAction",
          "FormattedTranscript", "SanitizeResult", "OpenTarget",
-         "ProjectLocationInput", "ProjectMatch", "ProjectLookupResult", "FileQuery"]
+         "ProjectLocationInput", "ProjectMatch", "ProjectLookupResult", "FileQuery",
+         "DesktopCommand", "AppCommand", "FileTask", "FileOperation", "ScreenControl"]
 FUNCS = {"commandParts": "coreCommandParts", "commandVerbCount": "coreCommandVerbCount", "mediaContentWords": "coreMediaContentWords", "parseMediaCommand": "coreParseMediaCommand", "ruleCommand": "coreRuleCommand", "cleanCommand": "coreCleanCommand", "parseToolActions": "coreParseToolActions", "nativeIntentParseCancellable": "coreNativeIntentParseCancellable", "findIndexedProjects": "coreFindIndexedProjects", "invalidateProjectIndex": "coreInvalidateProjectIndex", "compileRoutineAction": "coreCompileRoutineAction", "mapIntentsWithSource": "coreMapIntentsWithSource", "nativeCommand": "coreNativeCommand", "fastCommand": "coreFastCommand", "parseFileQuery": "coreParseFileQuery", "parseSettings": "coreParseSettings", "normalizeCompact": "coreNormalizeCompact",
          "prepareCommandPlan": "corePrepareCommandPlan",
          "commandSafety": "coreCommandSafety",
@@ -205,7 +206,9 @@ FUNCS = {"commandParts": "coreCommandParts", "commandVerbCount": "coreCommandVer
          "generatedPassword": "coreGeneratedPassword",
          "validateProvisionPlan": "coreValidateProvisionPlan",
          "connectionFailure": "coreConnectionFailure",
-         "findProjects": "coreFindProjects"}
+         "findProjects": "coreFindProjects",
+         "matchScreenControls": "coreMatchScreenControls",
+         "isRiskyControl": "coreIsRiskyControl"}
 
 for name in TYPES:
     if not re.search(rf"\b{name}\b", src):

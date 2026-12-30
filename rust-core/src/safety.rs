@@ -111,6 +111,8 @@ pub fn validate_action(action: &crate::PlannedAction) -> SafetyVerdict {
             SafetyVerdict::Allowed
         }
         A::DisplayControl { .. } => SafetyVerdict::Allowed,
+        // Destructive ones ask on screen before they run.
+        A::Desktop { .. } | A::FileTask { .. } | A::App { .. } => SafetyVerdict::Allowed,
         A::OpenUrl { url } => {
             if url.to_lowercase().starts_with("file://") {
                 let path = &url["file://".len()..];

@@ -1,0 +1,120 @@
+{"text": "can you get safari on screen once", "tool": "open_app", "args": {"name": "Safari"}, "rule_miss": true}
+{"text": "bring spot if eye to the front please", "tool": "open_app", "args": {"name": "Spotify"}, "rule_miss": true}
+{"text": "calendar khol do please", "tool": "open_app", "args": {"name": "Calendar"}, "rule_miss": true}
+{"text": "i need vee ess code up", "tool": "open_app", "args": {"name": "Visual Studio Code"}, "rule_miss": true}
+{"text": "mail app please boss", "tool": "open_app", "args": {"name": "Mail"}, "rule_miss": true}
+{"text": "pull up system settings na", "tool": "open_app", "args": {"name": "System Settings"}, "rule_miss": true}
+{"text": "i am done with preview quit it please", "tool": "close_app", "args": {"name": "Preview"}, "rule_miss": true}
+{"text": "close down slack only", "tool": "close_app", "args": {"name": "Slack"}, "rule_miss": false}
+{"text": "exit face time for me will you", "tool": "close_app", "args": {"name": "FaceTime"}, "rule_miss": true}
+{"text": "take me straight to mum's whats app chat", "tool": "open_chat", "args": {"app": "WhatsApp", "person": "mum"}, "rule_miss": true}
+{"text": "design team conversation on slack please", "tool": "open_chat", "args": {"app": "Slack", "person": "design team"}, "rule_miss": true}
+{"text": "can you pull up cricket club on telegram the chat i mean", "tool": "open_chat", "args": {"app": "Telegram", "person": "cricket club"}, "rule_miss": true}
+{"text": "show dad's thread on what's app once", "tool": "open_chat", "args": {"app": "WhatsApp", "person": "dad"}, "rule_miss": true}
+{"text": "let me see the chat with coach in signal", "tool": "open_chat", "args": {"app": "Signal", "person": "coach"}, "rule_miss": true}
+{"text": "get me to the study group chat over on discord", "tool": "open_chat", "args": {"app": "Discord", "person": "study group"}, "rule_miss": true}
+{"text": "google monsoon dates in kerala for me", "tool": "web_search", "args": {"query": "monsoon dates in kerala"}, "rule_miss": false}
+{"text": "search online for train timings pune to mumbai", "tool": "web_search", "args": {"query": "train timings pune to mumbai"}, "rule_miss": true}
+{"text": "do a web search na for masala dosa recipe", "tool": "web_search", "args": {"query": "masala dosa recipe"}, "rule_miss": true}
+{"text": "look up quiet mechanical keyboards on google", "tool": "web_search", "args": {"query": "quiet mechanical keyboards"}, "rule_miss": true}
+{"text": "google how to close a tab", "tool": "web_search", "args": {"query": "how to close a tab"}, "rule_miss": false}
+{"text": "can we go to the down loads folder please", "tool": "open_folder", "args": {"folder": "Downloads"}, "rule_miss": true}
+{"text": "desktop folder dikhao", "tool": "open_folder", "args": {"folder": "Desktop"}, "rule_miss": true}
+{"text": "get me into my documents directory", "tool": "open_folder", "args": {"folder": "Documents"}, "rule_miss": true}
+{"text": "bring up the pictures folder once", "tool": "open_folder", "args": {"folder": "Pictures"}, "rule_miss": true}
+{"text": "open fare chart.pdf from my downloads please", "tool": "open_file", "args": {"folder": "Downloads", "name": "fare chart.pdf"}, "rule_miss": false}
+{"text": "in documents open budget.xlsx for me", "tool": "open_file", "args": {"folder": "Documents", "name": "budget.xlsx"}, "rule_miss": true}
+{"text": "pull up todo.txt off the desktop", "tool": "open_file", "args": {"folder": "Desktop", "name": "todo.txt"}, "rule_miss": true}
+{"text": "i want to open menu.png in down loads", "tool": "open_file", "args": {"folder": "Downloads", "name": "menu.png"}, "rule_miss": true}
+{"text": "hit the sign in button there", "tool": "click", "args": {"label": "sign in"}, "rule_miss": true}
+{"text": "give learn more a click please", "tool": "click", "args": {"label": "learn more"}, "rule_miss": true}
+{"text": "tap on details na", "tool": "click", "args": {"label": "details"}, "rule_miss": false}
+{"text": "where have they put the search icon", "tool": "point", "args": {"label": "search"}, "rule_miss": true}
+{"text": "can you point out settings on this screen", "tool": "point", "args": {"label": "settings"}, "rule_miss": false}
+{"text": "highlight the download link please", "tool": "point", "args": {"label": "download"}, "rule_miss": false}
+{"text": "type in see you at six", "tool": "type_text", "args": {"text": "see you at six"}, "rule_miss": false}
+{"text": "please type Open the window.", "tool": "type_text", "args": {"text": "Open the window."}, "rule_miss": false}
+{"text": "enter the words milk and curd here", "tool": "type_text", "args": {"text": "milk and curd"}, "rule_miss": true}
+{"text": "type exactly ETA 5 pm", "tool": "type_text", "args": {"text": "ETA 5 pm"}, "rule_miss": false}
+{"text": "move the page down please", "tool": "scroll", "args": {"direction": "down"}, "rule_miss": true}
+{"text": "take me right to the start of this page", "tool": "scroll", "args": {"direction": "top"}, "rule_miss": true}
+{"text": "scroll till the very end na", "tool": "scroll", "args": {"direction": "bottom"}, "rule_miss": true}
+{"text": "can you scroll upwards once", "tool": "scroll", "args": {"direction": "up"}, "rule_miss": false}
+{"text": "wind the clip back twenty seconds please", "tool": "seek", "args": {"seconds": -20}, "rule_miss": true}
+{"text": "move the video ahead by forty five seconds", "tool": "seek", "args": {"seconds": 45}, "rule_miss": false}
+{"text": "go back one minute in the movie", "tool": "seek", "args": {"seconds": -60}, "rule_miss": false}
+{"text": "skip ahead ten secs in this episode", "tool": "seek", "args": {"seconds": 10}, "rule_miss": false}
+{"text": "rewind the video by five sec ends", "tool": "seek", "args": {"seconds": -5}, "rule_miss": true}
+{"text": "put a two minute timer for me", "tool": "timer", "args": {"seconds": 120}, "rule_miss": true}
+{"text": "start a timer for a minute and a half", "tool": "timer", "args": {"seconds": 90}, "rule_miss": true}
+{"text": "thirty seconds on the timer please", "tool": "timer", "args": {"seconds": 30}, "rule_miss": false}
+{"text": "five minutes ka timer laga do", "tool": "timer", "args": {"seconds": 300}, "rule_miss": true}
+{"text": "keep the system volume at twenty five only", "tool": "set_volume", "args": {"percent": 25}, "rule_miss": true}
+{"text": "make the audio seventy percent", "tool": "set_volume", "args": {"percent": 70}, "rule_miss": true}
+{"text": "turn the volume down to fifteen na", "tool": "set_volume", "args": {"percent": 15}, "rule_miss": false}
+{"text": "put the sound at half volume", "tool": "set_volume", "args": {"percent": 50}, "rule_miss": true}
+{"text": "set the voll ume to forty per cent", "tool": "set_volume", "args": {"percent": 40}, "rule_miss": true}
+{"text": "take my screen brightness up to eighty", "tool": "set_brightness", "args": {"percent": 80}, "rule_miss": false}
+{"text": "make the display thirty five percent bright please", "tool": "set_brightness", "args": {"percent": 35}, "rule_miss": true}
+{"text": "keep brightness at fifty only", "tool": "set_brightness", "args": {"percent": 50}, "rule_miss": true}
+{"text": "dim the monitor to ten percent", "tool": "set_brightness", "args": {"percent": 10}, "rule_miss": true}
+{"text": "hold the music for a moment", "tool": "pause_music", "args": {}, "rule_miss": true}
+{"text": "can you pause spot if i please", "tool": "pause_music", "args": {}, "rule_miss": true}
+{"text": "go on to the following track", "tool": "next_track", "args": {}, "rule_miss": true}
+{"text": "play the next number please", "tool": "next_track", "args": {}, "rule_miss": false}
+{"text": "i closed a tab by mistake bring it back", "tool": "reopen_tab", "args": {}, "rule_miss": true}
+{"text": "restore the tab i just shut", "tool": "reopen_tab", "args": {}, "rule_miss": true}
+{"text": "can you get rid of just the current tab", "tool": "close_tab", "args": {}, "rule_miss": true}
+{"text": "shut this tab please", "tool": "close_tab", "args": {}, "rule_miss": true}
+{"text": "grab a shot of just this window", "tool": "screenshot", "args": {"scope": "window"}, "rule_miss": true}
+{"text": "take a screen short of the entire display", "tool": "screenshot", "args": {"scope": "full"}, "rule_miss": true}
+{"text": "let me pick an area for a screenshot", "tool": "screenshot", "args": {"scope": "selection"}, "rule_miss": true}
+{"text": "fit this window into the left half", "tool": "tile_window", "args": {"side": "left"}, "rule_miss": true}
+{"text": "keep the current window on the right side", "tool": "tile_window", "args": {"side": "right"}, "rule_miss": true}
+{"text": "how loud is my mac set right now", "tool": "volume_status", "args": {}, "rule_miss": true}
+{"text": "tell me the current system volume once", "tool": "volume_status", "args": {}, "rule_miss": true}
+{"text": "open mail and tell me which messages look urgent", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "first close this tab then start a fresh one", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "cut the volume to ten and dim the screen to twenty", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "please type hello then press return", "tool": "ask_big_model", "args": {}, "rule_miss": false}
+{"text": "scroll down until you find the refund policy and read it out", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "find the cheapest train tomorrow and reserve two seats", "tool": "ask_big_model", "args": {}, "rule_miss": false}
+{"text": "take a screenshot and whatsapp it to the family group", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "open the project plan and summarise what changed", "tool": "ask_big_model", "args": {}, "rule_miss": false}
+{"text": "put safari on the left and notes on the right", "tool": "ask_big_model", "args": {}, "rule_miss": false}
+{"text": "pause the music when the timer goes off", "tool": "ask_big_model", "args": {}, "rule_miss": false}
+{"text": "reply to mum on whatsapp that i will be late", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "can you write a leave application for tomorrow", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "translate this paragraph into kannada", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "draft a short thank you for the organisers", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "make this message sound less rude", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "send the selected file to my class group", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "pay the electricity bill from the usual account", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "remove duplicate photos but keep the sharper ones", "tool": "ask_big_model", "args": {}, "rule_miss": false}
+{"text": "reschedule the meeting to whenever everyone is free", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "tell me why my mac is getting so hot", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "is this download safe to open", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "which of these tabs can i close without losing work", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "what is the difference between sleep and shut down", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "how do i set the volume with the keyboard", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "can you explain what this error means in simple words", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "open that thing we were using yesterday", "tool": "ask_big_model", "args": {}, "rule_miss": false}
+{"text": "put it back the way it was last week", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "click whichever button lets me avoid paying", "tool": "ask_big_model", "args": {}, "rule_miss": false}
+{"text": "set a timer for the usual duration", "tool": "ask_big_model", "args": {}, "rule_miss": true}
+{"text": "find me a good place nearby for chai", "tool": "ask_big_model", "args": {}, "rule_miss": false}
+{"text": "good morning how are things", "tool": "ignore", "args": {}, "rule_miss": true}
+{"text": "thanks that was quick", "tool": "ignore", "args": {}, "rule_miss": true}
+{"text": "no no don't click on anything", "tool": "ignore", "args": {}, "rule_miss": true}
+{"text": "i said do not open the mail app", "tool": "ignore", "args": {}, "rule_miss": true}
+{"text": "leave the volume alone please", "tool": "ignore", "args": {}, "rule_miss": true}
+{"text": "never mind about that timer", "tool": "ignore", "args": {}, "rule_miss": true}
+{"text": "i already closed the tab myself", "tool": "ignore", "args": {}, "rule_miss": true}
+{"text": "the download button used to be green", "tool": "ignore", "args": {}, "rule_miss": true}
+{"text": "she said open safari but i was busy", "tool": "ignore", "args": {}, "rule_miss": true}
+{"text": "i was just telling them about the music", "tool": "ignore", "args": {}, "rule_miss": true}
+{"text": "acha okay got it", "tool": "ignore", "args": {}, "rule_miss": true}
+{"text": "one two three testing the mic", "tool": "ignore", "args": {}, "rule_miss": true}
+{"text": "hmm where was i", "tool": "ignore", "args": {}, "rule_miss": true}
+{"text": "if only i had taken a screenshot", "tool": "ignore", "args": {}, "rule_miss": true}
+{"text": "i'll type it myself", "tool": "ignore", "args": {}, "rule_miss": true}

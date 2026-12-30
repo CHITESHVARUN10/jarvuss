@@ -85,4 +85,11 @@ svg.i{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-widt
  .answer{gap:12px;padding:14px}
  .answer strong{font-size:20px}.answer .symbol{width:52px;height:52px}
 }
+
+.confirm{padding:17px 18px 16px;display:grid;gap:7px}
+.confirm h2{font-size:16px;letter-spacing:-.015em;overflow-wrap:anywhere}
+.confirm p{font-size:13.5px;color:var(--dim);overflow-wrap:anywhere;max-height:96px;overflow:auto}
+.confirm .foot{margin-top:7px}
+.countdown{position:absolute;left:0;bottom:0;height:2px;width:100%;background:var(--tint);transform-origin:left;animation:countdown linear forwards}
+@keyframes countdown{to{transform:scaleX(0)}}
 @media(prefers-reduced-motion:reduce){.sound i,.ribbon g,.busy{animation:none}}

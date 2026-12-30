@@ -1,0 +1,372 @@
+import AppKit
+
+/// The programs whose subscription can answer, each signed in by the user.
+enum AgentKind: String, CaseIterable {
+    case codex, claude, antigravity, opencode
+
+    var name: String {
+        switch self {
+        case .codex: "Codex"
+        case .claude: "Claude Code"
+        case .antigravity: "Antigravity"
+        case .opencode: "OpenCode"
+        }
+    }
+
+    /// Who receives the request, for the text beside the menu.
+    var recipient: String {
+        switch self {
+        case .codex: "OpenAI"
+        case .claude: "Anthropic"
+        case .antigravity: "Google"
+        case .opencode: "the model provider set up in OpenCode"
+        }
+    }
+
+    var executable: URL? {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        var folders = ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/.npm-global/bin",
+                       "\(home)/.volta/bin", "\(home)/.cargo/bin", "\(home)/.bun/bin", "\(home)/.opencode/bin"]
+        if self == .codex { folders += ["/Applications/Codex.app/Contents/Resources", "\(home)/Applications/Codex.app/Contents/Resources"] }
+        folders += (ProcessInfo.processInfo.environment["PATH"] ?? "").components(separatedBy: ":").filter { $0.hasPrefix("/") }
+        return folders.map { URL(fileURLWithPath: $0).appendingPathComponent(self == .antigravity ? "agy" : rawValue) }
+            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    /// The program named in a spoken request.
+    init?(spoken: String) {
+        let word = spoken.lowercased().filter(\.isLetter)
+        guard let kind = Self.allCases.first(where: { word.contains($0.rawValue) }) else { return nil }
+        self = kind
+    }
+
+    @MainActor func session() -> any AgentSession {
+        switch self {
+        case .codex: CodexAgent(executable: executable)
+        case .claude: ClaudeAgent(executable: executable)
+        case .antigravity: ACPAgent(.antigravity, executable: executable)
+        case .opencode: ACPAgent(.openCode, executable: executable)
+        }
+    }
+}
+
+/// Sends requests that no direct command covers to the user's own AI
+/// subscription. Off by default, and only while Live control is on.
+/// The assistant streams steps; each runs while the next is being written.
+@MainActor
+final class LiveAgent: ObservableObject {
+    static let shared = LiveAgent()
+    private static let key = "jarvis.liveAgent.enabled"
+    private static let catalogKey = "jarvis.liveAgent.models"
+    private static let kindKey = "jarvis.liveAgent.kind"
+    @Published var isEnabled = UserDefaults.standard.bool(forKey: key) {
+        didSet {
+            UserDefaults.standard.set(isEnabled, forKey: Self.key)
+            if isEnabled { warm() } else { close("\(kind.name) is off.") }
+        }
+    }
+    @Published private(set) var kind: AgentKind
+    /// What each program offers, remembered so the menus are ready at once.
+    @Published private(set) var catalog: [AgentKind: [AgentModel]] = [:]
+    /// Why a program cannot answer, if known.
+    @Published private(set) var problems: [AgentKind: String] = [:]
+    @Published private(set) var loading: Set<AgentKind> = []
+    private(set) var problem: String {
+        get { problems[kind] ?? "" }
+        set { if problem != newValue { problems[kind] = newValue.isEmpty ? nil : newValue } }
+    }
+    private let defaults: UserDefaults
+    private let make: @MainActor (AgentKind) -> any AgentSession
+    enum Activity: Equatable { case idle, thinking, acting(String) }
+    @Published private(set) var activity = Activity.idle
+    private let tools: ControlTools
+    private let takeover: (() -> Bool)?
+    private var agent: (any AgentSession)?
+    private var listener: Task<Void, Never>?
+    private var pending: CheckedContinuation<ControllerResult, Never>?
+    private var turn: ControlTools.Turn?
+    private var work: Task<Void, Never>?
+    private var reader = StepReader()
+    private var steps: AsyncStream<Result<AgentStep, StepError>>.Continuation?
+    /// The assistant has been asked and has not finished writing.
+    private var writing = false
+    private var asked = 0
+    private var stale = false
+    /// Finished requests, so "now make it bigger" keeps its meaning in a new conversation.
+    private var history: [(request: String, outcome: String)] = []
+    private var request = ""
+    private var idle: Task<Void, Never>?
+
+    init(defaults: UserDefaults = .standard, tools: ControlTools? = nil, takeover: (() -> Bool)? = nil,
+         make: (@MainActor (AgentKind) -> any AgentSession)? = nil) {
+        self.defaults = defaults
+        self.takeover = takeover
+        kind = AgentKind(rawValue: defaults.string(forKey: Self.kindKey) ?? "") ?? .codex
+        self.make = make ?? { $0.session() }
+        self.tools = tools ?? ControlTools { action in
+            let results = await ActionExecutor().execute(plan: [action], onStepStart: { _ in }, onStepComplete: { _ in })
+            guard let result = results.first else { return .refused("Command stopped.") }
+            return ToolReply(result.message, success: result.success)
+        }
+        if let data = defaults.data(forKey: Self.catalogKey), let saved = try? JSONDecoder().decode([String: [AgentModel]].self, from: data) {
+            for (name, models) in saved { if let kind = AgentKind(rawValue: name) { catalog[kind] = models } }
+        }
+    }
+
+    var isReady: Bool { isEnabled && LiveControl.shared.isEnabled }
+
+    func warm() {
+        guard isReady else { return }
+        let agent = session()
+        Task {
+            await agent.warm()
+            guard self.agent === agent, problem.isEmpty else { return }
+            remember(await agent.models(), kind)
+        }
+    }
+
+    private func remember(_ models: [AgentModel], _ kind: AgentKind) {
+        guard !models.isEmpty, catalog[kind] != models else { return }
+        catalog[kind] = models
+        let saved = Dictionary(uniqueKeysWithValues: catalog.map { ($0.key.rawValue, $0.value) })
+        defaults.set(try? JSONEncoder().encode(saved), forKey: Self.catalogKey)
+    }
+
+    /// Asks every installed program for its models. Nothing is sent to a model.
+    func refreshCatalog() {
+        for kind in AgentKind.allCases where kind.executable != nil && !loading.contains(kind) {
+            let running = kind == self.kind ? agent : nil
+            loading.insert(kind)
+            Task {
+                defer { loading.remove(kind) }
+                let agent = running ?? make(kind)
+                let models = await agent.models()
+                remember(models, kind)
+                if running == nil {
+                    agent.shutdown()
+                    problems[kind] = nil
+                    for await event in agent.events where models.isEmpty {
+                        if case .failed(let reason) = event { problems[kind] = reason }
+                        if case .needsSignIn(let reason) = event { problems[kind] = reason }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Empty means the program's own default.
+    func model(for kind: AgentKind) -> String {
+        let saved = defaults.string(forKey: "jarvis.liveAgent.model.\(kind.rawValue)") ?? ""
+        guard let known = catalog[kind], !known.isEmpty else { return saved }
+        return known.contains { $0.id == saved } ? saved : ""
+    }
+
+    /// The levels the chosen model accepts.
+    func efforts(for kind: AgentKind) -> [String] {
+        let id = model(for: kind), models = catalog[kind] ?? []
+        return (models.first { $0.id == id } ?? models.first)?.efforts ?? []
+    }
+
+    /// The lowest level unless the user picked another, because it answers soonest.
+    func effort(for kind: AgentKind) -> String {
+        let saved = defaults.string(forKey: "jarvis.liveAgent.effort.\(kind.rawValue)") ?? "", known = efforts(for: kind)
+        if known.isEmpty || known.contains(saved) { return saved }
+        return ["none", "low"].first(where: known.contains) ?? known[0]
+    }
+
+    func setModel(_ model: String, effort: String? = nil, for kind: AgentKind) {
+        objectWillChange.send()
+        defaults.set(model, forKey: "jarvis.liveAgent.model.\(kind.rawValue)")
+        if let effort { defaults.set(effort, forKey: "jarvis.liveAgent.effort.\(kind.rawValue)") }
+        guard kind == self.kind, let agent else { return }
+        // A request that is running keeps the model it started with.
+        guard pending == nil else { stale = true; return }
+        configure(agent)
+        warm()
+    }
+
+    private func configure(_ agent: any AgentSession) {
+        let model = model(for: kind), effort = effort(for: kind)
+        agent.setModel(model.isEmpty ? nil : model, effort: effort.isEmpty ? nil : effort)
+    }
+
+    /// Forgets earlier requests.
+    func startOver() {
+        history = []
+        if pending == nil, agent != nil { drop(); warm() }
+    }
+
+    func choose(_ kind: AgentKind) -> ControllerResult {
+        guard kind.executable != nil else {
+            return ControllerResult(message: "\(kind.name) isn’t installed on this Mac.", success: false)
+        }
+        if kind != self.kind {
+            close("Switched to \(kind.name).")
+            // What one company was told is not passed on to another.
+            history = []
+            self.kind = kind
+            defaults.set(kind.rawValue, forKey: Self.kindKey)
+            warm()
+        }
+        let note = isReady ? "" : LiveControl.shared.isEnabled
+            ? " Turn on “Ask an AI assistant” in Assistant behavior to use it."
+            : " Turn on Live control and “Ask an AI assistant” to use it."
+        return ControllerResult(message: "Using \(kind.name).\(note)", success: true, verification: .verified)
+    }
+
+    func run(_ request: String) async -> ControllerResult {
+        guard pending == nil else { return ControllerResult(message: "\(kind.name) is still working on the last request.", success: false) }
+        guard !Task.isCancelled else { return Self.stopped }
+        guard !ControlTools.sensitive(request) else { return ControllerResult(message: "Please enter passwords and codes yourself.", success: false) }
+        let turn = ControlTools.Turn(takeover: takeover, enabled: tools.enabled) { [weak self] in
+            self?.finish(ControllerResult(message: $0, success: false))
+        }
+        self.turn = turn
+        self.request = request
+        idle?.cancel()
+        tools.bind(turn)
+        ScreenMarks.shared.clear()
+        activity = .thinking
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                pending = continuation
+                work = Task { await self.converse(request, turn) }
+            }
+        } onCancel: {
+            Task { @MainActor in if self.turn === turn { self.finish(Self.stopped) } }
+        }
+    }
+
+    func stop() { finish(Self.stopped) }
+
+    private static let stopped = ControllerResult(message: "Stopped.", success: false)
+
+    private func converse(_ request: String, _ turn: ControlTools.Turn) async {
+        // A turn stopped a moment ago may still be closing.
+        for _ in 0..<20 where writing { try? await Task.sleep(for: .milliseconds(50)) }
+        if writing { drop() }
+        guard self.turn === turn else { return }
+        let agent = session()
+        var message = AgentSteps.message(request, screen: await tools.readScreen(), earlier: asked == 0 ? history : [])
+        for _ in 0..<12 {
+            guard self.turn === turn else { return }
+            let report = await exchange(message, agent, turn)
+            guard self.turn === turn, let report else { return }
+            activity = .thinking
+            message = AgentSteps.message(report, screen: await tools.readScreen() ?? "Jarvis cannot read this app.")
+        }
+        if self.turn === turn { finish(ControllerResult(message: "I couldn’t finish that. Try asking for one part of it.", success: false)) }
+    }
+
+    /// Runs steps while the assistant writes. Returns what to tell it next, or nil when the request is over.
+    private func exchange(_ message: String, _ agent: any AgentSession, _ turn: ControlTools.Turn) async -> String? {
+        let (stream, continuation) = AsyncStream.makeStream(of: Result<AgentStep, StepError>.self)
+        reader = StepReader()
+        steps = continuation
+        writing = true
+        asked += 1
+        Task { await agent.startTurn(text: message) }
+        var results: [String] = [], next: String?, summary: String?
+        for await item in stream {
+            guard self.turn === turn, !Task.isCancelled else { return nil }
+            // Whatever follows was written before the assistant knew the outcome.
+            guard next == nil, summary == nil else { continue }
+            guard case .success(let step) = item else {
+                if case .failure(let error) = item { next = "Jarvis does not know this step: \(error.line)" }
+                continue
+            }
+            if step.verb == .done { summary = step.target; continue }
+            if step.verb == .look { next = "Here is the screen now. Continue."; continue }
+            activity = .acting(step.title)
+            let reply = await tools.perform(step)
+            guard self.turn === turn, !Task.isCancelled else { return nil }
+            activity = .thinking
+            results.append("@\(step.verb.rawValue) \(step.target.prefix(80)): \(reply.success ? "done" : "failed. " + reply.text)")
+            if !reply.success { next = "The last step failed and later steps were skipped. Continue another way." }
+        }
+        guard self.turn === turn, !Task.isCancelled else { return nil }
+        if let next { return (results + [next]).joined(separator: "\n") }
+        let prose = reader.prose
+        let answer = summary ?? (prose.isEmpty && !results.isEmpty ? "Done." : prose)
+        finish(answer.isEmpty ? ControllerResult(message: "\(kind.name) stopped without an answer.", success: false)
+                              : ControllerResult(message: String(answer.prefix(2000)), success: true))
+        return nil
+    }
+
+    private func session() -> any AgentSession {
+        if let agent { return agent }
+        let agent = make(kind)
+        problem = ""
+        configure(agent)
+        self.agent = agent
+        let events = agent.events
+        listener = Task { [weak self] in
+            for await event in events { if Task.isCancelled { return }; self?.receive(event) }
+        }
+        return agent
+    }
+
+    private func receive(_ event: AgentEvent) {
+        switch event {
+        case .textDelta(let text):
+            guard writing, let steps else { return }
+            if !problem.isEmpty { problem = "" }
+            reader.add(text).forEach { steps.yield($0) }
+        case .turnFinished:
+            guard writing else { return }
+            writing = false
+            if let steps { reader.finish().forEach { steps.yield($0) } }
+            steps?.finish()
+        case .failed(let message), .needsSignIn(let message):
+            problem = message
+            guard writing else { return }
+            writing = false
+            finish(ControllerResult(message: message, success: false))
+        }
+    }
+
+    private func finish(_ result: ControllerResult) {
+        guard let waiting = pending else { return }
+        pending = nil
+        turn?.end()
+        turn = nil
+        tools.bind(nil)
+        steps?.finish()
+        steps = nil
+        work?.cancel()
+        work = nil
+        if writing { agent?.cancel() }
+        activity = .idle
+        if !ControlTools.sensitive(result.message) {
+            history = history.suffix(5) + [(String(request.prefix(300)), String(result.message.prefix(300)))]
+        }
+        waiting.resume(returning: result)
+        tidy()
+    }
+
+    /// Old screen lists fill a conversation, slow it down and use up the
+    /// subscription. A new one starts between requests, with a short summary.
+    private func tidy() {
+        if !writing, asked >= 10 || stale { drop(); warm() }
+        idle = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1800))
+            if !Task.isCancelled { self?.startOver() }
+        }
+    }
+
+    private func drop() {
+        agent?.shutdown()
+        agent = nil
+        listener?.cancel()
+        writing = false
+        asked = 0
+        stale = false
+    }
+
+    private func close(_ reason: String) {
+        finish(ControllerResult(message: reason, success: false))
+        drop()
+        problem = ""
+        idle?.cancel()
+    }
+}

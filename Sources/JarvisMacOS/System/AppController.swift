@@ -70,7 +70,7 @@ final class AppController {
         }
     }
 
-    private static func applicationURL(_ name: String) -> URL? {
+    static func applicationURL(_ name: String) -> URL? {
         let workspace = NSWorkspace.shared
         return workspace.urlForApplication(withBundleIdentifier: name)
             ?? workspace.fullPath(forApplication: name).map { URL(fileURLWithPath: $0) }

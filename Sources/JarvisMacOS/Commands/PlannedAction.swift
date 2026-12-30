@@ -24,6 +24,9 @@ enum PlannedAction: Equatable, CustomStringConvertible {
     case searchFiles(LocalSearchRequest)
     case fileResult(FileResultSelection)
     case openSettings(SystemSettingsPane)
+    case desktop(DesktopCommand)
+    case fileTask(FileTask)
+    case app(AppCommandRequest)
 
     var description: String {
         switch self {
@@ -47,6 +50,9 @@ enum PlannedAction: Equatable, CustomStringConvertible {
         case .searchFiles(let q):          return "File search: \(q)"
         case .fileResult(let selection):   return "File result: \(selection.operation.rawValue) \(selection.index)"
         case .openSettings(let pane):      return "Settings: \(pane.rawValue)"
+        case .desktop(let command):        return command.description
+        case .app(let command):            return command.description
+        case .fileTask(let task):          return task.description
         }
     }
 }

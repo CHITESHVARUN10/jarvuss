@@ -1,0 +1,869 @@
+//! Direct Mac control: windows, tabs, editing keys, scrolling, system switches
+//! and files. Every phrase here has one meaning, so no model is involved.
+//! macOS effects and confirmation prompts stay in Swift.
+use crate::actions::{DisplayAction, MediaAction, PlannedAction as A};
+use crate::local_search::{SearchDate, SearchKind, SearchMode, SearchRequest};
+use crate::text_policy::{captures, clean_search, has, replace};
+use crate::{alias, open_target};
+
+/// `op` is a fixed identifier that Swift maps to its own enum.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Record)]
+pub struct DesktopCommand {
+    pub op: String,
+    pub target: String,
+    pub place: String,
+    pub value: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+pub enum FileOperation {
+    Open,
+    Reveal,
+    Move,
+    Trash,
+}
+
+/// One file picked by its description. `newest` takes the latest match
+/// instead of asking which one.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Record)]
+pub struct FileTask {
+    pub operation: FileOperation,
+    pub request: SearchRequest,
+    pub newest: bool,
+    pub destination: String,
+    /// The files selected in Finder. Never set from a spoken name.
+    pub selection: bool,
+}
+
+fn command(op: &str) -> Option<A> {
+    full(op, "", "", 0)
+}
+fn on(op: &str, target: &str) -> Option<A> {
+    full(op, target, "", 0)
+}
+fn full(op: &str, target: &str, place: &str, value: i32) -> Option<A> {
+    Some(A::Desktop {
+        command: DesktopCommand { op: op.into(), target: target.trim().into(), place: place.into(), value },
+    })
+}
+
+/// Whole-phrase commands. Anchored, so extra words fall through to the planner.
+const PHRASES: &[(&str, &str)] = &[
+    (r"(?:show|go to|reveal) (?:the |my )?desktop|hide all (?:the )?windows", "system.show_desktop"),
+    (r"(?:open |show )?mission control|show (?:me )?all (?:the |my )?(?:open )?windows", "system.mission_control"),
+    (r"lock (?:the |my |this )?(?:screen|mac|computer|laptop)|lock it", "system.lock"),
+    (r"(?:put|send) (?:the |my |this )?(?:mac|computer|laptop|system) to sleep|sleep (?:the |my )?(?:mac|computer|laptop)|(?:mac |computer )go to sleep", "system.sleep"),
+    (r"sleep (?:the |my )?(?:display|screen|monitor)s?|turn off (?:the |my )?(?:display|screen|monitor)s?|turn (?:the |my )?(?:display|screen|monitor)s? off", "system.display_sleep"),
+    (r"(?:turn on|enable|switch to|use) (?:the )?dark mode|dark mode(?: on)?|turn dark mode on|(?:turn off|disable) (?:the )?light mode", "system.dark_on"),
+    (r"(?:turn off|disable) (?:the )?dark mode|dark mode off|turn dark mode off|(?:turn on|enable|switch to|use) (?:the )?light mode|light mode(?: on)?", "system.dark_off"),
+    (r"toggle (?:the )?dark mode", "system.dark_toggle"),
+    (r"(?:turn on|enable|switch on) (?:the |my )?wi-?\s?fi|(?:turn |switch )?(?:the )?wi-?\s?fi on", "system.wifi_on"),
+    (r"(?:turn off|disable|switch off) (?:the |my )?wi-?\s?fi|(?:turn |switch )?(?:the )?wi-?\s?fi off", "system.wifi_off"),
+    (r"(?:turn on|enable|switch on) (?:the |my )?bluetooth|(?:turn |switch )?(?:the )?bluetooth on", "system.bluetooth_on"),
+    (r"(?:turn off|disable|switch off) (?:the |my )?bluetooth|(?:turn |switch )?(?:the )?bluetooth off", "system.bluetooth_off"),
+    (r"(?:turn on|turn off|enable|disable|toggle) (?:the )?(?:do not disturb|dnd|focus(?: mode)?)", "system.focus"),
+    (r"(?:take|capture|grab) (?:a |the )?(?:screenshot|screen shot|screen)(?: of (?:the |my )?(?:whole |entire |full )?(?:screen|desktop))?|screenshot", "screenshot.full"),
+    (r"(?:take |capture |grab )?(?:a )?(?:screenshot|screen shot) (?:of )?(?:this|the|the current) (?:window|app)", "screenshot.window"),
+    (r"(?:take |capture |grab )?(?:a )?(?:screenshot|screen shot) (?:of )?(?:a |the |this )?(?:selection|area|part|region)(?: of (?:the |my )?screen)?", "screenshot.selection"),
+    (r"(?:start )?(?:record|recording) (?:the |my )?screen|(?:start )?(?:a )?screen recording", "screenshot.record"),
+    (r"empty (?:the |my )?(?:trash|bin|trash can|recycle bin)", "system.empty_trash"),
+    (r"(?:restart|reboot) (?:the |my |this )?(?:mac|computer|laptop|system)", "system.restart"),
+    (r"(?:shut down|shutdown|turn off|power off) (?:the |my |this )?(?:mac|computer|laptop|system)", "system.shutdown"),
+    (r"(?:log out|sign out)(?: of (?:the |my |this )?(?:mac|computer))?", "system.logout"),
+    (r"eject (?:the |my |all |all the )?(?:external )?(?:drives?|disks?|usb(?: drive)?)", "system.eject"),
+    (r"(?:quit|close) (?:all|every)(?: (?:the |my |open |running )*(?:apps?|applications?))|(?:quit|close) everything", "app.quit_all"),
+    (r"hide (?:all )?(?:the )?(?:other apps|others|other windows|everything else)", "app.hide_others"),
+    (r"(?:what|which) (?:apps|applications) are (?:open|running)|(?:list|show)(?: me)? (?:the )?(?:open|running) (?:apps|applications)", "info.apps"),
+    (r"(?:how much|what(?:'s| is)(?: my| the)?) (?:free |available )?(?:disk |storage )?(?:storage|space|disk space)(?: (?:is|do i have|have i got))?(?: (?:left|free|available|remaining))*(?: on (?:my|the|this) (?:mac|computer|disk))?|(?:check|show)(?: me)? (?:the |my )?(?:free )?(?:storage|disk space)", "info.storage"),
+    (r"how much (?:free )?(?:ram|memory)(?: (?:is|do i have))?(?: (?:left|free|available|used|in use|being used))*|(?:check|show)(?: me)? (?:the |my )?(?:ram|memory)(?: usage)?", "info.memory"),
+    (r"(?:what(?:'s| is) |show (?:me )?|tell me )?my (?:local )?ip(?: address)?", "info.ip"),
+    (r"(?:open )?(?:a )?new tab", "tab.new"),
+    (r"close (?:this |the |the current |current |my )?tab", "tab.close"),
+    (r"(?:reopen|restore|bring back|undo close)(?: (?:the |my )?(?:last |closed |last closed )?tab)", "tab.reopen"),
+    (r"(?:go to |switch to )?(?:the )?next tab", "tab.next"),
+    (r"(?:go to |switch to )?(?:the )?(?:previous|last) tab", "tab.previous"),
+    (r"(?:open )?(?:a )?new window", "window.new"),
+    (r"(?:go to |switch to )?(?:the )?(?:next|other) window|switch windows?", "window.next"),
+    (r"close (?:this|the|the current|current) window", "window.close"),
+    (r"(?:un-?minimi[sz]e|restore|bring back) (?:this |the |my )?(?:last )?window", "window.restore"),
+    (r"(?:go |take me )?back(?: (?:a |one )?page)?|(?:go to )?(?:the )?previous page", "nav.back"),
+    (r"(?:go )?forward(?: (?:a |one )?page)?", "nav.forward"),
+    (r"(?:refresh|reload)(?: (?:this |the |my )?(?:page|tab|site|website|window|browser))?", "nav.reload"),
+    (r"scroll (?:all the way )?(?:up )?to (?:the )?(?:very )?(?:top|start|beginning)|scroll all the way up|go to (?:the )?(?:very )?top(?: of (?:the |this )?page)?", "scroll.top"),
+    (r"scroll (?:all the way )?(?:down )?to (?:the )?(?:very )?(?:bottom|end)|scroll all the way down|go to (?:the )?(?:very )?bottom(?: of (?:the |this )?page)?", "scroll.bottom"),
+    (r"page down", "scroll.page_down"),
+    (r"page up", "scroll.page_up"),
+    (r"copy(?: (?:that|this|it|the selection|the selected text))?", "edit.copy"),
+    (r"cut(?: (?:that|this|it|the selection))?", "edit.cut"),
+    (r"paste(?: (?:that|this|it))?(?: here)?", "edit.paste"),
+    (r"undo(?: (?:that|this|it|the last change))?", "edit.undo"),
+    (r"redo(?: (?:that|this|it))?", "edit.redo"),
+    (r"select (?:all|everything)(?: (?:the )?text)?", "edit.select_all"),
+    (r"save(?: (?:this|it|that|the|my|this file|the file|the document|this document|my work))?", "edit.save"),
+    (r"print (?:this|it|the|this page|the page|this document|the document)", "edit.print"),
+    (r"zoom in(?: (?:on )?(?:the |this )?(?:page|window))?", "view.zoom_in"),
+    (r"zoom out(?: (?:of )?(?:the |this )?(?:page|window))?", "view.zoom_out"),
+    (r"(?:reset (?:the )?zoom|actual size|zoom to 100(?: ?%| percent)?)", "view.zoom_reset"),
+    (r"(?:cancel|stop|clear) (?:the |my |all )?timers?", "timer.cancel"),
+    (r"(?:start |begin )?(?:a )?new conversation|start (?:over|afresh) with (?:the )?assistant|forget (?:this|our|the) conversation", "agent.reset"),
+    (r"(?:clear|remove|erase|hide) (?:the |your |all |all the )?(?:marks|markings|drawings|annotations)(?: (?:on|from|off) (?:the |my )?screen)?", "mark.clear"),
+    (r"(?:turn on|enable|start|switch on|open) (?:the )?(?:live control|screen control|skydive|computer use)(?: mode)?", "control.on"),
+    (r"(?:turn off|disable|stop|switch off|exit) (?:the )?(?:live control|screen control|skydive|computer use)(?: mode)?", "control.off"),
+];
+
+const WINDOW: &str = r"(?:(?:this|the|my|the current|current)(?: (?:window|app))?|it|window)";
+
+/// "use Claude Code": which subscription answers what Jarvis cannot. "Switch
+/// to Claude" stays with the app of that name.
+fn assistant(text: &str) -> Option<A> {
+    let name = r"(codex|claude(?: code)?|anti ?gravity|open ?code)";
+    [format!(r"^use {name}(?: (?:instead|from now on|for (?:this|commands|requests|jarvis|live control)))?$"),
+     format!(r"^(?:switch|change|set) (?:the |my )?(?:ai|assistant|ai assistant|agent)(?: over)? to {name}$")]
+        .iter().find_map(|p| captures(p, text)).and_then(|g| on("agent.use", &g[0]))
+}
+
+/// Empty means the window in front; anything else is an app name.
+fn window_target(raw: &str) -> String {
+    if has(&format!(r"(?i)^{WINDOW}$"), raw.trim()) { return String::new(); }
+    let name = replace(r"(?i)^(?:the|my) |(?: window| app)$", raw.trim(), "");
+    alias::resolve(&name)
+}
+
+fn windows(text: &str) -> Option<A> {
+    let name = r"([\w .'&+-]{1,40}?)";
+    if let Some(g) = captures(&format!(r"^minimi[sz]e(?: {name})?$"), text) {
+        return on("window.minimize", &window_target(if g[0].is_empty() { "it" } else { &g[0] }));
+    }
+    for pattern in [
+        format!(r"^(?:exit|leave|get out of|turn off|close) (?:the )?full ?screen(?: mode)?$"),
+        format!(r"^un-?full ?screen {name}$"),
+    ] {
+        if captures(&pattern, text).is_some() { return command("window.exit_fullscreen"); }
+    }
+    if has(r"(?i)^(?:(?:go|enter|turn on) )?full ?screen(?: mode)?$", text) { return command("window.fullscreen"); }
+    if let Some(g) = captures(&format!(r"^(?:make|put|turn) {name} (?:go )?(?:in |into |to )?full ?screen(?: mode)?$"), text) {
+        return on("window.fullscreen", &window_target(&g[0]));
+    }
+    if let Some(g) = captures(&format!(r"^(?:maximi[sz]e|fill the screen with|enlarge)(?: {name})?$"), text) {
+        return on("window.maximize", &window_target(if g[0].is_empty() { "it" } else { &g[0] }));
+    }
+    if let Some(g) = captures(&format!(r"^cent(?:er|re) {name}$"), text) {
+        return on("window.center", &window_target(&g[0]));
+    }
+    if let Some(g) = captures(&format!(r"^(?:move|put|snap|tile|send|dock) {name} (?:to|on|onto|in|at)? ?(?:the )?(left|right|top|bottom)(?: (?:half|side|edge))?(?: of (?:the |my )?(?:screen|display))?$"), text) {
+        return on(&format!("window.{}", g[1].to_lowercase()), &window_target(&g[0]));
+    }
+    if let Some(g) = captures(&format!(r"^(?:move|put|send) {name} (?:to|on|onto) (?:the |my )?(?:other|next|second|external) (?:display|screen|monitor)$"), text) {
+        return on("window.next_display", &window_target(&g[0]));
+    }
+    None
+}
+
+fn apps(text: &str) -> Option<A> {
+    if let Some(g) = captures(r"^force (?:quit|close|stop) (?:the )?(.{1,40}?)(?: app)?$", text) {
+        return on("app.force_quit", &alias::resolve(&g[0]));
+    }
+    if let Some(g) = captures(r"^hide (?:the )?(.{1,40}?)(?: app| window)?$", text) {
+        if g[0].split_whitespace().count() <= 3 { return on("app.hide", &window_target(&g[0])); }
+    }
+    if let Some(g) = captures(r"^(switch|go|change|jump|move)(?: back| over)? to (?:the )?(.{1,40}?)(?: app)?$", text) {
+        let name = g[1].trim();
+        // "switch to X" names an app; "go to X" also names sites and places.
+        if let Some(folder) = known_folder(name) { return Some(A::OpenFolder { path: folder.into() }); }
+        if let Some(app) = alias::known_name(name) { return Some(A::OpenApp { name: app }); }
+        if let Some(url) = open_target::site_url(name.to_owned()) { return Some(A::OpenUrl { url }); }
+        let vague = has(r"(?i)\b(?:settings|preferences|song|track|tab|window|page|mode|playlist|display|monitor|screen|\d+p?|sleep|full|half)\b|^\d+k$", name);
+        if g[0].eq_ignore_ascii_case("switch") && !vague && name.split_whitespace().count() <= 3 {
+            return Some(A::OpenApp { name: alias::resolve(name) });
+        }
+    }
+    None
+}
+
+/// "scroll.again" repeats the last direction, which Swift remembers.
+fn scrolling(text: &str) -> Option<A> {
+    const LITTLE: &str = r"just a bit|just a little|(?:just )?a (?:little|tiny|small) bit(?: more)?|a (?:bit|little)(?: more)?|slightly|bit";
+    const MUCH: &str = r"a lot(?: more)?|way|far|much more|much further|fast";
+    let again = has(r"(?i)^(?:keep scrolling|continue scrolling|scroll (?:again|more|further|some more|on)|(?:a (?:little|bit)|a little bit) (?:more|further))$", text);
+    if again { return full("scroll.again", "", "", if has(r"(?i)^a ", text) { 1 } else { 3 }); }
+    if has(&format!(r"(?i)^scroll (?:{LITTLE}) (?:more|further)$|^scroll a (?:little bit|little|bit) more$"), text) { return full("scroll.again", "", "", 1); }
+    let extent = format!(r"(?:{LITTLE}|{MUCH}|more|further|again|some more|once|twice|\d{{1,2}} times?)");
+    let g = captures(&format!(r"^(?:keep |continue )?scroll(?:ing)?(?: (?:the|this) (?:page|window|list))?(?: ({extent}))?(?: (up|down|left|right)(?:wards?)?)?(?: ({extent}))?(?: (?:on )?(?:the|this) (?:page|window|list))?$"), text)?;
+    let direction = if g[1].is_empty() { "down".to_owned() } else { g[1].to_lowercase() };
+    let amount = format!("{} {}", g[0], g[2]);
+    let value = if has(&format!(r"(?i)\b(?:{LITTLE})\b"), &amount) && !has(&format!(r"(?i)\b(?:{MUCH})\b"), &amount) { 1 }
+        else if has(&format!(r"(?i)\b(?:{MUCH})\b"), &amount) { 8 }
+        else if has(r"(?i)\btwice\b", &amount) { 6 }
+        else { captures(r"(\d{1,2}) times?", &amount).and_then(|n| n[0].parse::<i32>().ok()).map_or(3, |n| n.clamp(1, 20) * 3) };
+    full(&format!("scroll.{direction}"), "", "", value)
+}
+
+const AMOUNT: &str = r"(\d{1,3}|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|forty five|forty|sixty)[ -]?(second|sec|minute|min|hour|hr)s?";
+
+fn seconds(amount: &str, unit: &str) -> i32 {
+    let n = match amount.to_lowercase().as_str() {
+        "a" | "an" | "one" => 1, "two" => 2, "three" => 3, "four" => 4, "five" => 5, "ten" => 10, "fifteen" => 15,
+        "twenty" => 20, "thirty" => 30, "forty" => 40, "forty five" => 45, "sixty" => 60, digits => digits.parse().unwrap_or(0),
+    };
+    n * match unit.chars().next().map(|c| c.to_ascii_lowercase()) { Some('s') => 1, Some('m') => 60, Some('h') => 3600, _ => 0 }
+}
+
+/// The video or song that is already open. "Next song" and plain "pause" keep
+/// their music meaning; Swift decides which player they reach.
+fn player(text: &str) -> Option<A> {
+    const IT: &str = r"(?:the |this |my )?(?:youtube )?(?:video|movie|clip|episode|film)";
+    let text = &replace(&format!(r"(?i) (?:in|on|of) (?:{IT}|youtube|the song|this song)$"), text, "");
+    let whole = |pattern: &str| has(&format!(r"(?i)^(?:{pattern})$"), text);
+    if let Some(g) = captures(&format!(r"^(?:(skip|jump|seek|move|go|fast[ -]?forward|forward|rewind)(?: {IT})?)(?: (ahead|forwards?|back|backwards?))?(?: by)? {AMOUNT}(?: (ahead|forwards?|back|backwards?))?$"), text) {
+        let way = format!("{} {}", g[1], g[4]).to_lowercase();
+        if g[0].eq_ignore_ascii_case("go") && way.trim().is_empty() { return None; }
+        let back = way.contains("back") || g[0].eq_ignore_ascii_case("rewind");
+        let length = seconds(&g[2], &g[3]).min(3600);
+        return (length > 0).then(|| full("media.seek", "", "", if back { -length } else { length })).flatten();
+    }
+    if whole(&format!(r"fast[ -]?forward(?: {IT})?(?: a (?:bit|little|little bit))?|(?:skip|jump) (?:ahead|forward)(?: a (?:bit|little|little bit))?|skip a (?:bit|little|little bit)")) { return full("media.seek", "", "", 10); }
+    if whole(&format!(r"rewind(?: {IT})?(?: a (?:bit|little|little bit))?|(?:skip|jump) back(?: a (?:bit|little|little bit))?")) { return full("media.seek", "", "", -10); }
+    if whole(r"skip (?:the |this |these )?(?:ads?|advert|advertisements?)") { return command("media.skip_ad"); }
+    if whole(&format!(r"(?:pause|stop) {IT}")) { return command("media.pause"); }
+    if whole(&format!(r"(?:play|resume|continue|unpause) (?:the|this|my) (?:youtube )?(?:video|movie|clip|episode|film)")) { return command("media.play"); }
+    if whole(&format!(r"(?:restart|replay) {IT}|(?:play|start) {IT} (?:again|over|from the (?:start|beginning))")) { return command("media.restart"); }
+    if whole(&format!(r"mute {IT}")) { return command("media.mute"); }
+    if whole(&format!(r"unmute {IT}")) { return command("media.unmute"); }
+    if whole(r"(?:play |go to |skip to )?(?:the )?next (?:youtube )?(?:video|episode)") { return command("media.next"); }
+    if whole(r"(?:play |go to |go back to )?(?:the )?previous (?:youtube )?(?:video|episode)") { return command("media.previous"); }
+    if whole(&format!(r"(?:make |put )?{IT} (?:in |into )?full ?screen|full ?screen {IT}")) { return command("media.fullscreen"); }
+    if whole(r"(?:turn on |turn off |toggle |show |hide )(?:the )?(?:captions?|subtitles?)") {
+        let wanted = if has(r"(?i)^(?:turn on|show)", text) { 1 } else if has(r"(?i)^(?:turn off|hide)", text) { -1 } else { 0 };
+        return full("media.captions", "", "", wanted);
+    }
+    // Percent, so the bridge needs no fractions.
+    let rate = if whole(&format!(r"(?:play |set |put )?(?:{IT} )?(?:at |to |back to )?(?:the )?normal (?:playback )?speed")) { Some(100) }
+        else if whole(&format!(r"(?:play |set )?(?:{IT} )?(?:at |to )?double speed")) { Some(200) }
+        else if whole(&format!(r"(?:play |set )?(?:{IT} )?(?:at |to )?half speed")) { Some(50) }
+        else {
+            captures(&format!(r"^(?:play|watch|set|change|put)(?: {IT}| it)?(?: (?:the )?(?:playback )?speed)? (?:at|to) (\d(?:\.\d{{1,2}})?) ?(x|times)?(?: (speed))?$"), text)
+                .filter(|g| !g[1].is_empty() || !g[2].is_empty() || has(r"(?i)\bspeed\b", text))
+                .and_then(|g| g[0].parse::<f64>().ok()).map(|n| (n * 100.0).round() as i32)
+        };
+    rate.filter(|r| (25..=400).contains(r)).and_then(|r| full("media.speed", "", "", r))
+}
+
+/// Opening a chat never sends anything. An empty place means the chat app in front.
+fn chats(text: &str) -> Option<A> {
+    const APP: &str = r"(whatsapp|whats app|telegram|slack|discord|messages|imessage|signal)";
+    let name = r"([^,]{1,60}?)";
+    let open = r"(?:open|show|go to|find|pull up|bring up)(?: up)?(?: me)?";
+    let owned = r"(?:'s|’s|s')?";
+    let app = |raw: &str| match raw.to_lowercase().as_str() { "whats app" => "whatsapp".into(), "imessage" => "messages".to_owned(), other => other.to_owned() };
+    let make = |op: &str, who: &str, place: &str| {
+        let who = replace(r"(?i)^(?:the|my) |['’]s$", who.trim(), "");
+        let vague = has(r"(?i)^(?:|an?|new|this|that|last|latest|first|next|previous|it|chat|recent|settings|group|archived|an? .*|new .*)$|\b(?:and|then)\b", &who);
+        if vague { None } else { full(op, &who, &app(place), 0) }
+    };
+    let entry = format!(r"(?:open|launch|start|go to|switch to) {APP}(?: app)?(?:,| and| then| and then|, and) ");
+    for pattern in [
+        format!(r"^{entry}{open} (?:the |my )?(?:particular )?(?:chats?|conversation|messages) (?:with|of|for|from) {name}$"),
+        format!(r"^{entry}{open} {name}{owned} (?:chat|conversation|messages)$"),
+    ] {
+        if let Some(g) = captures(&pattern, text) { return make("chat.open", &g[1], &g[0]); }
+    }
+    for pattern in [
+        format!(r"^{open} (?:the |my )?(?:{APP} )?(?:chat|conversation) (?:with|of|for) {name}(?: (?:in|on) {APP})?$"),
+    ] {
+        if let Some(g) = captures(&pattern, text) {
+            return make("chat.open", &g[1], if g[2].is_empty() { &g[0] } else { &g[2] });
+        }
+    }
+    if let Some(g) = captures(&format!(r"^{open} {name}{owned} (?:chat|conversation|messages) (?:in|on) {APP}$"), text) {
+        return make("chat.open", &g[0], &g[1]);
+    }
+    if let Some(g) = captures(&format!(r"^{open} (?:the |my )?{name}(?:'s|’s) (?:chat|conversation)$"), text) { return make("chat.open", &g[0], ""); }
+    if let Some(g) = captures(&format!(r"^{entry}(?:search|look)(?: up)?(?: for)? {name}$"), text) { return make("chat.search", &g[1], &g[0]); }
+    if let Some(g) = captures(&format!(r"^(?:search|look|find)(?: up)?(?: for)? {name} (?:in|on) {APP}$"), text) { return make("chat.search", &g[0], &g[1]); }
+    if let Some(g) = captures(&format!(r"^search {APP} for {name}$"), text) { return make("chat.search", &g[1], &g[0]); }
+    None
+}
+
+const KEYS: &[(&str, &str)] = &[
+    ("enter", "return"), ("return", "return"), ("escape", "escape"), ("esc", "escape"), ("tab", "tab"),
+    ("space", "space"), ("spacebar", "space"), ("space bar", "space"), ("backspace", "delete"), ("delete", "delete"),
+    ("up", "up"), ("down", "down"), ("left", "left"), ("right", "right"),
+    ("up arrow", "up"), ("down arrow", "down"), ("left arrow", "left"), ("right arrow", "right"),
+    ("arrow up", "up"), ("arrow down", "down"), ("home", "home"), ("end", "end"), ("page up", "pageup"), ("page down", "pagedown"),
+];
+const MODIFIERS: &[(&str, &str)] = &[
+    ("command", "cmd"), ("cmd", "cmd"), ("shift", "shift"), ("option", "alt"), ("alt", "alt"), ("control", "ctrl"), ("ctrl", "ctrl"),
+];
+
+/// "command shift t" → "cmd+shift+t". Only named keys, letters, digits and F-keys.
+pub fn key_combo(raw: &str) -> Option<String> {
+    let text = replace(r"\s*(?:\+|-|\bplus\b|\band\b)\s*|\s+", &raw.trim().to_lowercase(), " ");
+    let mut words: Vec<&str> = text.split_whitespace().collect();
+    let mut keys: Vec<&str> = vec![];
+    while words.len() > 1 {
+        let Some((_, name)) = MODIFIERS.iter().find(|(spoken, _)| *spoken == words[0]) else { break };
+        if !keys.contains(name) { keys.push(name); }
+        words.remove(0);
+    }
+    let key = words.join(" ");
+    let named = KEYS.iter().find(|(spoken, _)| *spoken == key).map(|(_, name)| (*name).to_owned());
+    let single = !keys.is_empty() && key.len() == 1 && key.chars().all(|c| c.is_ascii_alphanumeric());
+    let function = has(r"^f(?:[1-9]|1[0-9])$", &key);
+    let key = named.or_else(|| (single || function).then_some(key))?;
+    Some(keys.into_iter().map(str::to_owned).chain([key]).collect::<Vec<_>>().join("+"))
+}
+
+const CONTROLS: &str = r"button|link|tab|checkbox|check box|menu|icon|field|option|switch|toggle|box|item|row";
+
+fn screen(raw: &str, text: &str) -> Option<A> {
+    // Typed text is literal: keep its capitals and closing punctuation.
+    if let Some(g) = captures(r"^(?:(?:(?:hey|ok|okay) )?jarvis[, ]+|please )*type(?: in| out)?:? (.+)$", raw.trim()) {
+        let words = replace(r#"^["“]|["”]$"#, g[0].trim(), "");
+        let compound = has(r"(?i)\s(?:and|then)\s+(?:then\s+)?(?:press|hit|click|tap|save|scroll|open|close)\b", &words);
+        // "Type 2 diabetes" and "type A personality" are not commands.
+        if has(r"(?i)^(?:\d|one|two|a|b|o|i{1,3}) [a-z]+(?: [a-z]+)?$", &words) { return None; }
+        return if words.is_empty() || compound { None } else { on("type.text", &words) };
+    }
+    if let Some(g) = captures(r"^(?:press|hit|push)(?: the)? (.+?)(?: (?:key|keys))?$", text) {
+        if let Some(keys) = key_combo(&g[0]) { return on("key.press", &keys); }
+    }
+    // "that" is whatever the user's own pointer is resting on.
+    if has(&format!(r"(?i)^(?:click|tap|press)(?: on)? (?:that|this|it|here|there)(?: (?:{CONTROLS}))?(?: (?:over )?(?:there|here))?$|^click$"), text) {
+        return command("ui.click_pointer");
+    }
+    let noun = format!(r"(?: ({CONTROLS}))");
+    if let Some(g) = captures(&format!(r"^(?:click|tap)(?: on)? (?:the )?(.{{1,80}}?){noun}?$"), text)
+        .or_else(|| captures(&format!(r"^(?:press|hit|push|select|choose|check|uncheck)(?: on)? (?:the )?(.{{1,80}}?){noun}$"), text)) {
+        return full("ui.click", &g[0], &g[1].to_lowercase(), 0);
+    }
+    if let Some(g) = captures(&format!(r"^(?:point (?:to|at|out)|highlight|circle|show me where) (?:the )?(.{{1,80}}?){noun}?(?: is)?$"), text)
+        .or_else(|| captures(&format!(r"^(?:where is|where's) (?:the )?(.{{1,80}}?){noun}$"), text)) {
+        return full("ui.point", &g[0], &g[1].to_lowercase(), 0);
+    }
+    None
+}
+
+fn timer(text: &str) -> Option<A> {
+    let unit = AMOUNT;
+    let g = captures(&format!(r"^(?:set|start|create|make)(?: me)?(?: an?| the)? timer (?:for|of) {unit}(?: and {unit})?$"), text)
+        .or_else(|| captures(&format!(r"^(?:set|start|create|make)(?: me)?(?: an?)? {unit}(?: and {unit})? timer$"), text))
+        .or_else(|| captures(&format!(r"^timer (?:for )?{unit}(?: and {unit})?$"), text))?;
+    let total = seconds(&g[0], &g[1]) + seconds(&g[2], &g[3]);
+    (1..=86_400).contains(&total).then(|| full("timer.set", "", "", total)).flatten()
+}
+
+// ── Arithmetic ──────────────────────────────────────────────────────
+
+/// Evaluates spoken or written arithmetic. Anything that is not purely
+/// numbers and operators returns `None`.
+pub fn calculate(raw: &str) -> Option<String> {
+    let mut text = format!(" {} ", raw.to_lowercase());
+    text = replace(r"(?<=\d),(?=\d{3}\b)", &text, "");
+    for (pattern, symbol) in [
+        (r"\s*(?:%|\bpercent) of\b", " / 100 * "), (r"\b(?:multiplied by|times|into|x)\b|×", " * "),
+        (r"\b(?:divided by|over|by)\b|÷", " / "), (r"\b(?:plus|add|added to)\b", " + "), (r"\b(?:minus|subtract|less)\b|−", " - "),
+        (r"\bsquared\b", " ^ 2 "), (r"\bcubed\b", " ^ 3 "), (r"\b(?:to the power of|power)\b", " ^ "),
+    ] { text = replace(pattern, &text, symbol); }
+    if !has(r"\d\s*[-+*/^]", &text) || !has(r"^[\d\s.+\-*/^()]+$", &text) { return None; }
+    let tokens: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+    // Two numbers with only a space between them are not arithmetic.
+    if has(r"\d\s+\d", &text) { return None; }
+    let mut at = 0;
+    let value = sum(&tokens, &mut at, 0)?;
+    if at != tokens.len() || !value.is_finite() { return None; }
+    let rounded = (value * 1e6).round() / 1e6;
+    Some(if rounded == 0.0 { "0".into() } else { format!("{rounded}") })
+}
+fn sum(t: &[char], at: &mut usize, depth: usize) -> Option<f64> {
+    let mut left = product(t, at, depth)?;
+    while let Some(op @ ('+' | '-')) = t.get(*at).copied() {
+        *at += 1;
+        let right = product(t, at, depth)?;
+        left = if op == '+' { left + right } else { left - right };
+    }
+    Some(left)
+}
+fn product(t: &[char], at: &mut usize, depth: usize) -> Option<f64> {
+    let mut left = power(t, at, depth)?;
+    while let Some(op @ ('*' | '/')) = t.get(*at).copied() {
+        *at += 1;
+        let right = power(t, at, depth)?;
+        left = if op == '*' { left * right } else { left / right };
+    }
+    Some(left)
+}
+fn power(t: &[char], at: &mut usize, depth: usize) -> Option<f64> {
+    if depth > 32 { return None; }
+    if t.get(*at) == Some(&'-') { *at += 1; return Some(-power(t, at, depth + 1)?); }
+    let base = if t.get(*at) == Some(&'(') {
+        *at += 1;
+        let inner = sum(t, at, depth + 1)?;
+        if t.get(*at) != Some(&')') { return None; }
+        *at += 1;
+        inner
+    } else {
+        let start = *at;
+        while t.get(*at).is_some_and(|c| c.is_ascii_digit() || *c == '.') { *at += 1; }
+        t[start..*at].iter().collect::<String>().parse().ok()?
+    };
+    if t.get(*at) == Some(&'^') { *at += 1; return Some(base.powf(power(t, at, depth + 1)?)); }
+    Some(base)
+}
+
+// ── Files ───────────────────────────────────────────────────────────
+
+fn known_folder(raw: &str) -> Option<&'static str> {
+    let text = replace(r"^(?:(?:my|the|up) )+", &raw.trim().to_lowercase(), "");
+    let folder = has(r"^folder | (?:folder|directory)$", &text);
+    let name = replace(r"^folder | (?:folder|directory)$", &text, "");
+    if folder {
+        // "the dwnloads folder" can only be one place.
+        for known in ["downloads", "documents", "desktop", "pictures"] {
+            if name.len() >= 6 && alias::levenshtein(&name, known) <= 2 { return Some(known); }
+        }
+    }
+    Some(match name.as_str() {
+        "downloads" | "download" => "downloads", "documents" => "documents", "desktop" => "desktop",
+        "pictures" => "pictures", "movies" if folder => "movies", "music" if folder => "music",
+        "home" if folder => "home", "applications" => "applications", "trash" | "bin" => "trash",
+        _ => return None,
+    })
+}
+
+const FILE_NOUN: &str = r"files?|documents?|pdfs?|ppts?|pptx|presentations?|powerpoints?|slides?|spreadsheets?|excel(?: files?| sheets?)?|word (?:files?|documents?)|images?|photos?|pictures?|screenshots?|videos?|recordings?|audio files?|zip(?: files?)?|csvs?|text files?|folders?";
+const FILE_NAME: &str = r"\S\.(?:pdf|docx?|pptx?|xlsx?|csv|txt|md|json|png|jpe?g|gif|heic|webp|mp4|mov|mp3|wav|m4a|zip|dmg|key|pages|numbers|html?|swift|py|rs|js|ts|rtf|epub)\b";
+const WHEN: &str = r"today|yesterday|(?:this|last|past) (?:week|month)|(?:last|past) (?:\d{1,3}|two|three|four|five|six|seven|ten) days|(?:on |last |from )(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:in|from|last) (?:january|february|march|april|may|june|july|august|september|october|november|december)";
+const PLACE: &str = r"(?:in|inside|on|from) (?:my |the )?(?:downloads?|documents|desktop|pictures|movies)\b|(?:in|inside|from) (?:my |the )?.{1,40} folder$";
+
+/// Contains a control character, which `clean_search` text never does.
+const SELECTION: &str = "\u{1}selection";
+
+fn describes_file(body: &str) -> bool {
+    has(&format!(r"(?i)\b(?:{FILE_NOUN})\b|{FILE_NAME}|\b(?:{WHEN})\b|{PLACE}"), body)
+}
+
+/// Turns a spoken description into a filename search. `newest` is reported
+/// separately because "latest" asks for one file, not a list.
+fn describe(body: &str) -> Option<(SearchRequest, bool)> {
+    let mut text = body.trim().to_owned();
+    // A quoted or "named" file is literal: "last" and "today" are part of it.
+    let literal = has(r#"["“”]|\b(?:named|called|titled)\b"#, &text);
+    let newest = !literal && has(r"(?i)\b(?:latest|newest|most recent|recent|last)\b(?! (?:week|month|\d|two|three|four|five|six|seven|ten|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december))", &text);
+    if newest { text = replace(r"(?i)\b(?:most recent|latest|newest|recent|last)\b(?! (?:week|month|\d|two|three|four|five|six|seven|ten|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december))", &text, " "); }
+    let screenshot = has(r"(?i)\bscreen ?shots?\b", &text);
+    let recording = has(r"(?i)\bscreen recordings?\b", &text);
+    if !literal { text = replace(r"(?i)\b(today|yesterday)(?:'s|’s|s)\b", &text, "$1"); }
+    text = replace(r"(?i)^(?:the |my |a |an |all |any |that |this )+", text.trim(), "");
+    // A dotted name is a filename, so keep it whole.
+    let dotted = has(&format!("(?i){FILE_NAME}"), &text);
+    if dotted && !text.contains('"') {
+        let named = replace(r"(?i)^(?:file|document) (?:named |called )?", &text, "");
+        text = replace(&format!("(?i)^(.*?{FILE_NAME})"), &named, "\"$1\"");
+    }
+    let mut request = crate::local_search::search(&format!("find {}", text.trim()))?;
+    if request.mode != SearchMode::Name { return None; }
+    if screenshot {
+        request.kind = SearchKind::Image;
+        request.query = replace(r"(?i)\bscreen ?shots?\b", &request.query, "Screenshot");
+    }
+    if recording { request.kind = SearchKind::Video; request.query = "Screen Recording".into(); }
+    request.query = replace(r"(?i)\b(?:that|which) (?:is|are|was|were)\b|^(?:is|are|was|the|my|of|from|for)\b|\b(?:from|in|on|of|the|with|that|which|is)$", request.query.trim(), "").trim().to_owned();
+    request.query = replace(r"\s+", &request.query, " ");
+    Some((request, newest))
+}
+
+fn has_filter(request: &SearchRequest) -> bool {
+    !request.query.is_empty() || request.kind != SearchKind::Any || request.date != SearchDate::Any || !request.scopes.is_empty()
+}
+
+fn files(raw: &str, text: &str) -> Option<A> {
+    if text.contains('\u{1}') { return None; }
+    // Paths go through the protected-folder check instead.
+    if has(r#"(?:^|[\s"'])[~/]|\.\.|\$|\\"#, text) { return None; }
+    if has(r"(?i)\bopen\b.*\bopen\b|\b(?:apps?|applications?|apple photos|selected (?:file|result|one))\b|\brecently (?:saved|added|modified)\b", text) { return None; }
+    if has(r"(?i)\b(?:how many|count|oldest|earliest|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|biggest|largest|settings|playlist|song)\b", text) { return None; }
+    // Projects open in their own way unless the words also say "file".
+    if has(r"(?i)\bprojects?\b", text) && !has(&format!(r"(?i)\b(?:{FILE_NOUN})\b|{FILE_NAME}"), text) { return None; }
+    if has(r"(?i)\bin (?:a )?(?:vs ?code|visual studio code|terminal|chrome|safari|brave|firefox|edge|arc)$", text) { return None; }
+    let task = |operation, request: SearchRequest, newest, destination: &str| {
+        Some(A::FileTask { task: FileTask { selection: request.query == SELECTION, operation, request, newest, destination: destination.into() } })
+    };
+    let selected = || SearchRequest { query: SELECTION.into(), mode: SearchMode::Name, kind: SearchKind::Any, scopes: vec![],
+        date: SearchDate::Any, added: false, minimum_bytes: 0, maximum_bytes: 0 };
+    let selection = r"(?:this|that|the selected|the|these|selected) (?:file|folder|files|folders|item|items)|it|this|that";
+
+    if let Some(g) = captures(r"^rename (?:this|that|the selected|the|it)(?: (?:file|folder|item))? (?:to|as) (.{1,200})$", raw) {
+        return on("file.rename", g[0].trim_matches('"'));
+    }
+    if let Some(g) = captures(r"^(?:move|put) (.+?) (?:to|in|into|on|onto) (?:my |the )?(downloads|documents|desktop|pictures|movies|music)(?: folder)?$", text) {
+        if has(&format!(r"(?i)^(?:{selection})$"), &g[0]) { return task(FileOperation::Move, selected(), false, &g[1].to_lowercase()); }
+        let (request, newest) = describe(&g[0])?;
+        return if has_filter(&request) { task(FileOperation::Move, request, newest, &g[1].to_lowercase()) } else { None };
+    }
+    if let Some(g) = captures(r"^(?:delete|trash|remove) (.+)$|^(?:move|put|throw) (.+?) (?:to|in|into) (?:the )?(?:trash|bin)$", text) {
+        let body = if g[0].is_empty() { &g[1] } else { &g[0] };
+        if has(&format!(r"(?i)^(?:{selection})$"), body) && !["it", "this", "that"].contains(&body.to_lowercase().as_str()) {
+            return task(FileOperation::Trash, selected(), false, "");
+        }
+        // One described file only: never "delete all" or a bare kind or place.
+        if has(r"(?i)^(?:all|every|everything)\b|\b(?:files|folders|documents|pdfs|images|photos|videos)\b", body) || !describes_file(body) { return None; }
+        let (request, newest) = describe(body)?;
+        return if request.query.is_empty() && !newest { None } else { task(FileOperation::Trash, request, newest, "") };
+    }
+    if let Some(g) = captures(r"^(show|reveal|find|open|locate)(?: me)? (.+?) in (?:the )?finder$", text) {
+        if let Some(folder) = known_folder(&g[1]) { return Some(A::OpenFolder { path: folder.into() }); }
+        // "open portfolio in Finder" names a saved project.
+        if has(r"(?i)^(?:it|this|that)$", &g[1]) || (g[0].eq_ignore_ascii_case("open") && !describes_file(&g[1])) { return None; }
+        let (request, newest) = describe(&g[1])?;
+        return if has_filter(&request) { task(FileOperation::Reveal, request, newest, "") } else { None };
+    }
+    if let Some(g) = captures(r"^(?:open|show|go to|take me to|bring up)(?: me)?(?: up)? (.+)$", text) {
+        if let Some(folder) = known_folder(&g[0]) { return Some(A::OpenFolder { path: folder.into() }); }
+    }
+    let g = captures(r"^open(?: up)? (.+)$", text)?;
+    let body = &g[0];
+    if !describes_file(body) || has(r"(?i)^(?:a |an )?new\b|^https?:|^(?:all|every)\b", body) { return None; }
+    // "Photos" and "Files" alone name apps; they need a description to be files.
+    if has(r"(?i)^(?:the |my )?(?:photos?|files?|documents?|word|excel|powerpoint|folders?|images?|videos?|pictures?)$", body) { return None; }
+    // Folder questions such as "open the latest pdf in downloads" already work.
+    if has(r"(?i)\b(?:latest|newest|most recent|recent|last)\b", body) && !has(&format!(r"(?i)screen ?shot|screen recording|\b(?:{WHEN})\b"), body)
+        && crate::command_policy::file_query(raw).is_some() { return None; }
+    let (request, newest) = describe(body)?;
+    if !has_filter(&request) { return None; }
+    // "Open PDFs in Downloads" asks for a list, not for one of them.
+    if request.query.is_empty() && !newest && has(r"(?i)\b(?:files|folders|documents|docs|pdfs|images|photos|pictures|videos|presentations|spreadsheets|screenshots|notes)\b", body) {
+        return Some(A::SearchFiles { request });
+    }
+    task(FileOperation::Open, request, newest, "")
+}
+
+fn create(raw: &str) -> Option<A> {
+    let g = captures(r"^(?:create|make|add) (?:me )?(?:a |an )?(?:new )?(file|folder)(?: (?:named|called|with the name))? (.+?) (?:on|in|inside) (?:my |the )?(desktop|downloads|documents)(?: folder)?[.!?]*$", raw.trim())?;
+    let name = g[1].trim().trim_matches('"').to_owned();
+    if name.is_empty() { return None; }
+    full(&format!("{}.create", g[0].to_lowercase()), &name, &g[2].to_lowercase(), 0)
+}
+
+fn everyday(text: &str) -> Option<A> {
+    if has(r"(?i)^stop (?:the |this |my )?(?:music|song|playback|playing|spotify)$|^pause (?:the |this |my )?(?:music|song|playback|spotify)$", text) {
+        return Some(A::MediaControl { action: MediaAction::Pause });
+    }
+    if let Some(g) = captures(r"^(?:set |turn |change |put )?(?:the |my )?(?:screen |display )?brightness(?: level)?(?: (?:to|at))? (\d{1,3})(?: ?%| percent)?$", text) {
+        let percent: i32 = g[0].parse().ok()?;
+        return (percent <= 100).then_some(A::DisplayControl { action: DisplayAction::SetBrightness { percent } });
+    }
+    if let Some(g) = captures(r"^search (?:on )?(amazon|wikipedia|github|reddit|twitter|bing|duckduckgo|google maps|maps)(?: for)? (.+)$", text) {
+        return Some(A::SearchWeb { engine: g[0].to_lowercase(), query: g[1].clone() });
+    }
+    if let Some(g) = captures(r"^(?:search|look)(?: up)?(?: for)? (.+?) (?:on|in) (youtube|amazon|wikipedia|github|reddit|twitter|google maps|maps)$", text) {
+        let engine = if g[1].eq_ignore_ascii_case("youtube") { "YouTube".into() } else { g[1].to_lowercase() };
+        return Some(A::SearchWeb { engine, query: g[0].clone() });
+    }
+    None
+}
+
+/// One spoken clause → one direct action.
+pub fn parse(raw: &str) -> Option<A> {
+    let text = replace(r"(?i)\s+(?:for me|right now|now)$", &clean_search(raw), "");
+    if text.is_empty() || text.len() > 600 { return None; }
+    if let Some(command) = crate::app_commands::parse(raw) { return Some(A::App { command }); }
+    if let Some(action) = chats(&text) { return Some(action); }
+    // Names may contain "and"; a new action after it starts another step.
+    if !has(r"(?i)^type\b", &text) && has(&format!(r"(?i)\b(?:and|then|also)\s+(?:(?:then|also|please)\s+)*(?:{}|volume|brightness|switch|go|press|click|type|scroll|copy|paste|cut|save|minimi[sz]e|maximi[sz]e|hide|lock|take|move|put|delete|rename|empty|undo|refresh|reload)\b",
+        crate::planner::ACTION_VERBS.join("|")), &text) { return None; }
+    if let Some(action) = screen(raw, &text) { return Some(action); }
+    for (pattern, op) in PHRASES {
+        if has(&format!(r"(?i)^(?:{pattern})$"), &text) { return command(op); }
+    }
+    if let Some(action) = timer(&text).or_else(|| player(&text)).or_else(|| everyday(&text)).or_else(|| scrolling(&text)) { return Some(action); }
+    if let Some(g) = captures(r"^(?:(?:calculate|compute|what is|what's|whats|how much is) )?(.+)$", &text) {
+        if let Some(result) = calculate(&g[0]) { return full("info.calculate", &g[0], &result, 0); }
+    }
+    create(raw).or_else(|| files(&text, &text)).or_else(|| assistant(&text)).or_else(|| windows(&text)).or_else(|| apps(&text))
+}
+
+fn is_direct(action: &A) -> bool { matches!(action, A::Desktop { .. } | A::FileTask { .. } | A::App { .. }) }
+
+/// Handles "copy that and switch to Notes" when every clause is certain.
+/// Returns `None` if any clause is unclear, so nothing is silently dropped.
+pub fn plan(raw: &str) -> Option<Vec<A>> {
+    if crate::command_policy::negated_action(raw) { return None; }
+    if let Some(action) = parse(raw) { return Some(vec![action]); }
+    let text = clean_search(raw);
+    let separator = crate::text_policy::rx(r"(?i),?\s+(?:and then|and also|and|then)\s+|,\s+");
+    let mut clauses: Vec<String> = vec![];
+    let mut start = 0;
+    for m in separator.find_iter(&text).flatten() {
+        if !crate::planner::outside_quotes(&text, m.start()) { continue; }
+        clauses.push(text[start..m.start()].to_owned());
+        start = m.end();
+    }
+    clauses.push(text[start..].to_owned());
+    if !(2..=8).contains(&clauses.len()) { return None; }
+    // "Search for copy and paste" and "type cut and paste" name one thing.
+    if clauses.windows(2).any(|pair| has(r"(?i)^(?:search|google|find|look|type|write|open files?|what|play|create|make)\b", &pair[0])
+        && matches!(parse(&pair[1]), Some(A::Desktop { command }) if command.op.starts_with("edit.") && !pair[1].trim().contains(' '))) { return None; }
+    let mut actions: Vec<A> = vec![];
+    for (index, clause) in clauses.iter().enumerate() {
+        let known = parse(clause)
+            .or_else(|| crate::command_policy::native_single(clause))
+            .or_else(|| crate::workspace::parse(clause).map(|command| A::Workspace { command }))
+            .map(|action| vec![action])
+            .or_else(|| crate::planner::fast_path_route(clause)
+                .filter(|found| !found.is_empty() && !found.iter().any(|a| matches!(a, A::AiQuery { .. }))));
+        match known {
+            Some(found) => actions.extend(found),
+            // "type salt and pepper and press enter": the words stay together.
+            None => match actions.last_mut() {
+                Some(A::Desktop { command }) if command.op == "type.text" && index + 1 < clauses.len() => {
+                    command.target = format!("{} and {clause}", command.target);
+                }
+                _ => return None,
+            },
+        }
+    }
+    actions.iter().any(is_direct).then_some(actions)
+}
+
+// ── Finding a control on screen ─────────────────────────────────────
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct ScreenControl {
+    pub label: String,
+    pub role: String,
+}
+
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_owned).collect()
+}
+
+/// Indexes of the controls that best fit the spoken name. One index means a
+/// certain match; several mean the caller must not guess.
+#[uniffi::export]
+pub fn match_screen_controls(spoken: String, noun: String, controls: Vec<ScreenControl>) -> Vec<u32> {
+    let wanted = words(&spoken);
+    if wanted.is_empty() { return vec![]; }
+    let joined = wanted.join(" ");
+    let role_fits = |role: &str| match noun.as_str() {
+        "button" | "icon" => role.contains("Button"),
+        "link" => role == "AXLink",
+        "tab" => role == "AXRadioButton" || role.contains("Tab"),
+        "checkbox" | "check box" | "switch" | "toggle" => role == "AXCheckBox" || role == "AXSwitch",
+        "menu" | "option" | "item" => role.contains("Menu") || role.contains("PopUp") || role == "AXRadioButton",
+        "field" | "box" => role.contains("Text") || role == "AXComboBox" || role == "AXSearchField",
+        _ => false,
+    };
+    let mut best = 0;
+    let mut found: Vec<u32> = vec![];
+    for (index, control) in controls.iter().enumerate() {
+        let label = words(&control.label);
+        if label.is_empty() { continue; }
+        let text = label.join(" ");
+        let mut score = if text == joined { 100 }
+            else if text.replace(' ', "") == joined.replace(' ', "") { 95 }
+            else if text.starts_with(&format!("{joined} ")) { 70 }
+            else if wanted.iter().all(|w| label.contains(w)) { 60 }
+            else if joined.len() >= 5 && label.len() == wanted.len() && crate::alias::levenshtein(&text, &joined) <= 1 { 50 }
+            else { 0 };
+        if score == 0 { continue; }
+        // A long paragraph that happens to contain the word is not a control name.
+        if score < 95 { score -= (label.len().saturating_sub(wanted.len()) as i32).min(20); }
+        if role_fits(&control.role) { score += 8; }
+        if score > best { best = score; found.clear(); }
+        if score == best { found.push(index as u32); }
+    }
+    found
+}
+
+/// Labels that send, pay, delete or sign in. These always ask first.
+#[uniffi::export]
+pub fn is_risky_control(label: String) -> bool {
+    const RISKY: &[&str] = &[
+        "send", "submit", "post", "publish", "tweet", "reply", "share", "forward", "invite", "pay", "buy", "purchase", "order",
+        "checkout", "subscribe", "unsubscribe", "donate", "transfer", "withdraw", "delete", "remove", "erase", "trash", "discard", "clear",
+        "reset", "format", "empty", "uninstall", "deactivate", "revoke", "block", "report", "sign", "login", "log", "authorize", "authorise",
+        "allow", "grant", "approve", "confirm", "accept", "agree", "install", "merge", "deploy", "archive", "leave", "call", "logout",
+        "overwrite", "replace", "book", "reserve", "place", "quit", "restart", "shut", "shutdown", "reboot", "terminate", "kill", "stop", "disable",
+        "disconnect", "eject", "unfriend", "unfollow", "rent", "upgrade", "renew", "apply", "proceed", "move", "wipe", "destroy", "drop", "push", "run",
+        // Common labels in other languages, so a translated app is not a loophole.
+        "enviar", "eliminar", "borrar", "pagar", "comprar", "senden", "löschen", "kaufen", "bezahlen", "envoyer", "supprimer", "payer",
+        "acheter", "invia", "elimina", "paga", "отправить", "удалить", "भेजें", "हटाएं", "அனுப்பு", "நீக்கு",
+    ];
+    const RISKY_CJK: &[&str] = &["发送", "傳送", "删除", "刪除", "支付", "付款", "购买", "回复", "格式化", "送信", "削除", "購入", "返信", "보내기", "삭제", "구매"];
+    let spoken = words(&label);
+    // Words such as "Don’t Save" lose work even without a listed verb.
+    if has(r"(?i)\bdon['’]?t save\b", &label) { return true; }
+    // Indic vowel signs are not alphanumeric, so those labels are compared whole.
+    let whole = label.to_lowercase();
+    spoken.iter().any(|w| RISKY.contains(&w.as_str()))
+        || RISKY.iter().any(|w| !w.is_ascii() && whole.contains(w))
+        || RISKY_CJK.iter().any(|w| label.contains(w))
+}
+
+/// Safety verdict for clauses the user must confirm on screen. The general
+/// word filter would otherwise reject "delete" before Jarvis could ask.
+pub fn asks_first(raw: &str) -> bool {
+    matches!(parse(raw), Some(A::FileTask { .. })) || matches!(parse(raw), Some(A::Desktop { command }) if command.op == "system.empty_trash")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn op(raw: &str) -> String {
+        match parse(raw) {
+            Some(A::Desktop { command }) => if command.target.is_empty() { command.op } else { format!("{}:{}", command.op, command.target) },
+            Some(other) => other.description(),
+            None => "none".into(),
+        }
+    }
+    fn file(raw: &str) -> FileTask {
+        match parse(raw) { Some(A::FileTask { task }) => task, other => panic!("{raw}: {other:?}") }
+    }
+
+    #[test]
+    fn everyday_phrases_have_one_meaning() {
+        for (raw, expected) in [
+            ("Scroll down.", "scroll.down"), ("scroll to the top", "scroll.top"), ("copy that", "edit.copy"), ("hey jarvis paste", "edit.paste"),
+            ("minimise the window", "window.minimize"), ("minimize Slack", "window.minimize:Slack"), ("make this full screen", "window.fullscreen"),
+            ("put chrome on the left half", "window.left:Google Chrome"), ("move this window to the right", "window.right"),
+            ("move this window to the other screen", "window.next_display"), ("close this window", "window.close"), ("close this tab", "tab.close"),
+            ("open a new tab", "tab.new"), ("reopen the closed tab", "tab.reopen"), ("go back", "nav.back"), ("refresh the page", "nav.reload"),
+            ("show desktop", "system.show_desktop"), ("lock my screen", "system.lock"), ("turn off wifi", "system.wifi_off"), ("turn off Wi-Fi", "system.wifi_off"),
+            ("turn on bluetooth", "system.bluetooth_on"), ("turn on dark mode", "system.dark_on"), ("take a screenshot", "screenshot.full"),
+            ("take a screenshot of this window", "screenshot.window"), ("empty the trash", "system.empty_trash"), ("restart the mac", "system.restart"),
+            ("force quit chrome", "app.force_quit:Google Chrome"), ("quit all apps", "app.quit_all"), ("hide slack", "app.hide:slack"),
+            ("what apps are open", "info.apps"), ("how much storage is left", "info.storage"), ("how much ram is free", "info.memory"),
+            ("what is my ip address", "info.ip"), ("press enter", "key.press:return"), ("press command shift t", "key.press:cmd+shift+t"),
+            ("type hello world", "type.text:hello world"), ("Type Hello, World!", "type.text:Hello, World!"), ("click the send button", "ui.click:send"),
+            ("click that button over there", "ui.click_pointer"), ("press the save button", "ui.click:save"), ("point to the search field", "ui.point:search"),
+            ("rename this file to Final Draft", "file.rename:Final Draft"), ("turn on skydive mode", "control.on"),
+            ("start a new conversation", "agent.reset"), ("clear the marks", "mark.clear"), ("remove your drawings from the screen", "mark.clear"),
+            ("use Claude Code", "agent.use:Claude Code"), ("switch the assistant to open code", "agent.use:open code"), ("use antigravity instead", "agent.use:antigravity"),
+            ("switch to chrome", "Open 'Google Chrome'"), ("switch to figma", "Open 'figma'"), ("go to whatsapp", "Open 'WhatsApp'"),
+            ("open my downloads folder", "Open folder 'downloads'"), ("open downloads", "Open folder 'downloads'"),
+            ("open the dwnloads folder", "Open folder 'downloads'"), ("open folder music", "Open folder 'music'"), ("open the pictures folder for me", "Open folder 'pictures'"),
+            ("open up the documents directory for me", "Open folder 'documents'"), ("stop the music", "Media: pause"),
+            ("search for cats on youtube", "Search YouTube for 'cats'"), ("search amazon for headphones", "Search amazon for 'headphones'"),
+        ] { assert_eq!(op(raw), expected, "{raw}"); }
+    }
+
+    #[test]
+    fn scrolling_players_and_chats_need_no_model() {
+        let command = |raw: &str| match parse(raw) {
+            Some(A::Desktop { command }) => format!("{} {}{}{}", command.op, command.value, command.target, if command.place.is_empty() { String::new() } else { format!("@{}", command.place) }),
+            other => format!("{other:?}"),
+        };
+        for (raw, expected) in [
+            ("scroll", "scroll.down 3"), ("scroll a little bit", "scroll.down 1"), ("scroll down a bit", "scroll.down 1"), ("scroll a bit down", "scroll.down 1"),
+            ("scroll up a little bit", "scroll.up 1"), ("scroll down a lot", "scroll.down 8"), ("scroll down more", "scroll.down 3"), ("scroll more", "scroll.again 3"),
+            ("keep scrolling", "scroll.again 3"), ("keep scrolling up", "scroll.up 3"), ("scroll a little more", "scroll.again 1"), ("scroll down 3 times", "scroll.down 9"),
+            ("skip 10 seconds", "media.seek 10"), ("skip ten seconds", "media.seek 10"), ("go back 10 seconds", "media.seek -10"), ("rewind 30 seconds", "media.seek -30"),
+            ("skip ahead 1 minute in the video", "media.seek 60"), ("skip forward 10 seconds on youtube", "media.seek 10"), ("rewind", "media.seek -10"),
+            ("pause the video", "media.pause 0"), ("play the video", "media.play 0"), ("skip the ad", "media.skip_ad 0"), ("next video", "media.next 0"),
+            ("play at 1.5x speed", "media.speed 150"), ("play the video at 2x", "media.speed 200"), ("normal speed", "media.speed 100"),
+            ("set the speed to 1.25", "media.speed 125"), ("full screen the video", "media.fullscreen 0"), ("turn off captions", "media.captions -1"),
+            ("open Sam's chat in WhatsApp", "chat.open 0Sam@whatsapp"), ("open the chat with Sam on whatsapp", "chat.open 0Sam@whatsapp"),
+            ("open whatsapp and open Sam Lee's chat", "chat.open 0Sam Lee@whatsapp"), ("open whatsapp and open the chat of Sam", "chat.open 0Sam@whatsapp"),
+            ("open whatsapp and search for Sam", "chat.search 0Sam@whatsapp"), ("search for Sam in whatsapp", "chat.search 0Sam@whatsapp"),
+            ("open the chat with Sam", "chat.open 0Sam"),
+        ] { assert_eq!(command(raw), expected, "{raw}"); }
+        for raw in ["open whatsapp", "open a new chat in whatsapp", "play the next song", "next", "skip", "skip this song", "play 10 seconds to midnight",
+            "play video games", "go 10 minutes", "open whatsapp and spotify", "open chat gpt", "search for messages in downloads"] {
+            assert!(!matches!(parse(raw), Some(A::Desktop { command }) if command.op.starts_with("media.") || command.op.starts_with("chat.")), "{raw}");
+        }
+    }
+
+    #[test]
+    fn existing_meanings_are_left_alone() {
+        for raw in [
+            "open settings", "open bluetooth settings", "play the next song", "go to the next song", "open the second one", "open photos", "open notes",
+            "switch to 1080p", "open a new tab in Chrome", "open portfolio project in VS Code", "how many files are in downloads",
+            "do not scroll down", "what is love", "press on with the plan", "delete everything", "delete all files", "delete my files in downloads",
+            "open the latest pdf in downloads", "open the oldest pdf", "find files from today in downloads", "open youtube in safari", "wifi status",
+            "open the photos app", "open apple photos", "open maps open the photos app", "open the sixth file", "open the selected file",
+            "open the earliest file in music", "open the most recently saved pdf in downloads", "open portfolio in Finder", "open photos and volume up",
+            "open the downloads folder and mute", "create folder archive and open documents folder", "open vscode and create a file called notes",
+            "type", "copy the resume to desktop", "save the whales", "hide and seek world champion",
+        ] { assert_eq!(op(raw), "none", "{raw}"); }
+    }
+
+    #[test]
+    fn files_are_found_by_name_place_and_date() {
+        let t = file("open the resume file in downloads");
+        assert_eq!((t.request.query.as_str(), t.request.scopes.clone(), t.operation), ("resume", vec!["downloads".to_string()], FileOperation::Open));
+        let t = file("open today's file in downloads");
+        assert_eq!((t.request.query.as_str(), t.request.date.clone(), t.request.scopes.len()), ("", SearchDate::Today, 1));
+        let t = file("open the pdf i downloaded today");
+        assert_eq!((t.request.kind.clone(), t.request.date.clone(), t.request.added, t.request.query.as_str()), (SearchKind::Pdf, SearchDate::Today, true, ""));
+        let t = file("open the report from last week");
+        assert_eq!((t.request.query.as_str(), t.request.date.clone()), ("report", SearchDate::LastWeek));
+        assert_eq!(file("open report.pdf").request.query, "report.pdf");
+        let t = file("open file named project plan in the college folder");
+        assert_eq!((t.request.query.as_str(), t.request.scopes.clone()), ("project plan", vec!["college".to_string()]));
+        let t = file("open the most recent screenshot");
+        assert!(t.newest && t.request.query == "Screenshot" && t.request.kind == SearchKind::Image);
+        assert_eq!(file("open the folder jarvis code").request.kind, SearchKind::Folder);
+        assert_eq!(file("open the invoice from monday").request.date, SearchDate::Weekday { day: 2 });
+        assert_eq!(file("show the resume in finder").operation, FileOperation::Reveal);
+        let t = file("move the resume to desktop");
+        assert_eq!((t.operation, t.destination.as_str(), t.request.query.as_str()), (FileOperation::Move, "desktop", "resume"));
+        let t = file("delete the resume file");
+        assert_eq!((t.operation, t.request.query.as_str()), (FileOperation::Trash, "resume"));
+        assert!(file("delete this file").selection);
+        assert!(!file("move the file named '@selection' to downloads").selection);
+        let t = file("move file named \"last.pdf\" to desktop");
+        assert_eq!((t.request.query.as_str(), t.newest), ("last.pdf", false));
+        assert!(matches!(parse("open pdfs in downloads"), Some(A::SearchFiles { .. })));
+        for raw in ["open /System/Library/file", "open ~/.ssh/config file", "delete the file /etc/passwd", "move ../notes.txt to desktop"] {
+            assert!(parse(raw).is_none() && !asks_first(raw), "{raw}");
+        }
+    }
+
+    #[test]
+    fn arithmetic_is_exact_and_bounded() {
+        for (raw, expected) in [("25 times 4", "100"), ("15 percent of 200", "30"), ("1,200 plus 300", "1500"), ("10 divided by 4", "2.5"),
+            ("(2 + 3) * 4", "20"), ("5 squared", "25"), ("0.1 + 0.2", "0.3"), ("7 minus 10", "-3")] {
+            assert_eq!(calculate(raw).as_deref(), Some(expected), "{raw}");
+        }
+        for raw in ["10 divided by 0", "hello", "2026", "iphone 15 plus", "12 13", "5 +"] { assert_eq!(calculate(raw), None, "{raw}"); }
+        assert_eq!(calculate(&"(".repeat(500)), None);
+    }
+
+    #[test]
+    fn timers_read_common_lengths() {
+        for (raw, seconds) in [("set a timer for 10 minutes", 600), ("set a 5 minute timer", 300), ("start a timer for 1 hour and 30 minutes", 5400), ("set a timer for thirty seconds", 30)] {
+            assert!(matches!(parse(raw), Some(A::Desktop { command }) if command.op == "timer.set" && command.value == seconds), "{raw}");
+        }
+        assert_eq!(parse("set a timer for 0 minutes"), None);
+    }
+
+    #[test]
+    fn chains_run_only_when_every_step_is_certain() {
+        let steps = plan("copy that and switch to notes and paste").unwrap();
+        assert_eq!(steps.iter().map(|a| a.description()).collect::<Vec<_>>(), ["Mac: edit.copy", "Open 'Notes'", "Mac: edit.paste"]);
+        let typed = plan("type salt and pepper and press enter").unwrap();
+        assert_eq!(typed[0].description(), "Mac: type.text 'salt and pepper'");
+        assert_eq!(typed.len(), 2);
+        assert!(plan("copy that and tell me about whales").is_none());
+        assert!(plan("open spotify and open safari").is_none(), "older plans keep their route");
+        assert!(plan("don't close this window").is_none());
+        for raw in ["search for copy and paste", "find files named copy and paste", "type 2 diabetes", "can you go to sleep"] {
+            assert!(!plan(raw).unwrap_or_default().iter().any(|a| matches!(a, A::Desktop { .. })), "{raw}");
+        }
+    }
+
+    #[test]
+    fn screen_controls_never_guess_between_equals() {
+        let c = |label: &str, role: &str| ScreenControl { label: label.into(), role: role.into() };
+        let controls = vec![c("Send later", "AXButton"), c("Send", "AXButton"), c("Send", "AXStaticText"), c("Cancel", "AXButton"), c("Cancel", "AXButton")];
+        assert_eq!(match_screen_controls("send".into(), "button".into(), controls.clone()), [1]);
+        assert_eq!(match_screen_controls("cancel".into(), "".into(), controls.clone()), [3, 4]);
+        assert!(match_screen_controls("archive".into(), "button".into(), controls).is_empty());
+    }
+
+    #[test]
+    fn risky_labels_ask_first() {
+        for label in ["Send", "Delete Account", "Pay now", "Don’t Save", "删除", "Sign in", "हटाएं", "Löschen", "Quit", "Shut Down", "Restart"] { assert!(is_risky_control(label.into()), "{label}"); }
+        for label in ["Cancel", "Search", "Next", "Settings", "Close", "Resend later?"] { assert!(!is_risky_control(label.into()), "{label}"); }
+    }
+}

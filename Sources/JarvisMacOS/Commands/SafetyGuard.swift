@@ -43,6 +43,9 @@ enum SafetyGuard {
             return checkPath(path)
         case .openLatestFile(let folder):
             return checkPath(folder)
+        case .desktop, .fileTask, .app:
+            // Fixed operations. The ones that lose work ask on screen first.
+            return .allowed
         case .searchFiles, .fileResult, .openSettings:
             // Read-only metadata predicates, result-bound document actions,
             // and allowlisted settings links; no shell or arbitrary URLs.

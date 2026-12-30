@@ -107,6 +107,7 @@ final class ActionPlanner {
         guard !Task.isCancelled else { return [] }
 
         let decision = corePlanAfterModel(cleaned: cleaned)
+        if decision.needsOllama, await LiveAgent.shared.isReady { return [.aiQuery(cleaned)] }
         if decision.needsOllama {
             let actions = await ollamaFallback(cleaned)
             guard !Task.isCancelled else { return [] }

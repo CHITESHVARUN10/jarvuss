@@ -1,0 +1,193 @@
+import AppKit
+import ApplicationServices
+
+/// Moves and resizes other apps' windows through Accessibility.
+@MainActor
+enum WindowController {
+    static func perform(_ op: DesktopOp, app name: String) async -> ControllerResult {
+        guard AXIsProcessTrusted() else { return .needsAccessibility }
+        let app: NSRunningApplication
+        if name.isEmpty {
+            guard let front = FrontApp.shared.target else { return ControllerResult(message: "No app window is open.", success: false) }
+            app = front
+        } else {
+            guard let named = FrontApp.running(named: name) else { return ControllerResult(message: "\(name) isn’t open.", success: false) }
+            app = named
+        }
+        let label = app.localizedName ?? "The app"
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(element, 1)
+        if op == .restoreWindow {
+            let hidden = (AX.value(element, kAXWindowsAttribute) as? [AXUIElement] ?? []).first { AX.bool($0, kAXMinimizedAttribute) == true }
+            guard let hidden else { return ControllerResult(message: "\(label) has no minimized window.", success: false) }
+            AXUIElementSetAttributeValue(hidden, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            app.activate()
+            return await confirm("Brought back \(label).") { AX.bool(hidden, kAXMinimizedAttribute) == false }
+        }
+        guard let window = AX.element(element, kAXFocusedWindowAttribute) ?? AX.element(element, kAXMainWindowAttribute)
+                ?? (AX.value(element, kAXWindowsAttribute) as? [AXUIElement])?.first else {
+            return ControllerResult(message: "\(label) has no open window.", success: false)
+        }
+        AXUIElementSetMessagingTimeout(window, 0.4)
+        if !name.isEmpty, op != .minimize { app.activate() }
+        switch op {
+        case .minimize:
+            AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+            return await confirm("Minimized \(label).") { AX.bool(window, kAXMinimizedAttribute) == true }
+        case .closeWindow:
+            guard let button = AX.element(window, kAXCloseButtonAttribute) else {
+                return ControllerResult(message: "This window has no close button.", success: false)
+            }
+            AXUIElementPerformAction(button, kAXPressAction as CFString)
+            return await confirm("Closed the \(label) window.", otherwise: "\(label) may be waiting for you to save something.") {
+                !(AX.value(element, kAXWindowsAttribute) as? [AXUIElement] ?? []).contains { CFEqual($0, window) }
+            }
+        case .fullscreen, .exitFullscreen:
+            let wanted = op == .fullscreen
+            AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, wanted ? kCFBooleanTrue : kCFBooleanFalse)
+            return await confirm(wanted ? "\(label) is full screen." : "\(label) left full screen.") { AX.bool(window, "AXFullScreen") == wanted }
+        default: break
+        }
+        if AX.bool(window, "AXFullScreen") == true {
+            return ControllerResult(message: "\(label) is in full screen. Say “exit full screen” first.", success: false)
+        }
+        guard let current = AX.frame(window), let screen = screen(for: current) else {
+            return ControllerResult(message: "I couldn’t read the \(label) window.", success: false)
+        }
+        var home = screen
+        if op == .nextDisplay {
+            let screens = NSScreen.screens
+            guard screens.count > 1, let index = screens.firstIndex(of: screen) else {
+                return ControllerResult(message: "Only one display is connected.", success: false)
+            }
+            home = screens[(index + 1) % screens.count]
+        }
+        let frame = layout(op, window: current, from: flipped(screen.visibleFrame), to: flipped(home.visibleFrame))
+        // This setting animates moves in Chromium, which leaves them half done.
+        let animated = AX.bool(element, "AXEnhancedUserInterface") == true
+        if animated { AXUIElementSetAttributeValue(element, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) }
+        defer { if animated { AXUIElementSetAttributeValue(element, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) } }
+        // Some apps limit size by position, so the position is set on both sides.
+        AX.set(window, position: frame.origin); AX.set(window, size: frame.size); AX.set(window, position: frame.origin)
+        try? await Task.sleep(for: .milliseconds(80))
+        guard let result = AX.frame(window) else { return ControllerResult(message: "Moved \(label).", success: true) }
+        if result == current, frame.distance(to: current) > 4 {
+            return ControllerResult(message: "\(label) doesn’t allow its window to be moved.", success: false)
+        }
+        let fits = frame.distance(to: result) <= 12
+        return ControllerResult(message: fits ? "\(op.title): \(label)." : "Moved \(label), but it wouldn’t take that exact size.",
+                                success: true, verification: fits ? .verified : .submitted)
+    }
+
+    /// All rectangles use Accessibility coordinates: the origin is the top left of the main display.
+    static func layout(_ op: DesktopOp, window: CGRect, from: CGRect, to: CGRect) -> CGRect {
+        let halfWidth = (to.width / 2).rounded(.down), halfHeight = (to.height / 2).rounded(.down)
+        switch op {
+        case .left: return CGRect(x: to.minX, y: to.minY, width: halfWidth, height: to.height)
+        case .right: return CGRect(x: to.minX + halfWidth, y: to.minY, width: to.width - halfWidth, height: to.height)
+        case .top: return CGRect(x: to.minX, y: to.minY, width: to.width, height: halfHeight)
+        case .bottom: return CGRect(x: to.minX, y: to.minY + halfHeight, width: to.width, height: to.height - halfHeight)
+        case .maximize: return to
+        case .nextDisplay:
+            let size = CGSize(width: min(window.width, to.width), height: min(window.height, to.height))
+            let x = to.minX + (window.minX - from.minX) / max(1, from.width) * to.width
+            let y = to.minY + (window.minY - from.minY) / max(1, from.height) * to.height
+            return CGRect(origin: CGPoint(x: min(max(x, to.minX), to.maxX - size.width), y: min(max(y, to.minY), to.maxY - size.height)), size: size)
+        default:
+            let size = CGSize(width: min(window.width, to.width), height: min(window.height, to.height))
+            return CGRect(x: to.midX - size.width / 2, y: to.midY - size.height / 2, width: size.width, height: size.height)
+        }
+    }
+
+    /// Converts between AppKit's bottom-left and Accessibility's top-left origin.
+    static func flipped(_ rect: CGRect) -> CGRect {
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        return CGRect(x: rect.minX, y: height - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    static func screen(for frame: CGRect) -> NSScreen? {
+        let area = flipped(frame)
+        return NSScreen.screens.max { $0.frame.intersection(area).area < $1.frame.intersection(area).area }
+    }
+
+    private static func confirm(_ done: String, otherwise: String = "macOS didn’t confirm the change.",
+                                check: () -> Bool) async -> ControllerResult {
+        let deadline = ContinuousClock.now + .milliseconds(1600)
+        while ContinuousClock.now < deadline, !Task.isCancelled {
+            if check() { return ControllerResult(message: done, success: true, verification: .verified) }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return ControllerResult(message: otherwise, success: false)
+    }
+}
+
+extension CGRect {
+    var area: CGFloat { isNull ? 0 : width * height }
+    func distance(to other: CGRect) -> CGFloat {
+        max(abs(minX - other.minX), abs(minY - other.minY), abs(width - other.width), abs(height - other.height))
+    }
+}
+
+extension ControllerResult {
+    static let needsAccessibility = ControllerResult(
+        message: "Allow Jarvis in System Settings → Privacy & Security → Accessibility to control other apps.", success: false)
+}
+
+/// Short helpers over the Accessibility C API.
+enum AX {
+    static func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+    static func bool(_ element: AXUIElement, _ name: String) -> Bool? { value(element, name) as? Bool }
+    static func string(_ element: AXUIElement, _ name: String) -> String? { value(element, name) as? String }
+    static func element(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+        guard let value = value(element, name), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+    static func point(_ value: CFTypeRef?) -> CGPoint? {
+        guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero
+        return AXValueGetValue(value as! AXValue, .cgPoint, &point) ? point : nil
+    }
+    static func size(_ value: CFTypeRef?) -> CGSize? {
+        guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var size = CGSize.zero
+        return AXValueGetValue(value as! AXValue, .cgSize, &size) ? size : nil
+    }
+    static func frame(_ element: AXUIElement) -> CGRect? {
+        guard let origin = point(value(element, kAXPositionAttribute)), let size = size(value(element, kAXSizeAttribute)) else { return nil }
+        return CGRect(origin: origin, size: size)
+    }
+    static func set(_ element: AXUIElement, position: CGPoint) {
+        var point = position
+        if let value = AXValueCreate(.cgPoint, &point) { AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value) }
+    }
+    static func set(_ element: AXUIElement, size: CGSize) {
+        var size = size
+        if let value = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value) }
+    }
+    /// Asks Electron apps and browsers to describe their pages. Chrome needs
+    /// about two seconds the first time, so it stays on afterwards. Returns
+    /// true when the app was not already describing them.
+    @discardableResult
+    static func wake(_ pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid), chromium = "AXEnhancedUserInterface", electron = "AXManualAccessibility"
+        AXUIElementSetMessagingTimeout(app, 0.3)
+        if bool(app, chromium) == true || bool(app, electron) == true { return false }
+        if AXUIElementSetAttributeValue(app, electron as CFString, kCFBooleanTrue) != .success {
+            AXUIElementSetAttributeValue(app, chromium as CFString, kCFBooleanTrue)
+        }
+        return true
+    }
+
+    static func names(_ element: AXUIElement) -> [String] {
+        var names: CFArray?
+        return AXUIElementCopyAttributeNames(element, &names) == .success ? names as? [String] ?? [] : []
+    }
+
+    static func actions(_ element: AXUIElement) -> [String] {
+        var names: CFArray?
+        return AXUIElementCopyActionNames(element, &names) == .success ? names as? [String] ?? [] : []
+    }
+}

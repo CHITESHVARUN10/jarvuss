@@ -78,6 +78,7 @@ pub fn negated_action(raw: &str) -> bool {
 
 pub fn native_single(raw: &str) -> Option<A> {
     if negated_action(raw) { return None; }
+    if let Some(action) = crate::desktop::parse(raw) { return Some(action); }
     if let Some(pane) = settings(raw) { return Some(A::OpenSettings { pane }); }
     if let Some(selection) = local_search::selection(raw) { return Some(A::FileResult { selection }); }
     if let Some(request) = local_search::search(raw) { return Some(A::SearchFiles { request }); }
@@ -131,7 +132,8 @@ pub fn native_single(raw: &str) -> Option<A> {
 
 #[uniffi::export]
 pub fn native_command(raw: String) -> Option<Vec<A>> {
-    if !matches!(crate::safety::validate_raw(&raw), crate::safety::SafetyVerdict::Allowed) { return None; }
+    if !matches!(command_safety(raw.clone()), crate::safety::SafetyVerdict::Allowed) { return None; }
+    if let Some(actions) = crate::desktop::plan(&raw) { return Some(actions); }
     let parts = workspace::workspace_parts(raw.clone());
     if parts.iter().any(|p| p.request.is_some()) {
         return workspace_actions(parts);
@@ -275,6 +277,9 @@ pub fn local_search_action(raw: String) -> Option<A> {
 #[uniffi::export]
 pub fn command_safety(raw: String) -> crate::SafetyVerdict {
     use crate::SafetyVerdict;
+    // These describe one file or the Trash and always ask on screen.
+    // Reminders, notes and drafts keep their words as data; none of them delete or send.
+    if crate::desktop::asks_first(&raw) || crate::app_commands::parse(&raw).is_some() { return SafetyVerdict::Allowed; }
     if let Some(A::SearchFiles { request }) = local_search_action(raw.clone()) {
         for scope in request.scopes.iter().filter(|scope| scope.starts_with('/') || scope.starts_with("~/")) {
             let verdict = crate::safety::validate_raw(scope);

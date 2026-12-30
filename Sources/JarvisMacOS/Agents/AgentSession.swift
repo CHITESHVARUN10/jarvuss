@@ -1,0 +1,42 @@
+import Foundation
+
+struct ToolReply: Equatable {
+    let text: String
+    let success: Bool
+
+    init(_ text: String, success: Bool = true) {
+        self.text = text
+        self.success = success
+    }
+
+    static func refused(_ reason: String) -> Self { Self(reason, success: false) }
+}
+
+enum AgentEvent {
+    case textDelta(String)
+    case turnFinished
+    case failed(String)
+    case needsSignIn(String)
+}
+
+/// A model the program offers, with the reasoning levels it accepts.
+struct AgentModel: Codable, Equatable {
+    let id: String
+    var name: String
+    var efforts: [String] = []
+}
+
+/// An assistant that only writes text. Jarvis reads its steps and runs them.
+@MainActor
+protocol AgentSession: AnyObject {
+    var events: AsyncStream<AgentEvent> { get }
+    func warm() async
+    /// Continues the same conversation.
+    func startTurn(text: String) async
+    /// Late text never reaches a later turn.
+    func cancel()
+    /// Nil means the program's own model, and its lowest reasoning.
+    func setModel(_ model: String?, effort: String?)
+    func models() async -> [AgentModel]
+    func shutdown()
+}

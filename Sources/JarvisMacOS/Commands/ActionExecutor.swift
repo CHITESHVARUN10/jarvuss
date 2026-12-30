@@ -66,8 +66,16 @@ final class ActionExecutor {
         onStepComplete: @escaping @MainActor (ActionResult) -> Void
     ) async -> [ActionResult] {
         var results: [ActionResult] = []
+        var failed = false, stopped = false
         for action in plan {
             guard !Task.isCancelled else { break }
+            // Typing or clicking after a failed or refused step could hit the wrong place.
+            if stopped || (failed && action.actsOnScreen) {
+                let result = ActionResult(action: action, success: false, message: "Skipped “\(action.description)”, because the step before it didn’t finish.")
+                results.append(result)
+                await onStepComplete(result)
+                continue
+            }
             switch SafetyGuard.validate(action: action) {
             case .blocked(let reason):
                 let result = ActionResult(action: action, success: false,
@@ -102,6 +110,7 @@ final class ActionExecutor {
             }
             guard !Task.isCancelled else { break }
             results.append(result)
+            if !result.success { failed = true; stopped = stopped || action.actsOnScreen }
             PipelineTrace.current?.event("step_finished", fields: [
                 "success": String(result.success), "verification": result.verification.rawValue,
                 "duration_ms": String((DispatchTime.now().uptimeNanoseconds - stepStarted) / 1_000_000)
@@ -121,6 +130,13 @@ final class ActionExecutor {
             return ActionResult(action: action, success: result.success, message: result.message, verification: result.verification)
         case .openApp(let name):
             let result = await appController.openAndWaitForLaunch(appName: name)
+            // "Open resume" may mean a file when no app has that name.
+            if !result.success, !Task.isCancelled, AppController.applicationURL(AppAliasResolver.resolveSpoken(name)) == nil {
+                let files = await finderFiles()
+                let found = await files.perform(FileTask(operation: .open, request: LocalSearchRequest(query: name)))
+                let missing = "I couldn’t find an app or file named ‘\(name)’."
+                return ActionResult(action: action, success: found.success, message: found.success ? found.message : missing, verification: found.verification)
+            }
             return ActionResult(action: action, success: result.success,
                                 message: result.message, verification: result.verification)
 
@@ -171,6 +187,10 @@ final class ActionExecutor {
                 return ActionResult(action: action, success: false,
                                     message: "⛔ " + query)
             }
+            if await LiveAgent.shared.isReady {
+                let result = await LiveAgent.shared.run(query)
+                return ActionResult(action: action, success: result.success, message: result.message, verification: result.verification)
+            }
             let response: String
             if let client = ollamaClient as? OllamaClient {
                 response = await client.generateConversation(prompt: query)
@@ -197,9 +217,17 @@ final class ActionExecutor {
         case .fileQuery(let query):
             return executeFileQuery(query, action: action)
         case .searchFiles(let request):
-            let controller = await searchController()
-            let result = await controller.search(request)
-            return ActionResult(action: action, success: result.success, message: result.message)
+            let result = await finderFiles().present(request)
+            return ActionResult(action: action, success: result.success, message: result.message, verification: result.verification)
+        case .fileTask(let task):
+            let result = await finderFiles().perform(task)
+            return ActionResult(action: action, success: result.success, message: result.message, verification: result.verification)
+        case .app(let command):
+            let result = await AppCommands.perform(command)
+            return ActionResult(action: action, success: result.success, message: result.message, verification: result.verification)
+        case .desktop(let command):
+            let result = await DesktopController.shared.perform(command)
+            return ActionResult(action: action, success: result.success, message: result.message, verification: result.verification)
         case .fileResult(let selection):
             let controller = await searchController()
             let result = await controller.act(selection)
@@ -213,6 +241,8 @@ final class ActionExecutor {
     @MainActor private func searchController() -> FileSearchController {
         fileSearchController ?? .shared
     }
+
+    @MainActor private func finderFiles() -> FinderFiles { FinderFiles(search: searchController()) }
 
     /// File exploration — answered locally from FileManager, never via a
     /// shell string, so a transcript can never inject a command.
@@ -272,25 +302,21 @@ final class ActionExecutor {
             return ActionResult(action: .systemInfo(action), success: true, message: "Current year: \(year)")
 
         case .wifiStatus:
-            let wifi = runShell("/System/Library/PrivateFrameworks/Apple80211.framework/Versions/Current/Resources/airport -I | awk -F': ' '/ SSID/ {print $2}'")
-            if wifi.success, let ssid = wifi.output, !ssid.isEmpty {
-                return ActionResult(action: .systemInfo(action), success: true, message: "Wi-Fi connected: \(ssid)")
-            }
-            return ActionResult(action: .systemInfo(action), success: false, message: "Unable to determine Wi-Fi network")
+            let result = DesktopController.wifiStatus()
+            return ActionResult(action: .systemInfo(action), success: result.success, message: result.message, verification: result.verification)
 
         case .bluetoothDevices:
-            let bt = runShell("system_profiler SPBluetoothDataType 2>/dev/null | awk '/Device Name:/{name=$3} /Connected: Yes/{print name}'")
-            if bt.success, let output = bt.output, !output.isEmpty {
-                return ActionResult(action: .systemInfo(action), success: true, message: "Connected Bluetooth devices: \(output)")
+            guard let output = await capture("/usr/sbin/system_profiler", ["SPBluetoothDataType", "-json"]),
+                  let status = DesktopController.bluetoothStatus(Data(output.utf8)) else {
+                return ActionResult(action: .systemInfo(action), success: false, message: "Unable to read Bluetooth")
             }
-            return ActionResult(action: .systemInfo(action), success: true, message: "No connected Bluetooth devices found")
+            return ActionResult(action: .systemInfo(action), success: true, message: status, verification: .verified)
 
         case .batteryStatus:
-            let batt = runShell("pmset -g batt | head -n 1; pmset -g batt | tail -n +2 | head -n 1")
-            if batt.success, let output = batt.output, !output.isEmpty {
-                return ActionResult(action: .systemInfo(action), success: true, message: "Battery status: \(output)")
+            guard let output = await capture("/usr/bin/pmset", ["-g", "batt"]) else {
+                return ActionResult(action: .systemInfo(action), success: false, message: "Unable to read battery status")
             }
-            return ActionResult(action: .systemInfo(action), success: false, message: "Unable to read battery status")
+            return ActionResult(action: .systemInfo(action), success: true, message: DesktopController.batteryStatus(output), verification: .verified)
 
         case .systemVolume:
             let result = await volumeController.perform(nil)
@@ -310,18 +336,12 @@ final class ActionExecutor {
         }
     }
 
-    private func runShell(_ command: String) -> (success: Bool, output: String?) {
+    private func capture(_ path: String, _ arguments: [String]) async -> String? {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-lc", command]
-
-        do {
-            let result = try process.runCapturingOutput(timeout: 30)
-            let merged = [result.stdout, result.stderr].filter { !$0.isEmpty }.joined(separator: " ")
-            return (result.status == 0, merged.isEmpty ? nil : merged)
-        } catch {
-            return (false, error.localizedDescription)
-        }
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        guard let result = try? await process.runCapturingOutputAsync(timeout: 30), result.status == 0 else { return nil }
+        return result.stdout
     }
 
     // MARK: - URL opener
@@ -384,6 +404,11 @@ final class ActionExecutor {
             "x":           "https://twitter.com/search?q=",
             "bing":        "https://www.bing.com/search?q=",
             "duckduckgo":  "https://duckduckgo.com/?q=",
+            "amazon":      "https://www.amazon.com/s?k=",
+            "wikipedia":   "https://en.wikipedia.org/w/index.php?search=",
+            "github":      "https://github.com/search?q=",
+            "maps":        "https://www.google.com/maps/search/?query=",
+            "google maps": "https://www.google.com/maps/search/?query=",
         ]
 
         let key = engine.lowercased()
@@ -469,6 +494,17 @@ final class ActionExecutor {
     // MARK: - Native Spotify control
 
     private func executeMediaAction(_ action: MediaAction) async -> ActionResult {
+        // "Pause" with a browser in front means the video there, if it has one.
+        let page: PageMediaCommand? = switch action {
+        case .play: .play
+        case .pause: .pause
+        case .nextTrack: .next
+        case .previousTrack: .previous
+        default: nil
+        }
+        if let page, await PageMedia.browserIsInFront, let result = await PageMedia.perform(page) {
+            return ActionResult(action: .mediaControl(action), success: result.success, message: result.message, verification: result.verification)
+        }
         emitSpotify("[Spotify][Native] \(action.description)")
         let result = await NativeSpotifyController().execute(action)
         emitSpotify("[Spotify][Native] \(result.message)")

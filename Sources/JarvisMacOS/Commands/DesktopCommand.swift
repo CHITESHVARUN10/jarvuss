@@ -1,0 +1,250 @@
+import Foundation
+
+/// Direct Mac actions. Raw values are the identifiers Rust produces.
+enum DesktopOp: String, CaseIterable {
+    case showDesktop = "system.show_desktop", missionControl = "system.mission_control", lock = "system.lock"
+    case sleep = "system.sleep", displaySleep = "system.display_sleep"
+    case darkOn = "system.dark_on", darkOff = "system.dark_off", darkToggle = "system.dark_toggle"
+    case wifiOn = "system.wifi_on", wifiOff = "system.wifi_off"
+    case bluetoothOn = "system.bluetooth_on", bluetoothOff = "system.bluetooth_off", focus = "system.focus"
+    case emptyTrash = "system.empty_trash", restart = "system.restart", shutdown = "system.shutdown"
+    case logout = "system.logout", eject = "system.eject"
+    case screenshot = "screenshot.full", screenshotWindow = "screenshot.window"
+    case screenshotSelection = "screenshot.selection", screenRecording = "screenshot.record"
+    case quitAll = "app.quit_all", forceQuit = "app.force_quit", hide = "app.hide", hideOthers = "app.hide_others"
+    case runningApps = "info.apps", storage = "info.storage", memory = "info.memory", ipAddress = "info.ip", calculate = "info.calculate"
+    case newTab = "tab.new", closeTab = "tab.close", reopenTab = "tab.reopen", nextTab = "tab.next", previousTab = "tab.previous"
+    case newWindow = "window.new", nextWindow = "window.next", closeWindow = "window.close", restoreWindow = "window.restore"
+    case minimize = "window.minimize", maximize = "window.maximize", center = "window.center", nextDisplay = "window.next_display"
+    case fullscreen = "window.fullscreen", exitFullscreen = "window.exit_fullscreen"
+    case left = "window.left", right = "window.right", top = "window.top", bottom = "window.bottom"
+    case back = "nav.back", forward = "nav.forward", reload = "nav.reload"
+    case scrollUp = "scroll.up", scrollDown = "scroll.down", scrollLeft = "scroll.left", scrollRight = "scroll.right"
+    case scrollAgain = "scroll.again"
+    case mediaSeek = "media.seek", mediaSpeed = "media.speed", mediaPlay = "media.play", mediaPause = "media.pause"
+    case mediaMute = "media.mute", mediaUnmute = "media.unmute", mediaRestart = "media.restart", skipAd = "media.skip_ad"
+    case mediaNext = "media.next", mediaPrevious = "media.previous", mediaFullscreen = "media.fullscreen", captions = "media.captions"
+    case openChat = "chat.open", searchChats = "chat.search"
+    case scrollTop = "scroll.top", scrollBottom = "scroll.bottom", pageDown = "scroll.page_down", pageUp = "scroll.page_up"
+    case copy = "edit.copy", cut = "edit.cut", paste = "edit.paste", undo = "edit.undo", redo = "edit.redo"
+    case selectAll = "edit.select_all", save = "edit.save", printPage = "edit.print"
+    case zoomIn = "view.zoom_in", zoomOut = "view.zoom_out", zoomReset = "view.zoom_reset"
+    case typeText = "type.text", pressKey = "key.press"
+    case click = "ui.click", clickPointer = "ui.click_pointer", point = "ui.point"
+    case setTimer = "timer.set", cancelTimer = "timer.cancel"
+    case createFile = "file.create", createFolder = "folder.create", rename = "file.rename"
+    case controlOn = "control.on", controlOff = "control.off", useAgent = "agent.use", clearMarks = "mark.clear", newConversation = "agent.reset"
+
+    /// The keys apps already use for this action.
+    var shortcut: String? {
+        switch self {
+        case .newTab: "cmd+t"
+        case .closeTab: "cmd+w"
+        case .reopenTab: "cmd+shift+t"
+        case .nextTab: "ctrl+tab"
+        case .previousTab: "ctrl+shift+tab"
+        case .newWindow: "cmd+n"
+        case .nextWindow: "cmd+`"
+        case .back: "cmd+["
+        case .forward: "cmd+]"
+        case .reload: "cmd+r"
+        case .scrollTop: "cmd+up"
+        case .scrollBottom: "cmd+down"
+        case .pageUp: "pageup"
+        case .pageDown: "pagedown"
+        case .copy: "cmd+c"
+        case .cut: "cmd+x"
+        case .paste: "cmd+v"
+        case .undo: "cmd+z"
+        case .redo: "cmd+shift+z"
+        case .selectAll: "cmd+a"
+        case .save: "cmd+s"
+        case .printPage: "cmd+p"
+        case .zoomIn: "cmd+="
+        case .zoomOut: "cmd+-"
+        case .zoomReset: "cmd+0"
+        default: nil
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .showDesktop: "Show the desktop"
+        case .missionControl: "Open Mission Control"
+        case .lock: "Lock the screen"
+        case .sleep: "Put the Mac to sleep"
+        case .displaySleep: "Turn off the display"
+        case .darkOn: "Turn on dark mode"
+        case .darkOff: "Turn off dark mode"
+        case .darkToggle: "Switch light or dark mode"
+        case .wifiOn: "Turn on Wi-Fi"
+        case .wifiOff: "Turn off Wi-Fi"
+        case .bluetoothOn: "Turn on Bluetooth"
+        case .bluetoothOff: "Turn off Bluetooth"
+        case .focus: "Open Focus settings"
+        case .emptyTrash: "Empty the Trash"
+        case .restart: "Restart the Mac"
+        case .shutdown: "Shut down the Mac"
+        case .logout: "Log out"
+        case .eject: "Eject external drives"
+        case .screenshot: "Take a screenshot"
+        case .screenshotWindow: "Take a screenshot of the window"
+        case .screenshotSelection: "Take a screenshot of an area"
+        case .screenRecording: "Open screen recording"
+        case .quitAll: "Quit all apps"
+        case .forceQuit: "Force quit"
+        case .hide: "Hide"
+        case .hideOthers: "Hide other apps"
+        case .runningApps: "List open apps"
+        case .storage: "Check storage"
+        case .memory: "Check memory"
+        case .ipAddress: "Find the IP address"
+        case .calculate: "Calculate"
+        case .newTab: "Open a new tab"
+        case .closeTab: "Close the tab"
+        case .reopenTab: "Reopen the last tab"
+        case .nextTab: "Go to the next tab"
+        case .previousTab: "Go to the previous tab"
+        case .newWindow: "Open a new window"
+        case .nextWindow: "Go to the next window"
+        case .closeWindow: "Close the window"
+        case .restoreWindow: "Bring back the window"
+        case .minimize: "Minimize"
+        case .maximize: "Fill the screen"
+        case .center: "Center the window"
+        case .nextDisplay: "Move to the other display"
+        case .fullscreen: "Enter full screen"
+        case .exitFullscreen: "Leave full screen"
+        case .left: "Move to the left half"
+        case .right: "Move to the right half"
+        case .top: "Move to the top half"
+        case .bottom: "Move to the bottom half"
+        case .back: "Go back"
+        case .forward: "Go forward"
+        case .reload: "Reload"
+        case .scrollUp: "Scroll up"
+        case .scrollDown: "Scroll down"
+        case .scrollLeft: "Scroll left"
+        case .scrollRight: "Scroll right"
+        case .scrollAgain: "Keep scrolling"
+        case .mediaSeek: "Skip in the video"
+        case .mediaSpeed: "Change the playback speed"
+        case .mediaPlay: "Play the video"
+        case .mediaPause: "Pause the video"
+        case .mediaMute: "Mute the video"
+        case .mediaUnmute: "Unmute the video"
+        case .mediaRestart: "Restart the video"
+        case .skipAd: "Skip the ad"
+        case .mediaNext: "Next video"
+        case .mediaPrevious: "Previous video"
+        case .mediaFullscreen: "Make the video full screen"
+        case .captions: "Switch captions"
+        case .openChat: "Open the chat with"
+        case .searchChats: "Search chats for"
+        case .scrollTop: "Scroll to the top"
+        case .scrollBottom: "Scroll to the bottom"
+        case .pageDown: "Page down"
+        case .pageUp: "Page up"
+        case .copy: "Copy"
+        case .cut: "Cut"
+        case .paste: "Paste"
+        case .undo: "Undo"
+        case .redo: "Redo"
+        case .selectAll: "Select all"
+        case .save: "Save"
+        case .printPage: "Print"
+        case .zoomIn: "Zoom in"
+        case .zoomOut: "Zoom out"
+        case .zoomReset: "Reset zoom"
+        case .typeText: "Type"
+        case .pressKey: "Press"
+        case .click: "Click"
+        case .clickPointer: "Click what you’re pointing at"
+        case .point: "Point to"
+        case .setTimer: "Set a timer"
+        case .cancelTimer: "Cancel the timer"
+        case .createFile: "Create file"
+        case .createFolder: "Create folder"
+        case .rename: "Rename the selected file to"
+        case .controlOn: "Turn on Live control"
+        case .controlOff: "Turn off Live control"
+        case .useAgent: "Use"
+        case .clearMarks: "Clear the marks"
+        case .newConversation: "Start a new conversation"
+        }
+    }
+}
+
+struct DesktopCommand: Equatable, CustomStringConvertible {
+    let op: DesktopOp
+    var target = ""
+    var place = ""
+    var value = 0
+
+    var description: String {
+        if op == .mediaSeek { return "\(value < 0 ? "Go back" : "Skip") \(abs(value)) seconds" }
+        return target.isEmpty ? op.title : "\(op.title) ‘\(target)’"
+    }
+}
+
+enum FileOperation: String { case open, reveal, move, trash }
+
+struct FileTask: Equatable, CustomStringConvertible {
+    let operation: FileOperation
+    let request: LocalSearchRequest
+    var newest = false
+    var destination = ""
+
+    /// The files selected in Finder rather than a search.
+    var usesSelection = false
+
+    var subject: String {
+        if usesSelection { return "the selected file" }
+        let kind = request.kind == .any ? "file" : request.kind == .pdf ? "PDF" : request.kind.rawValue
+        let name = request.query.isEmpty ? (newest ? "newest \(kind)" : kind) : "‘\(request.query)’"
+        return request.date == .any ? name : "\(name) from \(request.date.label.lowercased())"
+    }
+
+    var description: String {
+        switch operation {
+        case .open: "Open \(subject)"
+        case .reveal: "Show \(subject) in Finder"
+        case .move: "Move \(subject) to \(destination.capitalized)"
+        case .trash: "Move \(subject) to the Trash"
+        }
+    }
+}
+
+extension PlannedAction {
+    var actsOnScreen: Bool {
+        switch self {
+        case .desktop, .fileTask, .app: true
+        default: false
+        }
+    }
+}
+
+extension AppCommandRequest: CustomStringConvertible {
+    var description: String {
+        let title = switch op {
+        case "reminders.add": "Remind you"
+        case "reminders.list", "reminders.overdue": "Check reminders"
+        case "calendar.add": "Add to calendar"
+        case "calendar.list", "calendar.free", "calendar.week": "Check calendar"
+        case "notes.create": "Make a note"
+        case "notes.find", "notes.open": "Find note"
+        case "tabs.find": "Find tab"
+        case "safari.reading": "Add to Reading List"
+        case "maps.directions": "Directions to"
+        case "maps.nearby", "maps.search": "Search Maps for"
+        case "mail.draft": "Draft an email to"
+        case "slides.start": "Start the presentation"
+        case "slides.next": "Next slide"
+        case "slides.previous": "Previous slide"
+        case "code.line": "Go to line"
+        case "docker.list": "List running containers"
+        default: op
+        }
+        return target.isEmpty ? title : "\(title) ‘\(target)’"
+    }
+}

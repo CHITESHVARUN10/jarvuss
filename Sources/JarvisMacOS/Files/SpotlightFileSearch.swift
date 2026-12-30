@@ -130,7 +130,7 @@ final class SpotlightSearchSession: @unchecked Sendable {
     static func directChildren(request: LocalSearchRequest, roots: [URL]) -> FileSearchSnapshot {
         guard request.mode == .name else { return FileSearchSnapshot(results: [], limited: false, timedOut: false) }
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey,
-            .contentTypeKey, .contentModificationDateKey, .fileSizeKey]
+            .contentTypeKey, .contentModificationDateKey, .addedToDirectoryDateKey, .fileSizeKey]
         let interval = request.date.interval(now: Date(), calendar: .current)
         var results: [FileSearchResult] = [], limited = false
         for root in roots {
@@ -153,7 +153,8 @@ final class SpotlightSearchSession: @unchecked Sendable {
                 guard request.matchesName(name) else { continue }
                 let size = Int64(info.fileSize ?? 0), modified = info.contentModificationDate ?? .distantPast
                 guard size >= request.minimumBytes, request.maximumBytes == 0 || size <= request.maximumBytes else { continue }
-                if let interval, !(modified >= interval.start && modified < interval.end) { continue }
+                let dated = request.added ? info.addedToDirectoryDate ?? modified : modified
+                if let interval, !(dated >= interval.start && dated < interval.end) { continue }
                 results.append(FileSearchResult(url: url.standardizedFileURL, name: name, size: size, modified: modified, isDirectory: directory))
             }
         }

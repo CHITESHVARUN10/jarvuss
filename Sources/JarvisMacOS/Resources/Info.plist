@@ -24,6 +24,12 @@
     <string>Fonts</string>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>Jarvis reads and creates reminders when you ask.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Jarvis checks your schedule and creates events when you ask.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Jarvis turns Bluetooth on or off when you ask.</string>
     <key>NSDocumentsFolderUsageDescription</key>
     <string>Jarvis saves files and folders you ask it to create in Documents/Jarvis.</string>
     <key>NSMicrophoneUsageDescription</key>

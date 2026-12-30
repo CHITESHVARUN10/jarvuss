@@ -40,6 +40,22 @@ Before its existing hard backstop, it suppresses optional work and requests
 unloading idle intent, Whisper and punctuation contexts. Active inference
 continues. Voice inference runs in a bounded, separate Rust helper.
 
+### Direct commands and Live control
+
+`rust-core/src/desktop.rs` parses phrases with one meaning into `Desktop` and
+`FileTask` actions before any model is considered. Compound requests use it only
+when every clause is certain. `cargo run --example route_audit < phrases.txt`
+prints the route of each phrase. In Swift, `DesktopController` performs system,
+keyboard and window actions, `FinderFiles` handles files, `PageMedia` controls
+browser players and `ChatOpener` finds chats.
+
+`ActionConfirmation` is the only approval path. It resumes once and treats
+timeout, cancellation and a newer question as a refusal. `LiveControl` finds named
+controls through Accessibility, draws `JarvisCursor` in a click-through window,
+rechecks that the target has not moved, and performs the control's own press
+action. Mouse events are never posted. `UserActivity` reads hardware input only,
+so taking over stops an action without Jarvis's own events counting.
+
 ## Live speech and dictation
 
 `LiveCommandListener` runs one Apple `SpeechAnalyzer` stream with a

@@ -30,6 +30,10 @@ pub enum SearchDate {
     LastMonth,
     Last7Days,
     Last30Days,
+    LastDays { days: u32 },
+    /// 1 is Sunday, matching Foundation's calendar.
+    Weekday { day: u32 },
+    Month { month: u32 },
 }
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct SearchRequest {
@@ -38,6 +42,8 @@ pub struct SearchRequest {
     pub kind: SearchKind,
     pub scopes: Vec<String>,
     pub date: SearchDate,
+    /// Match the day the file arrived rather than the day it changed.
+    pub added: bool,
     pub minimum_bytes: i64,
     pub maximum_bytes: i64,
 }
@@ -118,6 +124,23 @@ fn range(pattern: &str, text: &str) -> Option<std::ops::Range<usize>> {
     let m = re.find(text).ok()??;
     Some(m.start()..m.end())
 }
+/// Weekdays, months and "last N days", which need a value.
+fn spoken_date(text: &mut String) -> Option<SearchDate> {
+    const DAYS: &[&str] = &["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+    const MONTHS: &[&str] = &["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+    const COUNTS: &[(&str, u32)] = &[("two", 2), ("three", 3), ("four", 4), ("five", 5), ("six", 6), ("ten", 10)];
+    if let Some(g) = remove(r"\b(?:from |in |modified |changed |updated )?(?:the )?(?:last|past) (\d{1,3}|two|three|four|five|six|ten) days\b", text) {
+        let days = COUNTS.iter().find(|(word, _)| *word == g[0].to_lowercase()).map(|(_, n)| *n).or_else(|| g[0].parse().ok())?;
+        return Some(match days { 7 => SearchDate::Last7Days, 30 => SearchDate::Last30Days, _ => SearchDate::LastDays { days: days.max(1) } });
+    }
+    if let Some(g) = remove(&format!(r"\b(?:from|on|since|last)(?: last)? ({})\b", DAYS.join("|")), text) {
+        return DAYS.iter().position(|d| *d == g[0].to_lowercase()).map(|i| SearchDate::Weekday { day: i as u32 + 1 });
+    }
+    if let Some(g) = remove(&format!(r"\b(?:from|in|last)(?: last)? ({})\b", MONTHS.join("|")), text) {
+        return MONTHS.iter().position(|m| *m == g[0].to_lowercase()).map(|i| SearchDate::Month { month: i as u32 + 1 });
+    }
+    None
+}
 #[uniffi::export]
 pub fn parse_file_search(raw: String) -> Option<SearchRequest> {
     search(&raw)
@@ -169,6 +192,7 @@ pub fn search(raw: &str) -> Option<SearchRequest> {
         kind: SearchKind::Any,
         scopes: vec![],
         date: SearchDate::Any,
+        added: false,
         minimum_bytes: 0,
         maximum_bytes: 0,
     };
@@ -244,12 +268,17 @@ pub fn search(raw: &str) -> Option<SearchRequest> {
     } else {
         remaining.clone()
     };
-    for (pattern, date) in &dates {
+    // "I downloaded" is about arrival; "I edited" is about the last change.
+    if let Some(g) = remove(r"\b(?:that |which )?(?:i |i've |we )?(?:just |recently )?(downloaded|got|received|added|saved|edited|modified|changed|updated|worked on|opened|made|created)\b(?=\s*(?:$|today|yesterday|on |in |from |last |this |the last|the past|past ))", &mut filters) {
+        request.added = has(r"(?i)^(?:downloaded|got|received|added)$", &g[0]);
+    }
+    if let Some(date) = spoken_date(&mut filters) { request.date = date; }
+    else { for (pattern, date) in &dates {
         if remove(pattern, &mut filters).is_some() {
             request.date = date.clone();
             break;
         }
-    }
+    } }
     for (pattern, minimum) in [
         (
             r"\b(?:bigger|larger|greater|more) than\s+([0-9]+(?:\.[0-9]+)?)\s*(kb|mb|gb|bytes?)\b",

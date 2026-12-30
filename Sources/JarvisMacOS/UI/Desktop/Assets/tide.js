@@ -403,9 +403,15 @@ function behaviorSheet() {
   dialog('behavior', 'Assistant behavior', `<div class="group">
     ${line('Spoken replies', 'Read confirmations aloud.', switchFor('spoken', 'Spoken replies'))}
     ${line('Hands-free mode', 'Listen for the wake word while live listening is on.', switchFor('handsFree', 'Hands-free mode'))}
-    ${line('Follow-up window', 'Seconds to give the next command without saying “Jarvis”.', '<span class="unit"><input class="field num" type="number" min="1" max="10" data-pref="timeout" aria-label="Follow-up window">sec</span>')}
+    ${line('Live control', 'Say “click Send” or “point to Search”. Jarvis uses its own cursor, stops when you move, and asks before sending, paying or deleting.', switchFor('liveControl', 'Live control'))}
+    ${line('Ask an AI assistant', 'With Live control on, requests Jarvis has no direct command for go to your own subscription. Your words and the names of buttons in the app in front are sent to the company shown.', switchFor('liveAgent', 'Ask an AI assistant'))}
+    <div id="agents"></div>
+    ${line('Keep listening', 'While an assistant is on, say “Jarvis” once and then just talk. Each request restarts the time. Say “stop listening” to end it.', `<select data-pref="assistantWindow" aria-label="Keep listening">${[1, 2, 5, 10, 30].map(m => `<option value="${m}">${m} minute${m > 1 ? 's' : ''}</option>`).join('')}</select>`)}
+    ${line('Follow-up window', 'The same time when no assistant is on.', '<span class="unit"><input class="field num" type="number" min="1" max="600" data-pref="timeout" aria-label="Follow-up window">sec</span>')}
     ${line('Memory limit', 'Jarvis quits if it ever uses more than this.', `<select data-pref="memoryLimit" aria-label="Memory limit"><option value="0">Off</option>${[2, 4, 6, 8].map(gb => `<option value="${gb}">${gb} GB</option>`).join('')}</select>`)}
-  </div><p class="note">These settings are stored on this Mac.</p>`);
+  </div><p class="note">These settings are stored on this Mac.</p>`, {wide: true});
+  renderAgents(state.agents);
+  act('agentModels');
 }
 document.addEventListener('click', event => { if (event.target.closest('[data-sheet="behavior"]')) behaviorSheet(); });
 
@@ -431,6 +437,34 @@ document.addEventListener('change', event => {
   }
   $$(`[data-pref="${key}"]`).forEach(peer => { if (peer !== control && peer.tagName === control.tagName) peer.value = control.value; });
   pref(key, control.value);
+});
+const EFFORTS = {none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Maximum'};
+function renderAgents(agents) {
+  const list = $('#agents');
+  if (!list || !agents) return;
+  const option = (value, name, chosen) => `<option value="${esc(value)}"${value === chosen ? ' selected' : ''}>${esc(name)}</option>`;
+  const html = agents.map(agent => {
+    const note = !agent.installed ? 'Not installed on this Mac.' : agent.problem || (agent.loading && !agent.models.length ? 'Looking for models…'
+      : `Sends to ${agent.recipient}.`);
+    return `<div class="line agent-row"><button class="lead" role="radio" data-agent="${esc(agent.id)}" aria-checked="${agent.chosen}" ${agent.installed ? '' : 'disabled'}><span class="agent-dot"></span><div>${esc(agent.name)}<small>${esc(note)}</small></div></button>
+      <span class="agent-picks"><select data-agent="${esc(agent.id)}" data-pick="model" aria-label="${esc(agent.name)} model" ${agent.models.length ? '' : 'disabled'}>${option('', 'Default model', agent.model)}${agent.models.map(model => option(model.id, model.name, agent.model)).join('')}</select>
+      <select data-agent="${esc(agent.id)}" data-pick="effort" aria-label="${esc(agent.name)} reasoning" ${agent.efforts.length ? '' : 'disabled'}>${agent.efforts.length ? agent.efforts.map(level => option(level, `${EFFORTS[level] ?? level[0].toUpperCase() + level.slice(1)} reasoning`, agent.effort)).join('') : '<option>Reasoning</option>'}</select></span></div>`;
+  }).join('');
+  if (list.dataset.html === html) return;
+  // Redrawing must not close a menu or lose the keyboard position.
+  const focused = list.contains(document.activeElement) ? document.activeElement : null;
+  const where = focused && `[data-agent="${focused.dataset.agent}"]${focused.dataset.pick ? `[data-pick="${focused.dataset.pick}"]` : '[role="radio"]'}`;
+  list.setAttribute('role', 'radiogroup'); list.setAttribute('aria-label', 'Assistant');
+  list.innerHTML = html; list.dataset.html = html;
+  if (where) $(where, list)?.focus({preventScroll: true});
+}
+document.addEventListener('click', event => {
+  const row = event.target.closest('button[data-agent]');
+  if (row && !row.disabled) act('agent', {id: row.dataset.agent, use: true});
+});
+document.addEventListener('change', event => {
+  const {agent, pick} = event.target.dataset ?? {};
+  if (agent && pick) act('agent', {id: agent, [pick]: event.target.value});
 });
 function renderPreferences(preferences) {
   $$('[data-pref]').forEach(control => {
@@ -1041,6 +1075,7 @@ function updateDesktop(snapshot) {
   const changed = key => !previous || JSON.stringify(snapshot[key]) !== JSON.stringify(previous[key]);
   if (changed('preferences')) renderPreferences(snapshot.preferences);
   if (changed('assistant')) renderAssistant(snapshot.assistant);
+  if (changed('agents')) renderAgents(snapshot.agents);
   if (changed('volume')) renderVolume(snapshot.volume);
   if (changed('display')) renderDisplay(snapshot.display);
   if (changed('model')) renderModel(snapshot.model);

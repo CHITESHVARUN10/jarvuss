@@ -32,6 +32,8 @@ pub mod system_volume;
 pub mod workspace;
 pub mod shuffle;
 pub mod local_search;
+pub mod app_commands;
+pub mod desktop;
 pub mod transcript;
 pub mod routine_policy;
 pub mod dictation;

@@ -156,4 +156,13 @@ final class LiveListeningGateTests: XCTestCase {
         XCTAssertEqual(TranscriptSanitizer.canonicalizeWakeWord("Call Travis now"), "Call Travis now")
         XCTAssertEqual(TranscriptSanitizer.canonicalizeWakeWord("open Chrome"), "open Chrome")
     }
+
+    @MainActor func testAssistantRequestsNeedNoWakeWordButTalkIsIgnored() {
+        for text in ["click continue", "where do I change the font", "can you summarize this page", "scroll down", "I want to write a new email", "minimise the window"] {
+            XCTAssertTrue(AppState.isRequest(text), text)
+        }
+        for text in ["yeah", "she said it was fine", "I think so", "how come", "that was a good film", "um"] {
+            XCTAssertFalse(AppState.isRequest(text), text)
+        }
+    }
 }

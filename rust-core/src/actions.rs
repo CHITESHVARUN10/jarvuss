@@ -154,6 +154,9 @@ pub enum PlannedAction {
     AiQuery { query: String },
     InstallPreview { package: String, source: String },
     DisplayControl { action: DisplayAction },
+    Desktop { command: crate::desktop::DesktopCommand },
+    FileTask { task: crate::desktop::FileTask },
+    App { command: crate::app_commands::AppCommand },
 }
 
 impl PlannedAction {
@@ -179,6 +182,10 @@ impl PlannedAction {
             Self::AiQuery { query } => format!("AI query: '{query}'"),
             Self::InstallPreview { package, .. } => format!("Install preview: '{package}'"),
             Self::DisplayControl { action } => format!("Display: {}", action.description()),
+            Self::Desktop { command } if command.target.is_empty() => format!("Mac: {}", command.op),
+            Self::Desktop { command } => format!("Mac: {} '{}'", command.op, command.target),
+            Self::App { command } => format!("App: {} '{}'", command.op, command.target),
+            Self::FileTask { task } => format!("File {:?}: '{}' {:?} {:?} in {:?}{}", task.operation, task.request.query, task.request.kind, task.request.date, task.request.scopes, if task.newest { " newest" } else { "" }),
         }
     }
 

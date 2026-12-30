@@ -78,6 +78,20 @@ enum RustPipeline {
             return .installPreview(package: package, source: source)
         case .displayControl(let action):
             return .displayControl(map(action))
+        case .desktop(let command):
+            guard let op = DesktopOp(rawValue: command.op) else { return nil }
+            return .desktop(DesktopCommand(op: op, target: command.target, place: command.place, value: Int(command.value)))
+        case .app(let command):
+            return .app(AppCommandRequest(op: command.op, target: command.target, detail: command.detail, start: command.start, end: command.end))
+        case .fileTask(let task):
+            let operation: FileOperation = switch task.operation {
+            case .open: .open
+            case .reveal: .reveal
+            case .move: .move
+            case .trash: .trash
+            }
+            return .fileTask(FileTask(operation: operation, request: LocalSearchParser.adapt(task.request),
+                                      newest: task.newest, destination: task.destination, usesSelection: task.selection))
         }
     }
 

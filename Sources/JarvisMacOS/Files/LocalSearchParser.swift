@@ -49,10 +49,13 @@ enum LocalSearchParser {
         case .lastMonth: date = .lastMonth
         case .last7Days: date = .last7Days
         case .last30Days: date = .last30Days
+        case .lastDays(let days): date = .lastDays(Int(days))
+        case .weekday(let day): date = .weekday(Int(day))
+        case .month(let month): date = .month(Int(month))
         }
         let mode: LocalSearchRequest.Mode
         switch value.mode { case .name: mode = .name; case .content: mode = .content }
         return LocalSearchRequest(query: value.query, mode: mode, kind: kind, scopes: value.scopes,
-                                  date: date, minimumBytes: value.minimumBytes, maximumBytes: value.maximumBytes)
+                                  date: date, added: value.added, minimumBytes: value.minimumBytes, maximumBytes: value.maximumBytes)
     }
 }

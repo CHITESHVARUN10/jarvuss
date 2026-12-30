@@ -23,14 +23,21 @@ final class AppState: ObservableObject {
     @Published var assistantState: AssistantState = .idle
     @Published var voiceSessionState: VoiceSessionState = .idle
     @Published var sessionExpiresAt: Date? = nil
-    /// Follow-up grace after a command, seconds (1–10, user-selectable).
+    /// Follow-up grace after a command, in seconds.
     @Published var sessionTimeoutSeconds: Int =
-        min(max(UserDefaults.standard.object(forKey: "jarvis.sessionTimeoutSeconds") as? Int ?? 10, 1), 10) {
+        min(max(UserDefaults.standard.object(forKey: "jarvis.sessionTimeoutSeconds") as? Int ?? 10, 1), 600) {
         didSet {
             UserDefaults.standard.set(sessionTimeoutSeconds, forKey: "jarvis.sessionTimeoutSeconds")
         }
     }
-    var sessionTimeout: TimeInterval { TimeInterval(sessionTimeoutSeconds) }
+    /// The same while an assistant is on: say "Jarvis" once, then just talk.
+    @Published var assistantWindowMinutes: Int =
+        min(max(UserDefaults.standard.object(forKey: "jarvis.assistantWindowMinutes") as? Int ?? 5, 1), 30) {
+        didSet { UserDefaults.standard.set(assistantWindowMinutes, forKey: "jarvis.assistantWindowMinutes") }
+    }
+    var sessionTimeout: TimeInterval {
+        TimeInterval(LiveAgent.shared.isReady ? max(sessionTimeoutSeconds, assistantWindowMinutes * 60) : sessionTimeoutSeconds)
+    }
     private var sessionTimer: Timer? = nil
 
     private static let sessionExitPhrases: [String] = [
@@ -395,7 +402,7 @@ final class AppState: ObservableObject {
         if voiceSessionState != .active {
             transitionToSessionState(.active, reason: "command: '\(command)'")
         } else {
-            appendLog("[VoiceSession] Session extended (+\(sessionTimeoutSeconds)s) by command: '\(command)'. Expires at \(timeStr)")
+            appendLog("[VoiceSession] Session extended (+\(Int(sessionTimeout))s) by command: '\(command)'. Expires at \(timeStr)")
         }
     }
 
@@ -732,6 +739,8 @@ final class AppState: ObservableObject {
     /// intent).
     @discardableResult
     func recoverDisplayIfRequested(_ text: String) -> Bool {
+        // A question on screen takes "yes" or "no" before anything else.
+        if ActionConfirmation.shared.answer(text) { return true }
         guard DisplaySafety.isRecoveryRequest(text) else { return false }
         commandQueue.cancelAll()
         appendLog("[Display recovery] Exact recovery phrase accepted; no AI required.")
@@ -880,6 +889,11 @@ final class AppState: ObservableObject {
         livePartial = ""
         if assistantState == .recording { assistantState = .listening }
         PipelineTrace.current?.event("transcript_received", fields: ["characters": String(transcript.count)], text: transcript)
+        if ActionConfirmation.shared.isWaiting {
+            if ActionConfirmation.shared.answer(transcript, named: rawTranscript.range(of: #"\bjarvis\b"#, options: [.regularExpression, .caseInsensitive]) != nil && !ResponseEngine.shared.isSpeaking) { return }
+            // Room speech must not approve anything or start another command.
+            if ActionConfirmation.reply(transcript) != nil { return }
+        }
         if recoverDisplayIfRequested(transcript) { return }
 
         if voiceModeEnabled && TranscriptSanitizer.containsWakeWord(transcript) {
@@ -991,7 +1005,8 @@ final class AppState: ObservableObject {
             }
             // Consumed by this transcript's command segments.
             pendingWakeWordDetected = false
-        } else if isSessionValid, !awaitingCommandAfterWake, !isActionable(transcriptForCommand) {
+        } else if isSessionValid, !awaitingCommandAfterWake, !isActionable(transcriptForCommand),
+                  !(LiveAgent.shared.isReady && Self.isRequest(transcriptForCommand)) {
             // The window after a command also hears ordinary conversation.
             appendLog("[VoiceSession] Ignored: '\(transcriptForCommand)' is not a command.")
             return
@@ -1128,6 +1143,27 @@ final class AppState: ObservableObject {
         return Self.commandOpeners.contains(first)
             || QuickInfoMatcher.match(words.joined(separator: " ")) != nil
             || matchedAutomation(for: text) != nil
+    }
+
+    private static let requestOpeners: Set<String> = [
+        "click", "tap", "press", "type", "write", "scroll", "select", "point", "circle", "draw", "highlight", "clear", "copy", "paste", "undo",
+        "send", "reply", "draft", "email", "message", "call", "remind", "add", "book", "delete", "remove", "move", "rename", "save", "download",
+        "minimize", "minimise", "maximize", "maximise", "put", "bring", "use", "read", "summarize", "summarise", "explain", "tell", "give",
+        "help", "check", "look", "translate", "compare", "change", "fix", "fill", "log", "refresh", "reload", "rewind", "continue", "again",
+    ]
+    private static let questionOpeners: Set<String> = ["what", "what's", "whats", "where", "where's", "how", "who", "when", "why", "which",
+                                                       "is", "are", "does", "do", "did", "i", "let's", "lets", "could", "would", "will"]
+
+    /// With an assistant on, requests go beyond fixed commands. Still a filter,
+    /// because the window also hears people talking to each other.
+    static func isRequest(_ text: String) -> Bool {
+        let words = LiveEndpoint.words(text)
+        guard let first = words.first(where: { !["please", "and", "then", "now", "also", "can", "you", "okay", "ok", "so"].contains($0) })
+        else { return false }
+        if requestOpeners.contains(first) { return true }
+        if first == "i" { return ["want", "need", "would", "like"].contains { words.dropFirst().prefix(2).contains($0) } }
+        if questionOpeners.contains(first) { return words.count >= 3 }
+        return corePrepareCommandPlan(raw: text).actions?.isEmpty == false
     }
 
     /// Repairs a misheard app name; a bare app name means "open it".

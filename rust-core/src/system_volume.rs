@@ -68,6 +68,18 @@ pub fn parse(raw: &str) -> Option<A> {
     {
         return Some(A::VolumeControl { action: V::Unmute });
     }
+    // Whole levels people name without a number.
+    let named = r"(?:the |my )?(?:volume|sound)";
+    for (pattern, level) in [
+        (format!(r"^(?:max(?:imum)?|full) (?:volume|sound)$|^{named} (?:to )?(?:the )?(?:max(?:imum)?|full)$|^(?:set|turn|put) {named} (?:to )?(?:the )?(?:max(?:imum)?|full|all the way up)$|^turn {named} up all the way$"), 100),
+        (format!(r"^(?:half volume|{named} (?:to |at )?half(?:way)?)$|^(?:set|turn|put) {named} (?:to |at )?half(?:way)?$"), 50),
+        (format!(r"^(?:set|turn|put) {named} (?:to )?(?:the )?min(?:imum)?$|^min(?:imum)? volume$"), 5),
+    ] {
+        if has(&pattern, text) { return Some(A::VolumeControl { action: V::SetLevel { level } }); }
+    }
+    if let Some(g) = captures(r"^(?:the )?volume (\d{1,3})(?: ?%| percent)?$", text) {
+        return number(&g[0]).map(|level| A::VolumeControl { action: V::SetLevel { level } });
+    }
     let noun =
         r"(?:(?:the |my )?(?:(?:system|output|speaker|mac|computer) )?(?:volume|sound|audio))";
     let amount = r"([a-z0-9 -]+?)(?:\s*(?:%|percent|percentage points?))?";
@@ -194,5 +206,12 @@ mod tests {
         ] {
             assert!(parse(text).is_none(), "{text}");
         }
+    }
+    #[test]
+    fn named_levels_and_bare_numbers() {
+        for (raw, level) in [("volume 50", 50), ("set volume to half", 50), ("max volume", 100), ("turn the volume all the way up", 100), ("full volume", 100)] {
+            assert_eq!(parse(raw), Some(A::VolumeControl { action: V::SetLevel { level } }), "{raw}");
+        }
+        assert_eq!(parse("volume 500"), None);
     }
 }

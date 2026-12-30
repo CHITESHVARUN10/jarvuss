@@ -10,7 +10,7 @@
   {"text":"sudo ls","priority":"normal","safety":"blocked"},
   {"text":"su root","priority":"normal","safety":"blocked"},
   {"text":"runas admin open chrome","priority":"normal","safety":"blocked"},
-  {"text":"empty the trash","priority":"normal","safety":"blocked"},
+  {"text":"delete all my files","priority":"normal","safety":"blocked"},
   {"text":"run mkfs on disk","priority":"normal","safety":"blocked"},
   {"text":"run fdisk","priority":"normal","safety":"blocked"},
   {"text":"open /System/Library/file","priority":"normal","safety":"blocked"},

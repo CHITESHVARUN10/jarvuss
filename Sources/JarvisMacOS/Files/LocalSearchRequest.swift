@@ -21,9 +21,42 @@ enum LocalSearchKind: String, CaseIterable, Codable {
     }
 }
 
-enum LocalSearchDate: String, CaseIterable, Codable {
-    case any, today, yesterday, thisWeek = "this_week", lastWeek = "last_week"
-    case thisMonth = "this_month", lastMonth = "last_month", last7Days = "last_7_days", last30Days = "last_30_days"
+enum LocalSearchDate: RawRepresentable, CaseIterable, Codable, Hashable {
+    case any, today, yesterday, thisWeek, lastWeek, thisMonth, lastMonth, last7Days, last30Days
+    /// `weekday` counts from Sunday = 1; `month` from January = 1. Both mean the most recent one.
+    case lastDays(Int), weekday(Int), month(Int)
+
+    /// Choices for the search filters. The valued cases come from speech.
+    static let allCases: [LocalSearchDate] = [.any, .today, .yesterday, .thisWeek, .lastWeek, .thisMonth, .lastMonth, .last7Days, .last30Days]
+    init?(rawValue: String) {
+        if let named = Self.allCases.first(where: { $0.rawValue == rawValue }) { self = named; return }
+        let parts = rawValue.split(separator: ":")
+        guard parts.count == 2, let value = Int(parts[1]) else { return nil }
+        switch parts[0] {
+        case "last_days" where (1...3650).contains(value): self = .lastDays(value)
+        case "weekday" where (1...7).contains(value): self = .weekday(value)
+        case "month" where (1...12).contains(value): self = .month(value)
+        default: return nil
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .lastDays(let days): return "last_days:\(days)"
+        case .weekday(let day): return "weekday:\(day)"
+        case .month(let month): return "month:\(month)"
+        // Spelled out: `==` on this type uses rawValue, so it can't be used here.
+        case .any: return "any"
+        case .today: return "today"
+        case .yesterday: return "yesterday"
+        case .thisWeek: return "this_week"
+        case .lastWeek: return "last_week"
+        case .thisMonth: return "this_month"
+        case .lastMonth: return "last_month"
+        case .last7Days: return "last_7_days"
+        case .last30Days: return "last_30_days"
+        }
+    }
 
     func interval(now: Date, calendar: Calendar) -> DateInterval? {
         let start = calendar.startOfDay(for: now)
@@ -37,6 +70,13 @@ enum LocalSearchDate: String, CaseIterable, Codable {
         case .lastMonth: return calendar.dateInterval(of: .month, for: calendar.date(byAdding: .month, value: -1, to: now)!)
         case .last7Days: return DateInterval(start: calendar.date(byAdding: .day, value: -7, to: now)!, end: now)
         case .last30Days: return DateInterval(start: calendar.date(byAdding: .day, value: -30, to: now)!, end: now)
+        case .lastDays(let days): return DateInterval(start: calendar.date(byAdding: .day, value: -days, to: now)!, end: now)
+        case .weekday(let day):
+            let back = (calendar.component(.weekday, from: now) - day + 7) % 7
+            return calendar.dateInterval(of: .day, for: calendar.date(byAdding: .day, value: -back, to: now)!)
+        case .month(let month):
+            let back = (calendar.component(.month, from: now) - month + 12) % 12
+            return calendar.dateInterval(of: .month, for: calendar.date(byAdding: .month, value: -back, to: now)!)
         }
     }
 }
@@ -48,6 +88,8 @@ struct LocalSearchRequest: Equatable, Codable, CustomStringConvertible {
     var kind: LocalSearchKind = .any
     var scopes: [String] = []
     var date: LocalSearchDate = .any
+    /// Compare the day the file arrived instead of the day it changed.
+    var added = false
     var minimumBytes: Int64 = 0
     var maximumBytes: Int64 = 0 // zero = no upper bound
 
@@ -81,9 +123,9 @@ struct LocalSearchRequest: Equatable, Codable, CustomStringConvertible {
     }
 
     init(query: String = "", mode: Mode = .name, kind: LocalSearchKind = .any, scopes: [String] = [],
-         date: LocalSearchDate = .any, minimumBytes: Int64 = 0, maximumBytes: Int64 = 0) {
+         date: LocalSearchDate = .any, added: Bool = false, minimumBytes: Int64 = 0, maximumBytes: Int64 = 0) {
         self.query = query; self.mode = mode; self.kind = kind; self.scopes = scopes
-        self.date = date; self.minimumBytes = minimumBytes; self.maximumBytes = maximumBytes
+        self.date = date; self.added = added; self.minimumBytes = minimumBytes; self.maximumBytes = maximumBytes
     }
 
     init?(arguments: [String: Any]) {
@@ -129,8 +171,8 @@ struct LocalSearchRequest: Equatable, Codable, CustomStringConvertible {
             terms.append(types.count == 1 ? types[0] : NSCompoundPredicate(orPredicateWithSubpredicates: types))
         }
         if let interval = date.interval(now: now, calendar: calendar) {
-            terms.append(NSPredicate(format: "kMDItemFSContentChangeDate >= %@ AND kMDItemFSContentChangeDate < %@",
-                                     interval.start as NSDate, interval.end as NSDate))
+            let field = added ? "kMDItemDateAdded" : "kMDItemFSContentChangeDate"
+            terms.append(NSPredicate(format: "%K >= %@ AND %K < %@", field, interval.start as NSDate, field, interval.end as NSDate))
         }
         if minimumBytes > 0 { terms.append(NSPredicate(format: "kMDItemFSSize >= %@", NSNumber(value: minimumBytes))) }
         if maximumBytes > 0 { terms.append(NSPredicate(format: "kMDItemFSSize <= %@", NSNumber(value: maximumBytes))) }

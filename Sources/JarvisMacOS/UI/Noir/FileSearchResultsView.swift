@@ -292,6 +292,9 @@ extension LocalSearchDate {
         case .any: return "Any date"
         case .last7Days: return "Last 7 days"
         case .last30Days: return "Last 30 days"
+        case .lastDays(let days): return days == 1 ? "Last day" : "Last \(days) days"
+        case .weekday(let day): return Calendar.current.weekdaySymbols[day - 1]
+        case .month(let month): return Calendar.current.monthSymbols[month - 1]
         default: return rawValue.replacingOccurrences(of: "_", with: " ").capitalized
         }
     }

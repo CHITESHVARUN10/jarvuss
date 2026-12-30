@@ -23,7 +23,9 @@ final class SafetyGuardTests: XCTestCase {
 
     func testDestructiveBlocked() {
         assertBlocked(SafetyGuard.validate(rawCommand: "delete my files"))
-        assertBlocked(SafetyGuard.validate(rawCommand: "empty the trash"))
+        assertBlocked(SafetyGuard.validate(rawCommand: "delete all my files"))
+        // Allowed through only because Jarvis asks on screen before doing it.
+        assertAllowed(SafetyGuard.validate(rawCommand: "empty the trash"))
         assertBlocked(SafetyGuard.validate(rawCommand: "run mkfs on disk"))
     }
 

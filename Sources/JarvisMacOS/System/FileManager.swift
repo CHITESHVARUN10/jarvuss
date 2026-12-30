@@ -94,6 +94,9 @@ final class JarvisFileManager {
             "pictures":   home.appendingPathComponent("Pictures"),
             "movies":     home.appendingPathComponent("Movies"),
             "music":      home.appendingPathComponent("Music"),
+            "home":       home,
+            "applications": URL(fileURLWithPath: "/Applications"),
+            "trash":      home.appendingPathComponent(".Trash"),
         ]
         if let hit = exactAliases[normalized], fileManager.fileExists(atPath: hit.path) {
             NSLog("[Folder] Exact match: %@", hit.path)

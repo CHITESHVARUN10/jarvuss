@@ -196,6 +196,7 @@ extension AppState {
         appendLog("[Plan] \(plan.count) step(s): \(plan.map(\.description).joined(separator: ", "))")
         assistantState = .executing
         let speakResponses = voiceResponseEnabled
+        DesktopController.shared.speaks = speakResponses
         let results = await actionExecutor.execute(
             plan: plan,
             onStepStart: { [weak self] action in

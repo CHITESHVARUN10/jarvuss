@@ -99,7 +99,7 @@ pub fn map_single(name: &str, args: &Value) -> Option<PlannedAction> {
             use crate::local_search::{SearchKind as K, SearchDate as D};
             let kind = match args["kind"].as_str()? { "any" => K::Any, "folder" => K::Folder, "pdf" => K::Pdf, "presentation" => K::Presentation, "document" => K::Document, "spreadsheet" => K::Spreadsheet, "image" => K::Image, "audio" => K::Audio, "video" => K::Video, "mail" => K::Mail, "note" => K::Note, _ => return None };
             let date = match args["date"].as_str()? { "any" => D::Any, "today" => D::Today, "yesterday" => D::Yesterday, "this_week" => D::ThisWeek, "last_week" => D::LastWeek, "this_month" => D::ThisMonth, "last_month" => D::LastMonth, "last_7_days" => D::Last7Days, "last_30_days" => D::Last30Days, _ => return None };
-            Some(PlannedAction::SearchFiles { request: crate::local_search::SearchRequest { query, mode, kind, scopes: scopes.split('|').filter(|s| !s.is_empty()).map(str::to_owned).collect(), date, minimum_bytes: min as i64, maximum_bytes: max as i64 } })
+            Some(PlannedAction::SearchFiles { request: crate::local_search::SearchRequest { query, mode, kind, scopes: scopes.split('|').filter(|s| !s.is_empty()).map(str::to_owned).collect(), date, added: false, minimum_bytes: min as i64, maximum_bytes: max as i64 } })
         }
         "web.search" => Some(PlannedAction::SearchWeb {
             engine: string_arg(args, "engine")?,

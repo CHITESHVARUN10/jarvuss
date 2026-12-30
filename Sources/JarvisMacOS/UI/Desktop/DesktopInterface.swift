@@ -95,7 +95,8 @@ final class DesktopSession {
         Publishers.MergeMany([
             app.objectWillChange, dictation.objectWillChange, fileLocations.objectWillChange,
             projects.objectWillChange, model.objectWillChange, login.objectWillChange, sound.objectWillChange,
-            CommandTestHarness.shared.objectWillChange, recovery.objectWillChange, setupActions.objectWillChange
+            CommandTestHarness.shared.objectWillChange, recovery.objectWillChange, setupActions.objectWillChange,
+            LiveControl.shared.objectWillChange, LiveAgent.shared.objectWillChange
         ])
         .throttle(for: .milliseconds(100), scheduler: DispatchQueue.main, latest: true)
         .receive(on: DispatchQueue.main)
@@ -186,11 +187,11 @@ final class DesktopSession {
     private func snapshot() -> [String: Any] {
         let preferences: [String: Any] = [
             "handsFree": app.voiceModeEnabled,
-            "spoken": app.voiceResponseEnabled, "rust": app.useRustPipeline, "login": login.isEnabled,
+            "spoken": app.voiceResponseEnabled, "rust": app.useRustPipeline, "liveControl": LiveControl.shared.isEnabled, "liveAgent": LiveAgent.shared.isEnabled, "login": login.isEnabled,
             "format": dictation.aiFormattingEnabled, "paste": dictation.insertAtCursorEnabled,
             "original": dictation.copyOriginalEnabled, "recordLimit": dictation.recordingLimitMinutes,
             "resultDuration": dictation.cardDismissSeconds, "eventLog": app.eventLoggingEnabled,
-            "dictationLog": app.dictationDevLogEnabled, "timeout": app.sessionTimeoutSeconds,
+            "dictationLog": app.dictationDevLogEnabled, "timeout": app.sessionTimeoutSeconds, "assistantWindow": app.assistantWindowMinutes,
             "shortcutEngine": ShortcutSpeechModel.selected.rawValue,
             "modelIdle": dictation.modelIdleMinutes,
             "helperMode": app.backendMode.rawValue, "memoryLimit": app.memoryLimitGB,
@@ -257,6 +258,7 @@ final class DesktopSession {
             "nav": navigation(app.activeSection),
             "preferences": preferences,
             "assistant": assistant,
+            "agents": AgentKind.allCases.map { agentValues($0) },
             "model": modelValues, "setup": setup, "build": buildValues, "volume": volume, "display": display,
             "testRunning": CommandTestHarness.shared.isRunning,
             "dictation": ["formatted": dictation.lastPolished.isEmpty ? dictation.lastOriginal : dictation.lastPolished,
@@ -387,6 +389,8 @@ final class DesktopSession {
                 if let result = sound.lastResult, !result.success { view?.deliver("toast", result.message) }
             }
         case "setting": setPreference(key, value)
+        case "agent": setAgent(args)
+        case "agentModels": LiveAgent.shared.refreshCatalog()
         case "appearance":
             setAppearance(key, value)
             return appearance.desktopValues
@@ -452,10 +456,39 @@ final class DesktopSession {
         return nil
     }
 
+    private func agentValues(_ kind: AgentKind) -> [String: Any] {
+        let agent = LiveAgent.shared
+        return ["id": kind.rawValue, "name": kind.name, "recipient": kind.recipient, "installed": kind.executable != nil,
+                "chosen": agent.kind == kind, "loading": agent.loading.contains(kind), "problem": agent.problems[kind] ?? "",
+                "models": (agent.catalog[kind] ?? []).map { ["id": $0.id, "name": $0.name] },
+                "model": agent.model(for: kind), "efforts": agent.efforts(for: kind), "effort": agent.effort(for: kind)]
+    }
+
+    private func setAgent(_ args: [String: Any]) {
+        guard let kind = AgentKind(rawValue: args["id"] as? String ?? "") else { return }
+        let agent = LiveAgent.shared
+        if let model = args["model"] as? String, model.isEmpty || agent.catalog[kind]?.contains(where: { $0.id == model }) == true {
+            agent.setModel(model, for: kind)
+        } else if let effort = args["effort"] as? String, agent.efforts(for: kind).contains(effort) {
+            agent.setModel(agent.model(for: kind), effort: effort, for: kind)
+        } else if args["use"] as? Bool == true {
+            let result = agent.choose(kind)
+            if !result.success { view?.deliver("toast", result.message) }
+        }
+    }
+
     private func setPreference(_ key: String, _ value: Any?) {
         if let enabled = value as? Bool {
             switch key {
             case "spoken": app.voiceResponseEnabled = enabled
+            case "liveAgent":
+                if enabled, !LiveControl.shared.isEnabled {
+                    view?.deliver("toast", "Turn on Live control first.")
+                    pushState(force: true)
+                } else { LiveAgent.shared.isEnabled = enabled }
+            case "liveControl":
+                let result = LiveControl.shared.setEnabled(enabled)
+                if !result.success { view?.deliver("toast", result.message); pushState(force: true) }
             case "handsFree":
                 if app.voiceModeEnabled != enabled { app.toggleVoiceMode() }
             case "rust": app.useRustPipeline = enabled
@@ -486,7 +519,8 @@ final class DesktopSession {
             if !text.isEmpty && text.count <= 32 { UserDefaults.standard.set(text, forKey: "jarvis.liveSpeech.locale") }
         case "recordLimit": if let n = Int(text) { dictation.recordingLimitMinutes = min(60, max(1, n)) }
         case "resultDuration": if let n = Int(text) { dictation.cardDismissSeconds = min(10, max(1, n)) }
-        case "timeout": if let n = Int(text) { app.sessionTimeoutSeconds = min(10, max(1, n)) }
+        case "timeout": if let n = Int(text) { app.sessionTimeoutSeconds = min(600, max(1, n)) }
+        case "assistantWindow": if let n = Int(text) { app.assistantWindowMinutes = min(30, max(1, n)) }
         default: break
         }
     }

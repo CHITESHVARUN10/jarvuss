@@ -13,6 +13,10 @@ or keyboard. Speech and intent recognition run on your Mac.
   Jarvis reuses the bundled punctuation model across dictations. Qwen handles
   list and self-correction formatting.
 - Control apps, browser tabs, files, projects, Spotify, volume, and displays.
+- Find and open files through Finder, arrange windows, scroll, and control browser
+  videos by voice, without a model.
+- Try Live control: Jarvis clicks named buttons with its own cursor and asks before
+  sending, paying or deleting.
 - Combine commands into routines triggered by a phrase.
 - Turn on live listening and say “Jarvis, …”. Follow-up commands need no wake word.
 - Choose a dark theme, accent color, orb style, glass finish, and readable text size.

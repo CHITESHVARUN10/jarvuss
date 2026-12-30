@@ -79,3 +79,8 @@ function tideAnswer({title = 'Quick answer', text = '', meta = '', kind = ''}, c
   const label = TIDE_ANSWER_TITLES[resolved] ?? (title === 'Quick Answer' ? 'Quick answer' : title);
   return `<div class="answer">${tideDial(resolved, text, now)}<div class="answer-copy"><h2>${tideEscape(label)}</h2><strong class="quick-answer-val">${tideEscape(text)}</strong>${meta ? `<small>${tideEscape(meta)}</small>` : ''}</div>${closable ? `<button class="icon" data-hud="close" aria-label="Dismiss" title="Dismiss">${tideIcon('close')}</button>` : ''}</div>`;
 }
+function tideConfirm({title = '', text = '', action = 'Continue', duration = 20000}) {
+  return `<div class="confirm"><h2>${tideEscape(title)}</h2>${text ? `<p>${tideEscape(text)}</p>` : ''}
+    <div class="foot"><span class="hud-note">Or say “Jarvis, yes”</span><button class="hud-btn" data-hud="close">Cancel</button><button class="hud-btn primary" data-hud="approve">${tideEscape(action)}</button></div>
+    <i class="countdown" style="animation-duration:${Number(duration) || 20000}ms"></i></div>`;
+}
