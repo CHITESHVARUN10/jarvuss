@@ -131,10 +131,11 @@ final class LiveAgent: ObservableObject {
     var isBusy: Bool { pending != nil }
 
     /// A direct command found nothing, so the assistant gets the same words.
-    func run(_ spoken: String, afterFailed action: String, because reason: String) async -> ControllerResult {
+    func run(_ spoken: String, afterFailed action: String, because reason: String, done: [String] = []) async -> ControllerResult {
         log("The direct command failed, so \(kind.name) tries: \(reason)")
         let hint = reason.hasPrefix("I couldn’t find an app") ? "No app or file has that name, so it is probably something on screen." : "Jarvis already tried “\(action)”: \(reason)"
-        return await run("\(spoken)\n(\(hint))")
+        let before = done.isEmpty ? "" : "Jarvis already did this part: \(done.joined(separator: ", ")). Do only the rest. "
+        return await run("\(spoken)\n(\(before)\(hint))")
     }
 
     private func log(_ text: String) {
@@ -272,6 +273,7 @@ final class LiveAgent: ObservableObject {
         tools.bind(turn)
         tools.asksForScreenshot = request.range(of: #"(?i)\bscreen ?shot\b"#, options: .regularExpression) != nil
         tools.asksToPaste = ControlTools.asksToPaste(request)
+        tools.wanted = ControlTools.wanted(request)
         ScreenMarks.shared.begin(request)
         trail = []
         looked = false

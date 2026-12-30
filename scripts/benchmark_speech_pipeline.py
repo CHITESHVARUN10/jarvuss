@@ -111,7 +111,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ['worker', 'app', 'whisper', 'fixtures', 'output']:
         parser.add_argument('--' + option, required=True, type=Path)
-    parser.add_argument('--models', nargs='+', default=['fluid'])
+    parser.add_argument('--models', nargs='+', default=['parakeet'])
     args = parser.parse_args()
     rows = []
     for model in args.models:

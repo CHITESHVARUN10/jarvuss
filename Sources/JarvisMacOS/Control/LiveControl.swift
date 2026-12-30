@@ -15,6 +15,8 @@ final class LiveControl: ObservableObject {
     var isActive: Bool { isEnabled || LiveAgent.shared.isEnabled }
     /// Turning the mode off ends whatever is running.
     private var session = 0
+    /// A menu that a click just opened needs a moment to appear.
+    private var pressed = ContinuousClock.now - .seconds(60)
     private static let interrupted = ControllerResult(message: "Stopped, because you took over.", success: false)
 
     func setEnabled(_ enabled: Bool) -> ControllerResult {
@@ -116,7 +118,7 @@ final class LiveControl: ObservableObject {
         var matches = ScreenReader.match(spoken, noun: noun, in: await ScreenReader.elements(pid: app.processIdentifier))
         if matches.isEmpty {
             // A page that was only just woken needs time to appear.
-            for _ in 0..<(AX.wake(app.processIdentifier) ? 8 : 1) where matches.isEmpty {
+            for _ in 0..<(AX.wake(app.processIdentifier) ? 8 : pressed.duration(to: .now) < .seconds(4) ? 5 : 1) where matches.isEmpty {
                 guard !Task.isCancelled, !activity.happened, session == started else { return Self.interrupted }
                 try? await Task.sleep(for: .milliseconds(400))
                 matches = ScreenReader.match(spoken, noun: noun, in: await ScreenReader.elements(pid: app.processIdentifier))
@@ -189,6 +191,7 @@ final class LiveControl: ObservableObject {
         guard error == .success || error == .cannotComplete else {
             return ControllerResult(message: "\(app.localizedName ?? "The app") didn’t accept the click on ‘\(label)’.", success: false)
         }
+        pressed = .now
         if state != nil { UndoJournal.shared.pressed(target, label: label, before: state) }
         else if confirmed { UndoJournal.shared.cannotUndo(label.isEmpty ? "that click" : "clicking ‘\(label)’") }
         return await check.changed(within: .milliseconds(700)) ? ControllerResult(message: "Clicked ‘\(label)’.", success: true, verification: .verified)

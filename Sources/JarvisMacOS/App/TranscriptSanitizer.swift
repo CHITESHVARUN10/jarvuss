@@ -39,14 +39,18 @@ enum TranscriptSanitizer {
 
     static func cleanVoiceSegment(_ segment: String, onLog: ((String) -> Void)? = nil) -> String? {
         if corePersonalCommand(raw: segment) != nil { return segment }
+        // Words for a T3 Code message are kept exactly, "please" included.
+        let thread = coreT3Command(raw: segment).flatMap { RustPipeline.map($0) }
+        if case .desktop(let command)? = thread, [.threadWrite, .t3Find].contains(command.op), !command.target.isEmpty { return segment }
         let result = corePrepareVoiceSegment(text: segment)
         if result.normalized != result.beforeNormalization {
             onLog?("[Normalize] '\(result.beforeNormalization)' → '\(result.normalized)'")
         }
-        // Several commands in one breath run past the core's eight-word cap;
-        // cutting them would silently drop the last ones.
-        let command = result.normalized.split(separator: " ").count <= 40 ? result.normalized : result.capped
+        // A long request is never cut short, because its end may change what it means.
+        let command = result.normalized
         guard let validated = CommandValidator.validate(command) else {
+            // "Open the thread that is on the left under the project …" is long and still clear.
+            if thread != nil { return command }
             if !command.isEmpty { onLog?("[Validator] Rejected segment: '\(command)'") }
             return nil
         }

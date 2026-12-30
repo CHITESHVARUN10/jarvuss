@@ -69,8 +69,16 @@ final class ActionExecutor {
     ) async -> [ActionResult] {
         var results: [ActionResult] = []
         var failed = false, stopped = false
+        var takenOver: ActionResult?
         for action in plan {
             guard !Task.isCancelled else { break }
+            // The assistant got the whole request, so it also did or tried what follows.
+            if let takenOver {
+                let result = ActionResult(action: action, success: takenOver.success, message: "The assistant handled “\(action.description)”.", verification: takenOver.verification == .verified ? .submitted : takenOver.verification)
+                results.append(result)
+                await onStepComplete(result)
+                continue
+            }
             // Typing or clicking after a failed or refused step could hit the wrong place.
             if stopped || (failed && action.actsOnScreen) {
                 let result = ActionResult(action: action, success: false, message: "Skipped “\(action.description)”, because the step before it didn’t finish.")
@@ -110,7 +118,11 @@ final class ActionExecutor {
             if let actionRunner {
                 result = await actionRunner(action)
             } else {
-                result = await handedOver(action, await runSingleAction(action), spoken: plan.count == 1 ? Self.spoken : "")
+                let own = await runSingleAction(action)
+                // Later steps may depend on one that was refused, so only a clean start is handed over.
+                let reply = failed ? nil : await handedOver(action, own, done: results.map(\.action.description))
+                if reply != nil { takenOver = reply }
+                result = reply ?? own
             }
             guard !Task.isCancelled else { break }
             results.append(result)
@@ -125,11 +137,12 @@ final class ActionExecutor {
     }
 
     /// In assistant mode, a direct command that found nothing goes to the assistant.
-    private func handedOver(_ action: PlannedAction, _ result: ActionResult, spoken: String) async -> ActionResult {
-        guard !spoken.isEmpty, !result.success, !Task.isCancelled, Self.foundNothing(action, result.message) else { return result }
+    private func handedOver(_ action: PlannedAction, _ result: ActionResult, done: [String]) async -> ActionResult? {
+        let spoken = Self.spoken
+        guard !spoken.isEmpty, !result.success, !Task.isCancelled, Self.foundNothing(action, result.message) else { return nil }
         let reply: ControllerResult? = await MainActor.run { LiveAgent.shared.isReady && !LiveAgent.shared.isBusy }
-            ? LiveAgent.shared.run(spoken, afterFailed: action.description, because: result.message) : nil
-        return reply.map { ActionResult(action: action, success: $0.success, message: $0.message, verification: $0.verification, assistantActed: $0.assistantActed) } ?? result
+            ? LiveAgent.shared.run(spoken, afterFailed: action.description, because: result.message, done: done) : nil
+        return reply.map { ActionResult(action: action, success: $0.success, message: $0.message, verification: $0.verification, assistantActed: $0.assistantActed) }
     }
 
     /// Refused, cancelled and half-done actions are never tried again.
@@ -138,7 +151,7 @@ final class ActionExecutor {
         case .openApp: message.hasPrefix("I couldn’t find an app")
         case .app(let command): command.op == "tabs.find" && (message.hasPrefix("I couldn’t find a match") || message.hasPrefix("Open Safari"))
         case .desktop(let command) where command.op == .openChat: message == "I couldn’t confirm the chat search." || message.hasPrefix("No matching chat")
-        case .desktop(let command): [.click, .point, .clickPointer, .typeText, .clearMarks, .markNumber, .markOutline, .openEntry, .openItems, .selectItems, .openLink, .closePanel, .closeNamedTab].contains(command.op) && message.hasPrefix("I can’t find ")
+        case .desktop(let command): [.click, .point, .clickPointer, .typeText, .clearMarks, .markNumber, .markOutline, .openEntry, .openItems, .selectItems, .openLink, .closePanel, .closeNamedTab, .threadOpen, .agentOpen, .threadNew, .threadWrite].contains(command.op) && message.hasPrefix("I can’t find ")
         default: false
         }
     }

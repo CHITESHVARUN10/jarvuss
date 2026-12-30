@@ -29,7 +29,7 @@ struct DictationCapture {
     var configureLimit: (UInt64) -> Void = { _ in }
     var configureIdleTimeout: (UInt64) -> Void = { _ in }
     /// The real Rust capture decodes with a bundled speech runtime
-    /// (Fluid Speech Pro). Injected test captures start directly.
+    /// (Parakeet v2). Injected test captures start directly.
     var usesSpeechRuntime = false
 
     static let native = DictationCapture(phase: { get_app_phase() }, start: { start_recording() },
@@ -156,7 +156,7 @@ final class DictationController: ObservableObject {
     private func prepareDictationFormatting(_ partial: String) {
         guard presentsUI, STTRouter.shared.owner == .pill, aiFormattingEnabled, !partial.isEmpty else { return }
         let rules = TranscriptFormatter.format(partial)
-        guard let prefix = DictationPunctuation.completedPrefix(in: rules.text),
+        guard DictationFormatter.needsModel(rules), let prefix = DictationPunctuation.completedPrefix(in: rules.text),
               prefix.split(separator: " ").count >= 12, prefix != requestedPrefix else { return }
         requestedPrefix = prefix
         punctuationTask.start(operation: {
@@ -551,7 +551,7 @@ final class DictationController: ObservableObject {
         }
     }
 
-    private(set) var activeSpeechModel: ShortcutSpeechModel = .fluid
+    private(set) var activeSpeechModel: ShortcutSpeechModel = .parakeet
 
     private func startDictation() {
         activeSpeechModel = ShortcutSpeechModel.selected

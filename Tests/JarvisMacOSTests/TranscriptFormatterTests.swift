@@ -159,6 +159,13 @@ final class TranscriptFormatterTests: XCTestCase {
         XCTAssertNil(DictationPunctuation.applying("Send API notes to Maya.", to: source))
     }
 
+    func testTextThatIsAlreadyPunctuatedStaysAsItWasHeard() {
+        let heard = "Remove the old model that we are not going to use. Rather than the first license, add the second one, and put the page in the repo. Once that is done, I have a few things in my mind."
+        XCTAssertFalse(DictationFormatter.needsModel(TranscriptFormatter.format(heard)))
+        let bare = heard.filter { !".,".contains($0) }.lowercased()
+        XCTAssertTrue(DictationFormatter.needsModel(TranscriptFormatter.format(bare)))
+    }
+
     func testPunctuationPrefixIsOnlyReusedWhenTheFinalAgrees() {
         let prefix = DictationPunctuation.PreparedPrefix(original: "We can go now.", formatted: "We can go now.")
         XCTAssertEqual(prefix.remaining(in: "We can go now. Bring the map."), "Bring the map.")

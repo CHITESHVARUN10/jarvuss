@@ -65,7 +65,7 @@ before sharing. Stopping/cancelling cannot undo completed actions.
 - ⌘⇧D dictation with WISPR-style formatting: deterministic rules (fillers, stutters, self-corrections, punctuation, casing, `25%`, `3pm`) with an optional punctuation model and spoken lists (Voice & speech → Dictation → AI formatting, off by default).
 - **Insert at cursor**: Jarvis checks for an editable field before sending Paste and reads it back when the app exposes its text. A confirmed paste closes the pill immediately. If insertion is disabled, no editable field is focused, Accessibility is missing, or Jarvis can’t confirm the result, the copy card shows the final text. **View original** exposes the raw transcript when enabled. Set **Copy card duration** to 1–10 seconds in **Voice & Speech → Dictation**. You can undo a confirmed paste with **⌘Z** in the destination app.
 - **Last dictation is kept across restarts**: Voice & speech → Dictation shows the latest formatted transcript with the original available on demand — and only that pair. A new dictation immediately and unrecoverably replaces the previous one (no history by design).
-- **Dictation diagnostics (dev)**: Settings → General → Advanced & safeguards → *Dictation diagnostics* writes one JSONL line per dictation — raw input, rules and final text, and the timing breakdown (wall, speech, STT, rules, polish, insert) to `~/Library/Application Support/Jarvis/logs/dictation_dev.jsonl`.
+- **Dictation diagnostics (dev)**: Settings → General → Advanced → Command safeguards → *Dictation diagnostics* writes one JSONL line per dictation — raw input, rules and final text, and the timing breakdown (wall, speech, STT, rules, polish, insert) to `~/Library/Application Support/Jarvis/logs/dictation_dev.jsonl`.
 - **Live speech**: say "Jarvis" and a command. After it runs, the follow-up window (Assistant behavior → Voice → Follow-up window) accepts more commands without "Jarvis". Assistant mode is separate and needs no "Jarvis". Say "Jarvis" alone and Jarvis waits up to eight seconds for the command. "Jarvis, stop listening" turns the microphone off. Live listening always uses Apple Speech on this Mac; set its language in **Voice & Speech → Recognition**, where you also choose the model for ⌘⇧D and ⌘⇧A.
 - **Display safety and rescue**: Jarvis clamps hardware brightness to at least 10%, external contrast to at least 20%, and software dimming to a nonzero floor. These guards apply to sliders, commands, and legacy combined dimming. They cannot prevent another app from blacking out a screen. With Jarvis running, **⌘⇧R** requests immediate display recovery without a microphone, model, backend, or visible dialog. Alternatively press **⌘⇧A**, say **“Restore my display”** (or **“Screen rescue”**), then press **⌘⇧A** again. Only whole recovery phrases trigger it; ⌘⇧D remains text-only. Recovery restores ColorSync gamma, requests 60% brightness and 50% external contrast on all detected displays, and asks a running BetterDisplay to remove software dimming and suspend software image adjustments. Re-enable those adjustments in BetterDisplay when ready. BetterDisplay is optional: Jarvis builds, launches, and uses native recovery without it. If BetterDisplay is absent or not running, its integration is skipped without launching it or waiting for a response. If you use BetterDisplay, its notification integration must be enabled (Settings → Application → Integration); timeouts/unsupported controls are reported rather than claimed successful. Settings → General → Display safety provides the same recovery button and shortcut status. Jarvis does not change display values automatically at launch.
 
@@ -276,13 +276,13 @@ before sharing. Stopping/cancelling cannot undo completed actions.
 **The rest**
 - **First-run guide and Setup**: the guide walks a new user through the microphone, permissions, a speech model and an optional AI assistant. **Settings → Setup** shows the same items afterwards, with Spotify under **Extras**.
 - **Recording duration**: Voice & speech → Dictation → *Maximum recording time* accepts 1–60 minutes (default 5). It applies to the next ⌘⇧D or ⌘⇧A recording; the floating panel shows elapsed audio time and the active limit. Capture stops and transcribes automatically at that limit, preserving the beginning and end. The bundled English punctuation model can format long prose.
-- **On-demand local helper (default: Automatic)**: the bundled native helper shares the command model with developer tools on this Mac. Jarvis itself does not need it. It idles out after 2 minutes. Learned intent inference runs inside Jarvis without starting a helper. Settings → General → Local services → Local helper → *When to run* offers Automatic / Always running / Off; Off also disables learned parsing. Python is used only by development/training tools. See [native runtime migration and benchmarks](native-runtime-migration.md).
+- **On-demand local helper (default: Automatic)**: the bundled native helper shares the command model with developer tools on this Mac. Jarvis itself does not need it. It idles out after 2 minutes. Learned intent inference runs inside Jarvis without starting a helper. Settings → General → History & services → Local helper → *When to run* offers Automatic / Always running / Off; Off also disables learned parsing. Python is used only by development/training tools. See [native runtime migration and benchmarks](native-runtime-migration.md).
 - **Insights**: local stats on dictation, commands and success rates.
-- **History**: usage totals and spoken requests are kept in one SQLite file, `~/Library/Application Support/Jarvis/jarvis.sqlite`. Turn off **Settings → General → Local services → Save what Jarvis hears** to stop saving spoken requests in the history and the logs. What was saved before stays. No database server is needed.
+- **History**: usage totals and spoken requests are kept in one SQLite file, `~/Library/Application Support/Jarvis/jarvis.sqlite`. Turn off **Settings → General → History & services → Save what Jarvis hears** to stop saving spoken requests in the history and the logs. What was saved before stays. No database server is needed.
 - **Connections**: Spotify (native macOS controls).
 - **rail + panes shell**: Setup, Assistant, Voice, Routines, Connections, Insights, System, About.
 - **Start at login**: Settings → General → Open Jarvis at login — macOS opens Jarvis for you when you log in (Login Items via `SMAppService`; no helper app).
-- **Memory guard**: if the app's footprint ever exceeds the limit (Settings → General → Advanced & safeguards → Memory limit, default ~¼ of RAM), it writes the reason to `~/Library/Application Support/Jarvis/logs/memory.log` and terminates itself instead of dragging your Mac into swap.
+- **Memory guard**: if the app's footprint ever exceeds the limit (Settings → General → Advanced → Command safeguards → Memory limit, default ~¼ of RAM), it writes the reason to `~/Library/Application Support/Jarvis/logs/memory.log` and terminates itself instead of dragging your Mac into swap.
 - **Rust core (in progress)**: command understanding can route through the Rust pipeline (toggle in About), with shadow-parity logging. Safety, priority and instant information patterns share one Rust policy in both modes. Model HTTP requests use the same cancellable Swift client in both modes.
 
 ---
@@ -510,9 +510,9 @@ model, an optional AI assistant, and a few phrases to try. Only the microphone a
 the speech model are needed. You can skip it, quit midway, and open it again in
 **Settings → Setup**. If Jarvis was used on this Mac before, it stays closed.
 
-- **Speech model** — Fluid Speech Pro (25 languages, 801 MB). A download can be paused and resumed, and is checked before use.
+- **Speech model** — Parakeet v2 (English, 464 MB). A download can be paused and resumed, and is checked before use.
 - **AI assistant** — sign in through the program itself, then choose **Check again**.
-- **Extras** in Settings → Setup hold Spotify.
+- **Advanced** in Settings → Setup holds the local helper and Spotify.
 
 ### 1) Prerequisites (macOS)
 
@@ -526,7 +526,7 @@ brew install cmake ffmpeg portaudio rust
 
 ### 2) Local models
 
-Live commands use Apple’s on-device `SpeechAnalyzer`/`DictationTranscriber`; macOS installs the selected language when listening starts. Voice & Speech → Recognition selects the live language. Both shortcuts use Fluid Speech Pro. Partial downloads survive restarts and are used only after their size and SHA-256 checksum match.
+Live commands use Apple’s on-device `SpeechAnalyzer`/`DictationTranscriber`; macOS installs the selected language when listening starts. Voice & Speech → Recognition selects the live language. Both shortcuts use Parakeet v2. Partial downloads survive restarts and are used only after their size and SHA-256 checksum match.
 
 ### 3) Native runtime and development tools
 
@@ -667,6 +667,16 @@ Jarvis play lofi beats on spotify
 Jarvis set the volume to forty percent
 Jarvis dim the screen
 
+# T3 Code (no "T3 Code" needed while it is in front)
+Jarvis open the running thread in the project garden
+Jarvis open the thread about the login page
+Jarvis open the second thread in the garden project
+Jarvis new thread in the project garden
+Jarvis what threads are running
+Jarvis tell the login thread to add a test      (asks before sending)
+Jarvis stop the login thread
+Jarvis show the diff in T3 code
+
 # Questions
 Jarvis explain quantum computing
 ```
@@ -734,7 +744,7 @@ Jarvis data directory, with one rotated predecessor (about 4 MB total). These
 new events omit transcript text by default; older opt-in dictation diagnostics
 and existing command logs have their own content policies. Set
 `jarvis.diagnostics.includeText` only for intentional local debugging.
-Settings → General → Correct a command saves human-reviewed corrections locally without
+Settings → General → Advanced → Command safeguards → Correct a command saves human-reviewed corrections locally without
 starting training or automatically adding them to a dataset.
 
 `python3 scripts/evaluate_pipeline.py RECORDS.jsonl --output REPORT.json`

@@ -30,7 +30,7 @@ final class ScreenMemory {
             guard let last = known.last, Date().timeIntervalSince(last.at) < 120 else { return nil }
             return only(known.filter { $0.turn == last.turn }, app)
         }
-        guard let last = known.last(where: { Self.names(words, in: $0.request) }) else { return nil }
+        guard let last = known.last(where: { Self.names(words, in: $0.request, of: $0.item.label) }) else { return nil }
         return only(known.filter { $0.turn == last.turn }, app)
     }
 
@@ -58,6 +58,12 @@ final class ScreenMemory {
     nonisolated static func words(_ text: String) -> [String] {
         let filler: Set<String> = ["the", "a", "an", "my", "on", "to", "please", "this", "that"]
         return text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { !filler.contains($0) }
+    }
+
+    /// "The profile picture and then YouTube Studio" named two things, and one click was only one of them.
+    nonisolated static func names(_ wanted: [String], in request: String, of label: String) -> Bool {
+        let several = request.range(of: #"(?i)\b(and|then|after)\b|,"#, options: .regularExpression) != nil
+        return names(wanted, in: request) && (!several || Set(wanted).isSubset(of: words(label)))
     }
 
     /// Whether the earlier request spoke of the same thing in the same words.

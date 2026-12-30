@@ -672,6 +672,9 @@ fn numbered_tab(text: &str) -> Option<A> {
     on("key.press", &format!("cmd+{number}"))
 }
 
+/// Words that start another step, unlike the plain "and" inside a name.
+const NEXT_STEP: &str = r",?\s+(?:and then|and after that|then after that|after that|and also|then)\s+(?:also\s+)?|,?\s+and\s+(?=(?:click|tap|press|hit|type|scroll|choose|select)\s)";
+
 fn screen(raw: &str, text: &str) -> Option<A> {
     if let Some(action) = numbered_tab(text).or_else(|| entries(text)).or_else(|| links(text)).or_else(|| numbers(text)).or_else(|| closing_tabs(text)).or_else(|| closing_panel(text)).or_else(|| dictating(raw.trim())) { return Some(action); }
     if let Some(action) = typing_into(raw.trim()).or_else(|| clearing(text)) { return Some(action); }
@@ -700,12 +703,15 @@ fn screen(raw: &str, text: &str) -> Option<A> {
     if has(&format!(r"(?i)^(?:click|tap|press)(?: on)? (?:that|this|it|here|there)(?: (?:{CONTROLS}))?(?: (?:over )?(?:there|here))?$|^click$"), text) {
         return command("ui.click_pointer");
     }
+    // A second step is never part of a button's name. "Save and Close" is one.
+    if has(&format!(r"(?i){NEXT_STEP}"), text) { return None; }
     let noun = format!(r"(?: ({CONTROLS}))");
     if let Some(g) = captures(&format!(r"^(?:click|tap)(?: on)? (?:the )?(.{{1,80}}?){noun}?$"), text)
         .or_else(|| captures(&format!(r"^(?:press|hit|push|select|choose|check|uncheck)(?: on)? (?:the )?(.{{1,80}}?){noun}$"), text)) {
         return full("ui.click", &g[0], &g[1].to_lowercase(), 0);
     }
-    if let Some(g) = captures(&format!(r"^(?:point (?:to|at|out)|highlight|circle|show me where) (?:the )?(.{{1,80}}?){noun}?(?: is)?$"), text)
+    if let Some(g) = captures(&format!(r"^(?:point (?:to|at|out)|point me (?:to|at)|highlight|circle|show me where) (?:the )?(.{{1,80}}?){noun}?(?: is)?(?: (?:to|for) me)?$"), text)
+        .or_else(|| captures(&format!(r"^point (?:the )?(?!to |at |out |me )(.{{1,80}}?){noun}?(?: (?:out|out (?:to|for) me|to me|for me))$"), text))
         .or_else(|| captures(&format!(r"^(?:where is|where's) (?:the )?(.{{1,80}}?){noun}$"), text)) {
         return full("ui.point", &g[0], &g[1].to_lowercase(), 0);
     }
@@ -1013,6 +1019,7 @@ pub fn parse(raw: &str) -> Option<A> {
     let raw = &replace(r"(?i)^((?:can|could|would) you )?(\w+) (?:can|could|would) you (?:please )?\2\b", raw.trim(), "$2");
     let text = replace(r"(?i)\s+(?:for me|right now|now)$", &clean_search(raw), "");
     if text.is_empty() || text.len() > 600 { return None; }
+    if let Some(action) = crate::t3code::parse(raw, false) { return Some(action); }
     if let Some(command) = crate::app_commands::parse(raw) { return Some(A::App { command }); }
     if let Some(action) = chats(&text) { return Some(action); }
     if let Some(action) = dragging(&text) { return Some(action); }
@@ -1057,7 +1064,10 @@ pub fn plan(raw: &str) -> Option<Vec<A>> {
     if let Some(g) = captures(r"^(move|put|snap|tile|dock) (.+? (?:to|on) the (?:left|right|top|bottom)) and ([\w .'&+-]{1,40}? (?:to|on) the (?:left|right|top|bottom))$", &text) {
         if !has(r"(?i)^(?:move|put|snap|tile|dock) ", &g[2]) { text = format!("{0} {1} and {0} {2}", g[0], g[1], g[2]); }
     }
-    let separator = crate::text_policy::rx(r"(?i),?\s+(?:and then|and also|and|then)\s+|,\s+");
+    // "Click Save and Close, then Quit": a plain "and" may belong to a button's name.
+    let clicks = has(r"(?i)^(?:please )?(?:click|tap)\b", &text) && has(&format!("(?i){NEXT_STEP}"), &text);
+    let separator = if clicks { crate::text_policy::rx(&format!("(?i){NEXT_STEP}")) }
+        else { crate::text_policy::rx(r"(?i),?\s+(?:and then|and also|and|then)\s+|,\s+") };
     let mut clauses: Vec<String> = vec![];
     let mut start = 0;
     for m in separator.find_iter(&text).flatten() {
@@ -1072,7 +1082,12 @@ pub fn plan(raw: &str) -> Option<Vec<A>> {
         && matches!(parse(&pair[1]), Some(A::Desktop { command }) if command.op.starts_with("edit.") && !pair[1].trim().contains(' '))) { return None; }
     let mut actions: Vec<A> = vec![];
     for (index, clause) in clauses.iter().enumerate() {
+        // "Click the profile picture and then YouTube Studio" clicks both.
+        let bare = clicks && index > 0 && clause.split_whitespace().count() <= 6
+            && !crate::planner::ACTION_VERBS.contains(&clause.split(' ').next().unwrap_or("").to_lowercase().as_str())
+            && matches!(actions.last(), Some(A::Desktop { command }) if command.op == "ui.click");
         let known = parse(clause)
+            .or_else(|| bare.then(|| parse(&format!("click on {clause}"))).flatten())
             .or_else(|| crate::command_policy::native_single(clause))
             .or_else(|| crate::workspace::parse(clause).map(|command| A::Workspace { command }))
             .map(|action| vec![action])
@@ -1120,6 +1135,15 @@ pub fn match_screen_controls(spoken: String, noun: String, controls: Vec<ScreenC
         let own: Vec<u32> = fields.iter().filter(|f| !f.1).map(|f| f.0).collect();
         if !own.is_empty() { return own; }
         if !fields.is_empty() { return fields.iter().map(|f| f.0).collect(); }
+    }
+    // The round picture at the top of a site has another name on each one.
+    if has(r"^(?:my |your )?(?:(?:profile|account|user) (?:picture|photo|pic|image|icon|menu|avatar)|profile|avatar)$", &joined)
+        && !controls.iter().any(|c| words(&c.label).join(" ") == joined) {
+        for name in [r"(?i)^(?:account|profile|user|avatar)(?: (?:menu|picture|photo|image|icon|button))?$", r"(?i)^(?:open |view |your |my )+(?:user |account |profile |navigation )+(?:menu|picture)?$",
+                     r"(?i)^google account\b", r"(?i)^(?:avatar image|your profile|my profile|my account)$"] {
+            let own: Vec<u32> = controls.iter().enumerate().filter(|(_, c)| c.role != "AXStaticText" && has(name, c.label.trim())).map(|(i, _)| i as u32).collect();
+            if !own.is_empty() { return own; }
+        }
     }
     let role_fits = |role: &str| match noun.as_str() {
         "button" | "icon" => role.contains("Button"),
@@ -1207,6 +1231,28 @@ mod tests {
     }
 
     #[test]
+    fn chained_clicks_are_separate_steps() {
+        let steps = |text: &str| plan(text).unwrap_or_default().iter().map(|a| match a {
+            A::Desktop { command } => format!("{}:{}", command.op, command.target), other => format!("{other:?}"),
+        }).collect::<Vec<_>>();
+        for text in ["click on the profile picture and then YouTube studio", "click on the profile picture after that click on YouTube studio", "click the profile picture and click YouTube studio"] {
+            assert_eq!(steps(text), ["ui.click:profile picture", "ui.click:YouTube studio"], "{text}");
+        }
+        assert_eq!(steps("click on File and Edit"), ["ui.click:File and Edit"]);
+        assert_eq!(steps("click on the search bar and then type hello world"), ["ui.click:search bar", "type.text:hello world"]);
+    }
+
+    #[test]
+    fn the_profile_picture_has_other_names() {
+        let find = |spoken: &str, labels: &[&str]| match_screen_controls(spoken.into(), String::new(),
+            labels.iter().map(|l| ScreenControl { label: l.to_string(), role: "AXButton".into() }).collect());
+        assert_eq!(find("profile picture", &["Create", "Account menu", "Home"]), [1]);
+        assert_eq!(find("profile picture", &["Account menu", "Profile picture"]), [1]);
+        assert_eq!(find("profile", &["Google Account: Sam", "Apps"]), [0]);
+        assert!(find("profile picture", &["Accounting", "Home"]).is_empty());
+    }
+
+    #[test]
     fn watches_only_known_conditions() {
         for (words, kind, target) in [
             ("the download is done", "download", ""), ("the download finishes", "download", ""),
@@ -1270,6 +1316,7 @@ mod tests {
             ("what is my ip address", "info.ip"), ("press enter", "key.press:return"), ("press command shift t", "key.press:cmd+shift+t"),
             ("type hello world", "type.text:hello world"), ("Type Hello, World!", "type.text:Hello, World!"), ("click the send button", "ui.click:send"),
             ("click that button over there", "ui.click_pointer"), ("press the save button", "ui.click:save"), ("point to the search field", "ui.point:search"),
+            ("point Android Studio to me", "ui.point:Android Studio"), ("point out Android Studio for me", "ui.point:Android Studio"), ("click on save as", "ui.click:save as"),
             ("rename this file to Final Draft", "file.rename:Final Draft"), ("turn on skydive mode", "agent.on"), ("assistant mode", "agent.on"), ("exit assistant mode", "agent.off"), ("turn on live control", "control.on"),
             ("start a new conversation", "agent.reset"), ("clear the marks", "mark.clear"), ("remove your drawings from the screen", "mark.clear"),
             ("use Claude Code", "agent.use:Claude Code"), ("switch the assistant to open code", "agent.use:open code"), ("use antigravity instead", "agent.use:antigravity"),

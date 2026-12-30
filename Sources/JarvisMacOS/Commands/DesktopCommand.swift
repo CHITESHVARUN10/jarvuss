@@ -32,6 +32,10 @@ enum DesktopOp: String, CaseIterable {
     case mediaSeek = "media.seek", mediaSpeed = "media.speed", mediaPlay = "media.play", mediaPause = "media.pause"
     case mediaMute = "media.mute", mediaUnmute = "media.unmute", mediaRestart = "media.restart", skipAd = "media.skip_ad"
     case mediaNext = "media.next", mediaPrevious = "media.previous", mediaFullscreen = "media.fullscreen", captions = "media.captions"
+    case threadOpen = "thread.open", threadNew = "thread.new", threadNext = "thread.next", threadPrevious = "thread.previous", threadList = "thread.list"
+    case threadSearch = "thread.search", threadWrite = "thread.write", threadStop = "thread.stop", threadSettle = "thread.settle"
+    case threadSnooze = "thread.snooze", threadPin = "thread.pin", t3Key = "t3.key"
+    case agentOpen = "t3.agent", agentList = "t3.agents", agentStop = "t3.agent_stop", t3Press = "t3.press", t3Copy = "t3.copy", t3Find = "t3.find"
     case openChat = "chat.open", searchChats = "chat.search"
     case scrollTop = "scroll.top", scrollBottom = "scroll.bottom", pageDown = "scroll.page_down", pageUp = "scroll.page_up"
     case copy = "edit.copy", cut = "edit.cut", paste = "edit.paste", undo = "edit.undo", redo = "edit.redo"
@@ -44,6 +48,9 @@ enum DesktopOp: String, CaseIterable {
     case createFile = "file.create", createFolder = "folder.create", rename = "file.rename"
     case controlOn = "control.on", controlOff = "control.off", useAgent = "agent.use", clearMarks = "mark.clear", newConversation = "agent.reset"
     case assistantOn = "agent.on", assistantOff = "agent.off", assistantPause = "agent.pause"
+
+    /// Handled by T3 Code's own controls.
+    var isThread: Bool { rawValue.hasPrefix("thread.") || rawValue.hasPrefix("t3.") }
 
     /// The keys apps already use for this action.
     var shortcut: String? {
@@ -176,6 +183,24 @@ enum DesktopOp: String, CaseIterable {
         case .mediaPrevious: "Previous video"
         case .mediaFullscreen: "Make the video full screen"
         case .captions: "Switch captions"
+        case .threadOpen: "Open the thread"
+        case .threadNew: "Start a new thread"
+        case .threadNext: "Go to the next thread"
+        case .threadPrevious: "Go to the previous thread"
+        case .threadList: "List the threads"
+        case .threadSearch: "Search threads for"
+        case .threadWrite: "Write to the thread"
+        case .threadStop: "Stop the thread"
+        case .threadSettle: "Settle the thread"
+        case .threadSnooze: "Snooze the thread"
+        case .threadPin: "Pin the thread"
+        case .t3Key: "Use T3 Code"
+        case .agentOpen: "Open the sub-agent"
+        case .agentList: "List the sub-agents"
+        case .agentStop: "Stop the sub-agent"
+        case .t3Press: "Press"
+        case .t3Copy: "Copy the last answer"
+        case .t3Find: "Find in the thread"
         case .openChat: "Open the chat with"
         case .searchChats: "Search chats for"
         case .scrollTop: "Scroll to the top"
@@ -234,6 +259,10 @@ struct DesktopCommand: Equatable, CustomStringConvertible {
             return "\(op == .openItems ? "Open" : value == 2 ? "Unselect" : "Select") \(items.joined(separator: ", "))"
         }
         if op == .moveCursor { return value > 0 ? "Move the cursor \(target)" : "Move the cursor to the \(target)\(place == "window" ? " of the window" : "")" }
+        if op.isThread {
+            let name = target.hasPrefix("#") ? "that is \(target.dropFirst() == "running" ? "running" : "waiting")" : target.isEmpty || op == .t3Key ? "" : "‘\(target)’"
+            return [op.title, name, value > 0 && op == .threadOpen ? "number \(value)" : "", place.isEmpty ? "" : "in ‘\(place)’"].filter { !$0.isEmpty }.joined(separator: " ")
+        }
         if op == .openLink { return "Open \(target.isEmpty || target == "this" ? "the link" : "the link ‘\(target)’")\(place.isEmpty ? "" : " in \(place)")" }
         if op == .openEntry, target.isEmpty { return "Click number \(value)" }
         if op == .openEntry { return "Open \(target) \(value < 0 ? "at the end" : "\(value)")" }

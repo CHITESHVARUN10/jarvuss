@@ -1327,9 +1327,14 @@ final class AppState: ObservableObject {
     /// The parts of a phrase meant for Jarvis. Talk before the wake word is
     /// ignored unless the wake word closes the phrase ("open Chrome, Jarvis").
     nonisolated static func commandsAddressedToJarvis(_ text: String, isActionable: (String) -> Bool) -> [String] {
-        let parts = text.replacingOccurrences(of: "(?i)\\bjarvis\\b", with: "|", options: .regularExpression)
-            .split(separator: "|", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+        var parts: [String] = []
+        for part in text.replacingOccurrences(of: "(?i)\\bjarvis\\b", with: "|", options: .regularExpression)
+            .split(separator: "|", omittingEmptySubsequences: false).map({ $0.trimmingCharacters(in: .whitespaces) }).enumerated().map({ $0.offset == 0 ? $0.element : String($0.element.drop { ",.!:; ".contains($0) }) }) {
+            // "Open the thread in Jarvis code" names a project. Only new words for Jarvis start again.
+            if let before = parts.last, mentionsJarvis(before, part, isActionable: isActionable) {
+                parts[parts.count - 1] = "\(before) Jarvis\(part.first.map { $0.isPunctuation } == true ? "" : " ")\(part)".trimmingCharacters(in: .whitespaces)
+            } else { parts.append(part) }
+        }
         // "Jarvis." splits into "." — punctuation is not a command.
         let spoken = parts.dropFirst().filter { $0.contains { $0.isLetter || $0.isNumber } }
         if !spoken.isEmpty { return Array(spoken) }
@@ -1338,7 +1343,17 @@ final class AppState: ObservableObject {
         return [before]
     }
 
-    private static let commandOpeners: Set<String> = [
+    /// Whether "Jarvis" between these words is only a name inside one request.
+    nonisolated private static func mentionsJarvis(_ before: String, _ after: String, isActionable: (String) -> Bool) -> Bool {
+        func asks(_ text: String) -> Bool { isActionable(text) || LiveEndpoint.words(text).first.map { commandOpeners.contains($0) || requestOpeners.contains($0) || questionOpeners.contains($0) } == true }
+        let earlier = LiveEndpoint.words(before), later = LiveEndpoint.words(after)
+        guard let last = earlier.last, earlier.count > 1, before.last?.isPunctuation != true else { return false }
+        if later.isEmpty { return ["project", "folder", "thread", "repo", "called", "named", "under"].contains(last) }
+        guard !["please", "now", "thanks", "okay", "ok"].contains(later[0]), !asks(after) else { return false }
+        return asks(before)
+    }
+
+    nonisolated static let commandOpeners: Set<String> = [
         "open", "close", "launch", "start", "quit", "play", "pause", "resume", "stop", "cancel", "skip", "next", "previous",
         "mute", "unmute", "set", "increase", "decrease", "raise", "lower", "turn", "volume", "brightness", "search", "find",
         "show", "create", "make", "take", "go", "run", "switch", "shuffle",
@@ -1355,14 +1370,15 @@ final class AppState: ObservableObject {
             || matchedAutomation(for: text) != nil
     }
 
-    private static let requestOpeners: Set<String> = [
+    nonisolated private static let requestOpeners: Set<String> = [
         "click", "tap", "press", "type", "write", "scroll", "select", "point", "circle", "draw", "highlight", "clear", "copy", "paste", "undo",
         "send", "reply", "draft", "email", "message", "call", "remind", "add", "book", "delete", "remove", "move", "rename", "save", "download",
         "minimize", "minimise", "maximize", "maximise", "put", "bring", "use", "read", "summarize", "summarise", "explain", "tell", "give",
+        "mention", "include", "insert", "replace", "keep", "let", "ask", "repeat", "rewrite", "correct", "add", "toggle", "settle", "snooze", "pin",
         "help", "check", "look", "list", "name", "count", "describe", "watch", "erase", "wipe", "rub", "sketch", "paint", "zoom", "drag", "tick", "enter", "hide",
         "arrange", "sort", "filter", "order", "pick", "choose", "subscribe", "join", "answer", "outline", "mark", "underline", "locate", "expand", "collapse", "drop", "speak", "say", "test", "try", "translate", "compare", "change", "fix", "fill", "log", "refresh", "reload", "rewind", "continue", "again",
     ]
-    private static let questionOpeners: Set<String> = ["what", "what's", "whats", "where", "where's", "how", "who", "when", "why", "which",
+    nonisolated private static let questionOpeners: Set<String> = ["what", "what's", "whats", "where", "where's", "how", "who", "when", "why", "which",
                                                        "is", "are", "does", "do", "did", "i", "let's", "lets", "could", "would", "will"]
 
     /// In assistant mode, requests go beyond fixed commands. Still a filter,
@@ -1372,7 +1388,10 @@ final class AppState: ObservableObject {
         let words = all.first.map(fillers.contains) == true ? Array(all.drop(while: fillers.contains)) : all
         guard let first = words.first else { return false }
         if requestOpeners.contains(first) { return true }
+        if T3Code.command(text) != nil { return true }
         if first == "i" { return ["want", "need", "would", "like"].contains { words.dropFirst().prefix(2).contains($0) } }
+        // "If you see my screen, there are three tables … I want the whole last line." Nobody in the room says that to someone else.
+        if words.count >= 6, words.joined(separator: " ").range(of: #"\b(?:(?:my|the|this) screen|if you (?:see|look|check) (?:at |in |on )?(?:my|the|it|this|that|here)|as you (?:can )?see|i (?:just |also |really )?(?:want|wanted|need|would like)(?: you)? (?:to|you|all|the|those|them|that|this|it))\b"#, options: .regularExpression) != nil { return true }
         // "At the top right, can you click on my picture."
         let asks = zip(words, words.dropFirst()).contains { ["can", "could", "would", "will"].contains($0) && $1 == "you" }
         if asks, words.count >= 4 { return true }

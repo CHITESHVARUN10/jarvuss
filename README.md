@@ -61,7 +61,7 @@ it helps macOS remember Accessibility access.
 1. In the welcome guide, choose whether to **Save what Jarvis hears**.
 2. Select **Allow microphone** and approve the macOS prompt. On **Mac
    controls**, choose **Continue**. Both permissions are optional for this test.
-3. Download **Fluid Speech Pro** (25 languages, 801 MB) and wait for
+3. Download **Parakeet v2** (English, 464 MB) and wait for
    **Installed**.
 4. On **AI assistant**, choose **Continue** without connecting an account.
 5. On **Try it**, press **⇧⌘A**, say **“What time is it?”**, then press
@@ -89,8 +89,8 @@ folder access to find or save files, or Bluetooth access to turn it on or off.
 
 ## Speech and hands-free use
 
-Both shortcuts use Fluid Speech Pro, which runs on your Mac. It transcribes 25
-languages, but the built-in commands are in English.
+Both shortcuts use Parakeet v2, which understands English and runs on your Mac’s
+Neural Engine.
 
 For hands-free commands, turn on **Live listening** and say **“Jarvis, open
 Safari”**. Say **“Jarvis, stop listening”** to turn it off. Live listening
@@ -100,7 +100,7 @@ under **Voice & Speech → Recognition**.
 ## Assistant mode and privacy
 
 **On your Mac.** Jarvis always keeps usage totals. Turn off **Save what Jarvis
-hears** in the guide or under **Settings → General → Local services → History**
+hears** in the guide or under **Settings → General → History & services → History**
 to keep new spoken requests out of history and the command and intent logs
 on disk. Jarvis separately keeps the latest dictation
 under **Voice & Speech → Dictation → Last dictation**. Review diagnostics
@@ -134,7 +134,7 @@ front** in Assistant behavior skips that prompt.
 ```mermaid
 flowchart TD
     App["Swift app"] --> Speech["Rust speech core"]
-    Speech --> Models["Local speech model via C++"]
+    Speech --> Models["Local speech model on the Neural Engine"]
     App --> Commands["Rust command core"]
     Commands --> Intent["Local intent model"]
     App -.-> Assistant["Optional assistant provider"]
@@ -142,7 +142,7 @@ flowchart TD
 
 Swift handles the interface, permissions, and macOS actions. For shortcut
 recordings, the [Rust speech core](stt-core/src/alternative.rs) captures audio
-and uses a small [C++ helper](scripts/speech-runtime/recognize.cpp) to transcribe it.
+and uses a small [Swift helper](scripts/speech-runtime/recognize.swift) to transcribe it.
 
 The [command planner](Sources/JarvisMacOS/Commands/ActionPlanner.swift) tries
 [Rust rules](rust-core/src/planner.rs) first. If none match, it uses the
@@ -173,7 +173,7 @@ zsh scripts/test_stt.zsh
 Python 3.11+ is used for builds, training tools, and tests. The app never
 runs Python.
 
-For command changes, go to **Settings → About → Command testing → Open full
+For command changes, go to **Settings → About → Advanced → Command testing → Open full
 runner**. Use **Plan only** to inspect a command. **Execute** performs real
 actions on your Mac.
 
@@ -186,4 +186,5 @@ actions on your Mac.
 ## License
 
 [Apache License 2.0](LICENSE). The speech, punctuation and command models and the
-bundled libraries keep their own licenses.
+bundled libraries keep their own licenses. Parakeet TDT 0.6B v2 (NVIDIA,
+converted to Core ML by FluidInference) is used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

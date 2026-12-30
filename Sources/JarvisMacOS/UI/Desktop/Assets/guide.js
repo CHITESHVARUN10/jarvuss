@@ -5,10 +5,10 @@ function setupGuide({act, copyText, nativeButton, speechModelButton, setupAction
   const root = $('#guide'), body = $('#guideBody'), status = $('#guideStatus');
   const next = $('[data-move=next]'), back = $('[data-move=back]'), skip = $('[data-move=skip]');
   const screens = {
-    welcome: ['Welcome', 'Meet Jarvis', 'Use your voice to open apps, find files and dictate text. You only need a microphone and the speech model.'],
+    welcome: ['Welcome', 'Meet Jarvis', 'Use your voice to open apps, find files and dictate text. You only need a microphone and one speech model.'],
     microphone: ['Microphone', 'Let Jarvis hear you', 'Choose Allow when macOS asks. Your microphone stays off until you start recording or turn on listening.'],
     access: ['Mac controls', 'Choose what Jarvis can do', 'Both permissions are optional. Turn on Jarvis in System Settings for each feature you want.'],
-    model: ['Speech model', 'Download the speech model', 'Jarvis uses it for commands and dictation. It works offline once downloaded.'],
+    model: ['Speech model', 'Choose a speech model', 'Download one model for commands and dictation. Both work offline. You can switch later in Voice & Speech.'],
     assistant: ['AI assistant', 'Choose an AI assistant', 'Optional. Sign in through the program you use on this Mac.'],
     practice: ['Try it', 'Try a voice command', 'Press Shift–Command–A, say one of these phrases, then press the same keys again. Or use the button below.'],
     done: ['Finish', 'Your voice shortcuts are ready', 'Use these shortcuts from any app. Press once to start and again to finish.']
@@ -29,7 +29,7 @@ function setupGuide({act, copyText, nativeButton, speechModelButton, setupAction
   function models({setup, preferences}) {
     return setup.speechModels.map(m => {
       const selected = m.installed && preferences.shortcutEngine === m.id;
-      const action = selected ? ready('Installed') : speechModelButton(m, true);
+      const action = selected ? ready('Selected') : speechModelButton(m, true);
       const progress = !m.installed && (m.received || m.busy) ? `<progress data-model-progress="${esc(m.id)}" max="${m.bytes}" aria-label="${esc(m.name)} download"></progress><small></small>` : '';
       const message = m.available ? (m.busy && m.status.endsWith('%') ? '' : m.status) : 'Rebuild with scripts/setup.zsh to restore the speech tools.';
       return `<div class="line"><div><b>${esc(m.name)}</b><small>${esc(m.detail)}</small>${progress}

@@ -8,7 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const CHUNK: usize = 20 * 16_000;
+/// With the overlap this fills the 15-second window of the models.
+pub(crate) const CHUNK: usize = 14 * 16_000;
 pub(crate) const OVERLAP: usize = 16_000;
 
 #[derive(Clone)]
@@ -116,6 +117,6 @@ mod tests {
             chunks += 1;
         }
         assert_eq!(cursor, total);
-        assert_eq!(chunks, 16);
+        assert_eq!(chunks, 22);
     }
 }

@@ -93,7 +93,7 @@ final class ControlTools {
             self.pid = pid
             self.scale = scale
             var side = "", entry = 0
-            return elements.prefix(160).map { item in
+            return elements.map { item in
                 let id = next
                 let here = scale.map { Self.side(item, in: $0.frame) } ?? ""
                 let heading = here == side ? "" : "\(here):\n"
@@ -147,6 +147,14 @@ final class ControlTools {
     /// A screenshot replaces the clipboard, so only the user can ask for one.
     var asksForScreenshot = false
     static func asksToPaste(_ text: String) -> Bool { text.range(of: #"(?i)\b(paste|pasted|clipboard)\b|\bcopied\b"#, options: .regularExpression) != nil }
+    /// The words of the request, without those that every request has.
+    var wanted: Set<String> = []
+    static func wanted(_ request: String) -> Set<String> {
+        let common: Set<String> = ["click", "and", "then", "after", "in", "of", "at", "it", "open", "go", "me", "for", "is", "button", "point", "show", "where", "with", "i", "you", "can", "tap", "press"]
+        return Set(ScreenMemory.words(request.components(separatedBy: "\n")[0])).subtracting(common)
+    }
+    /// Every control of the app when it was last read, to tell what is new.
+    private var lastSeen: (pid: pid_t, items: Set<CFHashCode>)?
     /// Where the caret was in the last list, until a step of the assistant moves it.
     private var listedFocus: AXUIElement?
     private var turn: Turn?
@@ -176,11 +184,26 @@ final class ControlTools {
         text.range(of: #"(?i)password|passcode|passphrase|api[ _-]?key|private[ _-]?key|access[ _-]?token|secret[ _-]?key|one[ -]?time[ -]?(code|password)|verification code|\botp\b|bearer\s+|\b(sk-|gh[pousr]_|github_pat_|xox[baprs]-)\S{8,}|[A-Za-z0-9_+/=-]{32,}"#, options: .regularExpression) != nil
     }
 
+    /// A long page fills the list before its open menu is reached. Whatever just appeared,
+    /// or what the user named, comes first. The rest keeps the order of the page.
+    nonisolated static func chosen(_ all: [ScreenElement], wanted: Set<String>, before: Set<CFHashCode>?, limit: Int = 160) -> [ScreenElement] {
+        let bar = all.filter { $0.role == "AXMenuBarItem" }, page = all.filter { $0.role != "AXMenuBarItem" }
+        guard page.count > limit else { return all }
+        let ranks = page.enumerated().map { index, item -> (rank: Int, index: Int) in
+            let named = !wanted.isDisjoint(with: ScreenMemory.words(item.label))
+            return (before?.contains(CFHash(item.element)) == false ? 0 : named ? 1 : 2, index)
+        }
+        let kept = ranks.sorted { ($0.rank, $0.index) < ($1.rank, $1.index) }.prefix(limit).map(\.index).sorted()
+        return kept.map { page[$0] } + bar
+    }
+
     /// What is on screen, or nil when Jarvis must not read it.
     func readScreen() async -> String? {
         guard let turn, ready(turn), AXIsProcessTrusted(), let app = FrontApp.shared.target, usable(app) else { return nil }
         AX.wake(app.processIdentifier)
-        var elements = await Self.controls(app.processIdentifier, limit: 160)
+        let all = await Self.controls(app.processIdentifier, limit: 600)
+        var elements = Self.chosen(all, wanted: wanted, before: lastSeen?.pid == app.processIdentifier ? lastSeen?.items : nil)
+        lastSeen = (app.processIdentifier, Set(all.map { CFHash($0.element) }))
         guard ready(turn), FrontApp.shared.target == app, !DesktopController.passwordFieldFocused(app) else { return nil }
         let scale = Self.window(app).map { WindowScale(frame: $0) }
         // The box being typed in matters most, even when the app gives it no name.
@@ -298,7 +321,7 @@ final class ControlTools {
         guard let turn, ready(turn), AXIsProcessTrusted(), let app = FrontApp.shared.target, usable(app) else { return nil }
         guard await maySee(turn, app, name, recipient) else { return nil }
         AX.wake(app.processIdentifier)
-        let elements = await ScreenReader.elements(pid: app.processIdentifier, skipsFields: true)
+        let elements = await ScreenReader.elements(pid: app.processIdentifier, skipsFields: true, longText: true)
         guard ready(turn), FrontApp.shared.target == app, !DesktopController.passwordFieldFocused(app) else { return nil }
         return Self.lines(elements, app: app.localizedName ?? "unknown", scale: Self.window(app).map { WindowScale(frame: $0) })
     }
@@ -389,6 +412,13 @@ final class ControlTools {
             var frame: CGRect?, owner: ScreenElement?
             // A few words inside a longer text get their own place.
             if [.highlight, .underline].contains(shape), !step.target.hasPrefix("#") { if let place = await ScreenReader.place(of: step.target, pid: app.processIdentifier) { (frame, owner) = (place.frame, place.item) } }
+            // A place seen in the picture, with the thing that lies there if the app tells.
+            if let units = step.point {
+                guard screen.pid == app.processIdentifier, let scale = screen.scale, Self.window(app) == scale.frame, let point = scale.screen(units) else { return Self.stale }
+                let hit = await ScreenReader.hit(AXUIElementCreateApplication(app.processIdentifier), at: point)
+                let box = hit.flatMap(AX.frame).flatMap { $0.width > 8 && $0.height > 8 && $0.width * $0.height < scale.frame.width * scale.frame.height * 0.06 ? $0 : nil }
+                frame = box ?? CGRect(x: point.x - 30, y: point.y - 30, width: 60, height: 60)
+            }
             if frame == nil {
                 let found = await find(step.target, app, turn, all: true)
                 guard found.count == 1, let item = found.first else { return missing(step.target, found.count) }
@@ -447,6 +477,9 @@ final class ControlTools {
             return Self.clicked(await check.changed()).success ? ToolReply("Typed.") : .refused("Calculator did not take the keys.")
         case .type:
             guard step.target.utf8.count <= 4096, step.target.rangeOfCharacter(from: .controlCharacters) == nil else { return Self.invalid }
+            if ready(turn), !DesktopController.isTerminal(app), !Self.sensitive(step.target), !Self.showsSecret(step.target), let typed = await ScreenReader.typeInPicker(step.target, app) {
+                return typed ? ToolReply("Typed.") : .refused("The search field did not take the text.")
+            }
             // Focus often arrives a moment after the click or shortcut before it.
             guard let field = await settled(turn, { Self.focus(app).flatMap { ScreenReader.isField($0) ? $0 : nil } }),
                   Self.safe(field), !DesktopController.passwordFieldFocused(app), FrontApp.shared.hasKeys(app), ready(turn)
@@ -459,6 +492,7 @@ final class ControlTools {
             guard Self.allowedKey(combo) else { return Self.invalid }
             guard let field = await settled(turn, { Self.focus(app) }), Self.safe(field) else { return .refused("Nothing is focused.") }
             guard isListed(field) else { return Self.movedOn }
+            if combo == "escape", T3Code.isT3(app), !ScreenReader.isInMenu(field) { return .refused("Escape would stop the running thread, because no menu is open.") }
             if combo == "cmd+v", !ScreenReader.isField(field) { return .refused("No text box is focused. Click one first.") }
             let copied = NSPasteboard.general.changeCount
             if combo == "cmd+v", Self.isPrivate(.general) || !asksToPaste {
@@ -572,7 +606,7 @@ final class ControlTools {
         case .systemInfo, .volumeControl, .displayControl, .openSettings: break
         // Only steps that never need a confirmation of their own.
         case .app(let step) where step.op == "tabs.find": break
-        case .desktop(let step) where [.scrollStart, .scrollStop, .openLink, .selectItems, .openItems, .spotlight, .moveCursor].contains(step.op): break
+        case .desktop(let step) where [.scrollStart, .scrollStop, .openLink, .selectItems, .openItems, .spotlight, .moveCursor, .threadOpen, .threadNew, .threadNext, .threadPrevious, .threadSearch, .threadList, .t3Key, .agentOpen, .agentList, .t3Press, .t3Copy, .t3Find].contains(step.op): break
         case .desktop(let step) where ["tab.", "nav.", "view."].contains(where: step.op.rawValue.hasPrefix) && FrontApp.shared.target.map(DesktopController.isTerminal) == true:
             return .refused("Jarvis does not work in terminal apps.")
         case .desktop(let step) where ["window.", "tab.", "nav.", "media.", "chat.", "info.", "view."].contains(where: step.op.rawValue.hasPrefix) || step.op == .closePanel || [.screenshot, .screenshotWindow].contains(step.op) && asksForScreenshot: break

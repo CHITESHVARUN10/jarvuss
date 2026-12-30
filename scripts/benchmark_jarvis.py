@@ -110,12 +110,12 @@ def speech():
                 subprocess.run(['afconvert', '-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1', place / f'{name}.aiff', place / f'{name}.wav'], check=True)
                 if room == 'noisy':
                     add_room(place / f'{name}.wav')
-            for model in ['fluid']:
+            for model in ['parakeet']:
                 row = run(argparse.Namespace(worker=worker, app=APP, whisper='', fixtures=place), model)
                 rows.append(dict(voice=voice, room=room, **row))
                 print(voice, room, model, 'done', flush=True)
     summary = {}
-    for model, room in [(m, r) for m in ['fluid'] for r in ['silent', 'noisy']]:
+    for model, room in [(m, r) for m in ['parakeet'] for r in ['silent', 'noisy']]:
         for clip in ['short', 'long']:
             runs = [r['results'][clip] for r in rows if r['model'] == model and r['room'] == room]
             summary[f'{model}_{clip}' + ('_noisy' if room == 'noisy' else '')] = {key: spread([r[key] for r in runs], 3) for key in ['audio_s', 'first_partial_ms', 'stop_ms', 'wer', 'peak_mib', 'idle_mib', 'mean_cpu_percent']}

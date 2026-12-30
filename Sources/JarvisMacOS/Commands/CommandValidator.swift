@@ -88,19 +88,11 @@ enum CommandValidator {
             return nil
         }
 
-        // 5. Strip residual "jarvis" tokens (post-split segments may still have fragments).
-        // Strip rather than reject — implements "split THEN validate" requirement.
-        if cleaned.lowercased().range(of: "\\bjarvis\\b", options: .regularExpression) != nil {
-            cleaned = cleaned
-                .replacingOccurrences(of: "(?i)\\bjarvis\\b", with: " ",
-                                       options: [.regularExpression, .caseInsensitive])
-                .replacingOccurrences(of: "\\s{2,}", with: " ", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            logWords("[Validator] Stripped residual wake word → '%@'", cleaned)
-            guard !cleaned.isEmpty else {
-                logWords("[Validator] Rejected: only wake word remaining")
-                return nil
-            }
+        // 5. Drop a name that opens the command. Further in, it belongs to a project or a thread.
+        cleaned = cleaned.replacingOccurrences(of: "^(?:(?:hey|hi)\\s+)?(?:jarvis\\b[\\s,.!:]*)+", with: "", options: [.regularExpression, .caseInsensitive])
+        guard !cleaned.isEmpty else {
+            logWords("[Validator] Rejected: only wake word remaining")
+            return nil
         }
 
         // 6. Reject commands that still end with a conjunction (incomplete multi-command)

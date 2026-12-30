@@ -1015,6 +1015,15 @@ fn dedupe_merge(prev_tail: Option<&str>, next: &str) -> String {
         }
     }
 
+    // The overlap may start inside a word: "everyone before the weekend" comes back as "one before the weekend".
+    for take in (3..=tail_words.len().min(next_words.len()).min(12)).rev() {
+        let suffix = &tail_norm[tail_norm.len() - take..];
+        let (cut, whole) = (&next_norm[0], &suffix[0]);
+        if cut.len() >= 2 && whole.len() > cut.len() && whole.ends_with(cut.as_str()) && next_norm[1..take] == suffix[1..] {
+            return next_words[take..].join(" ");
+        }
+    }
+
     // No overlap detected — keep both (duplication is safer than data loss).
     next.to_string()
 }
@@ -1099,6 +1108,13 @@ mod tests {
         assert_eq!(dedupe_merge(Some("We need milk."), "Milk and bread."), "and bread.");
         assert_eq!(dedupe_merge(Some("We need milk."), "So milk and bread."), "So milk and bread.");
         assert_eq!(dedupe_merge(Some("the one on the"), "The left side"), "The left side");
+    }
+
+    #[test]
+    fn an_overlap_that_starts_inside_a_word_is_written_once() {
+        assert_eq!(dedupe_merge(Some("the build with everyone before the weekend."), "one before the weekend. Thanks."), "Thanks.");
+        assert_eq!(dedupe_merge(Some("we asked everyone before"), "one before lunch"), "one before lunch");
+        assert_eq!(dedupe_merge(Some("we met before the weekend"), "one before the weekend"), "one before the weekend");
     }
 
     #[test]
@@ -1253,7 +1269,7 @@ fn chunker_thread(stop: mpsc::Receiver<()>, whisper_chunk: u64, whisper_overlap:
     } else { ceiling };
     if ceiling == 0 { return; }
 
-    // Fluid decodes fast enough to keep whole sentences together. Cutting at every breath cost it words.
+    // Parakeet decodes fast enough to keep whole sentences together. Cutting at every breath cost it words.
     let enough = if decoder.is_some() { 10 * rate } else { 28_800 };
     let mut cursor = 0;
     let mut detector = inference::speech_filter::ChunkBoundary::default();

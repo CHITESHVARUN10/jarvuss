@@ -107,6 +107,25 @@ Before that check, a faster-than-real-time replay of 78 LibriSpeech dev-clean re
 | Noisy | 683 → 40 ms | 2.33 → 2.23% |
 | Silent | 317 → 89 ms | 3.47 → 2.23% |
 
+### Parakeet v2, the only model now
+
+Jarvis later moved to Parakeet v2 on the Neural Engine and dropped Fluid Speech Pro. Both ran on the same 190 clips
+with the same helper. Processing time is per clip, and memory is the whole helper.
+
+| Model | Word errors | Word errors, noisy | Processing time | Memory |
+| --- | ---: | ---: | ---: | ---: |
+| Fluid Speech Pro, processor | 1.60% | 2.13% | 1.36 s | 1,090 MB |
+| Fluid Speech Pro, Neural Engine | 1.48% | 2.45% | 0.22 s | 650 MB |
+| Parakeet v2, Neural Engine | 1.50% | 2.18% | 0.24 s | 510 MB |
+
+The very first recording after installing takes longer, because macOS prepares the model once.
+
+## T3 Code
+
+`Tests/Bench/t3code.html` imitates T3 Code with made-up threads. Jarvis reads it through Accessibility, like the real app.
+All 46 direct phrases passed, with a median of 463 ms when every panel answers 400 ms late. They use no model.
+The phrases were also used while building this, so read the score as a regression check.
+
 ## Not measured
 
 Live listening's recognition delay, real microphones, battery use, and memory while assistant mode is running.
@@ -117,6 +136,7 @@ Live listening's recognition delay, real microphones, battery use, and memory wh
 scripts/benchmark_jarvis.py routes logs app speech --output logs/benchmark.json
 scripts/benchmark_live_memory.py --seconds 900 --output logs/live-memory.json
 source scripts/macos_toolchain.zsh
+JARVIS_BENCH_T3=1 swift test --build-system native --filter testPhrasesOnTheBench
 JARVIS_BENCH_ACTIONS=$PWD/logs/actions.json swift test --build-system native --filter testActionTimes
 ```
 

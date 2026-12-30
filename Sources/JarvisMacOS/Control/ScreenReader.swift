@@ -23,7 +23,7 @@ enum ScreenReader {
         "AXSlider", "AXIncrementor", "AXCell", "AXRow", "AXImage", "AXToolbarButton"]
 
     static func elements(pid: pid_t, limit: Int = 6000, budget: Duration = .milliseconds(1800),
-                         skipsFields: Bool = false) async -> [ScreenElement] {
+                         skipsFields: Bool = false, longText: Bool = false) async -> [ScreenElement] {
         await Task.detached(priority: .userInitiated) {
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, 0.6)
@@ -56,7 +56,7 @@ enum ScreenReader {
                 var label = own.compactMap { $0 }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? ""
                 if label.isEmpty, interactive.contains(role), !isField(role) { label = childText(children) }
                 label = label.filter { !$0.unicodeScalars.allSatisfy(\.properties.isDefaultIgnorableCodePoint) }
-                guard !label.isEmpty, label.count <= 200 else { continue }
+                guard !label.isEmpty, label.count <= (longText && role == "AXStaticText" ? 3000 : 200) else { continue }
                 if interactive.contains(role) || role == "AXStaticText" {
                     found.append(ScreenElement(element: element, label: label, role: role, frame: frame))
                 }
@@ -234,9 +234,55 @@ enum ScreenReader {
         return above(hit, item.element) || above(item.element, hit)
     }
 
+    /// Command menus say that the highlighted row has the focus, while keys go to the search field above it.
+    static func pickerField(_ focus: AXUIElement) -> AXUIElement? {
+        guard !isField(focus), AX.bool(focus, kAXSelectedAttribute) == true else { return nil }
+        var dialog: AXUIElement? = focus
+        for _ in 0..<10 {
+            guard let element = dialog else { return nil }
+            if AX.string(element, kAXSubroleAttribute)?.contains("Dialog") == true { break }
+            dialog = AX.element(element, kAXParentAttribute)
+        }
+        guard let dialog, AX.string(dialog, kAXSubroleAttribute)?.contains("Dialog") == true else { return nil }
+        var queue = [dialog], next = 0
+        let clock = ContinuousClock.now
+        while next < queue.count, next < 60, ContinuousClock.now - clock < .milliseconds(500) {
+            let element = queue[next]
+            next += 1
+            if AX.string(element, kAXRoleAttribute) == "AXComboBox" { return protected(element) ? nil : element }
+            queue += AX.value(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        }
+        return nil
+    }
+
+    /// Escape closes an open menu or dialog. Without one it may stop what the app is doing.
+    static func isInMenu(_ focus: AXUIElement) -> Bool {
+        var current: AXUIElement? = focus
+        for _ in 0..<25 {
+            guard let element = current else { return false }
+            if AX.string(element, kAXRoleAttribute) == "AXMenu" || AX.string(element, kAXSubroleAttribute)?.contains("Dialog") == true { return true }
+            current = AX.element(element, kAXParentAttribute)
+        }
+        return false
+    }
+
+    /// Types into the search field of an open command menu. Nil when none is open.
+    @MainActor static func typeInPicker(_ text: String, _ app: NSRunningApplication) async -> Bool? {
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.4)
+        guard let focus = AX.element(root, kAXFocusedUIElementAttribute), let field = pickerField(focus) else { return nil }
+        guard FrontApp.shared.hasKeys(app), !text.contains(where: \.isNewline), KeySender.write(text) else { return false }
+        for _ in 0..<15 {
+            try? await Task.sleep(for: .milliseconds(40))
+            if AX.string(field, kAXValueAttribute)?.contains(text) == true { return true }
+        }
+        return false
+    }
+
     /// Some search fields hand the caret to a smaller field inside them.
     static func isSame(_ focus: AXUIElement, as field: AXUIElement) -> Bool {
         if CFEqual(focus, field) { return true }
+        if let own = pickerField(focus) { return CFEqual(own, field) }
         guard isField(focus), let inner = AX.frame(focus), let outer = AX.frame(field) else { return false }
         return outer.insetBy(dx: -4, dy: -4).contains(inner)
     }

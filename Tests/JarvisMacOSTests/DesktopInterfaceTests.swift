@@ -15,16 +15,16 @@ final class DesktopInterfaceTests: XCTestCase {
 
         let speech = try await web.callAsyncJavaScript("""
             return {
-                shortcuts: [document.getElementById('shortcutModel').textContent],
+                shortcuts: Array.from(document.getElementById('shortcutModel').options, option => option.value),
                 catalog: Array.from(document.getElementById('speechModels').children, row => row.id)
             };
             """, arguments: [:], in: nil, contentWorld: .page) as? [String: [String]]
-        XCTAssertEqual(speech?["shortcuts"], ["Fluid Speech Pro"])
-        XCTAssertEqual(speech?["catalog"], ["speech-model-fluid"])
+        XCTAssertEqual(speech?["shortcuts"], ["parakeet"])
+        XCTAssertEqual(speech?["catalog"], ["speech-model-parakeet"])
 
         let badges = try await web.callAsyncJavaScript("""
             const {state} = await native('ready');
-            window.jarvisUI.state({...state, preferences: {...state.preferences, shortcutEngine: 'fluid', modelIdle: 0},
+            window.jarvisUI.state({...state, preferences: {...state.preferences, shortcutEngine: 'parakeet', modelIdle: 0},
                 assistant: {...state.assistant, live: true, liveEngine: 'apple'}});
             const input = document.querySelector('[data-pref="modelIdle"]');
             const result = {shortcut:document.querySelector('#engShortcut').textContent,
@@ -33,7 +33,7 @@ final class DesktopInterfaceTests: XCTestCase {
             window.jarvisUI.state(state);
             return result;
             """, arguments: [:], in: nil, contentWorld: .page) as? [String: String]
-        XCTAssertEqual(badges, ["shortcut": "Fluid Speech Pro", "live": "Live · Apple Speech",
+        XCTAssertEqual(badges, ["shortcut": "Parakeet v2", "live": "Live · Apple Speech",
                                "value": "0", "min": "0", "max": "1440", "label": "Speech model idle timeout in minutes",
                                "toggle": "true"])
 

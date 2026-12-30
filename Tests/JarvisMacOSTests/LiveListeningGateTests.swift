@@ -186,6 +186,18 @@ final class LiveListeningGateTests: XCTestCase {
         XCTAssertEqual(commands("I was talking about Jarvis"), [])
         XCTAssertEqual(commands("Jarvis."), [])
         XCTAssertEqual(commands("Open Jarvis"), [])
+        // The name inside a request belongs to it.
+        XCTAssertEqual(commands("Open the thread that is running in T3 code in Jarvis code"), ["Open the thread that is running in T3 code in Jarvis code"])
+        XCTAssertEqual(commands("Jarvis open the thread in Jarvis code"), ["open the thread in Jarvis code"])
+        XCTAssertEqual(commands("open the thread from the side bar Jarvis cool"), ["open the thread from the side bar Jarvis cool"])
+        XCTAssertEqual(commands("open the project Jarvis"), ["open the project Jarvis"])
+        XCTAssertEqual(commands("Jarvis, type please check it"), ["type please check it"])
+        // Cleaning keeps the name and the words of a message too.
+        for text in ["open the thread from the side bar Jarvis cool", "type please check the small screens in T3 code"] {
+            XCTAssertEqual(TranscriptSanitizer.cleanVoiceSegment(text), text)
+        }
+        XCTAssertEqual(commands("open Chrome Jarvis please"), ["please"])
+        XCTAssertEqual(commands("open the door Jarvis what time is it"), ["what time is it"])
     }
 
     func testMisheardWakeWordsBecomeJarvis() {
@@ -208,10 +220,12 @@ final class LiveListeningGateTests: XCTestCase {
     }
 
     @MainActor func testAssistantRequestsNeedNoWakeWordButTalkIsIgnored() {
-        for text in ["click continue", "where do I change the font", "can you summarize this page", "scroll down", "I want to write a new email", "minimise the window"] {
+        for text in ["click continue", "where do I change the font", "can you summarize this page", "scroll down", "I want to write a new email", "minimise the window",
+                     "mention all of them which it has mentioned in the response if you see at the top where it has mentioned 2GB each the whole line",
+                     "if you see my screen currently there is three tables in the first table the last row I want those all", "there are two of them I wanted to delete both"] {
             XCTAssertTrue(AppState.isRequest(text), text)
         }
-        for text in ["yeah", "she said it was fine", "I think so", "how come", "that was a good film", "um"] {
+        for text in ["yeah", "she said it was fine", "I think so", "how come", "that was a good film", "um", "it was raining the whole day and we stayed inside", "if you see her say hello"] {
             XCTAssertFalse(AppState.isRequest(text), text)
         }
     }

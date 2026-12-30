@@ -1,0 +1,126 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>{}</title>
+<!-- A stand-in for T3 Code with made-up threads. It has the layout, names, roles and habits of the real app:
+     Escape stops a running thread, lists are redrawn every second, menus keep the focus on their highlighted row,
+     and an open sub-agent adds a second message box. Everything that happens is written into the title, where the
+     bench reads it. Open it with #slow to make every panel and menu answer 400 ms late. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--card:#0b0b0c;--line:#ffffff14;--soft:#ffffff0f;--text:#f0f0f1;--dim:#a1a1a5;--faint:#77777c;--blue:#4c8dff;--red:#e5484d;--green:#30a46c}
+*{box-sizing:border-box}body{margin:0;height:100vh;display:flex;background:var(--bg);color:var(--text);font:14px/1.6 -apple-system,system-ui;overflow:hidden}
+button{background:none;border:0;color:inherit;font:inherit;text-align:left;border-radius:8px;padding:4px 8px}button:hover{background:var(--soft)}[hidden]{display:none!important}
+svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px;flex:none}
+input,textarea{background:none;border:0;outline:0;color:inherit;font:inherit;resize:none;width:100%}::placeholder{color:var(--faint)}
+nav{width:236px;border-right:1px solid var(--line);display:flex;flex-direction:column;flex:none}.top{display:flex;align-items:center;gap:4px;padding:8px 10px;color:var(--dim)}
+#list{flex:1;overflow:auto;padding:4px 6px}.p{display:flex;align-items:center;margin-top:12px}.p>button:first-child{flex:1;display:flex;gap:9px;align-items:center;font-weight:500}.p .add{opacity:.5}
+.mark{width:15px;height:15px;border-radius:4px;font:700 8px/15px ui-monospace,monospace;text-align:center}
+.t{display:flex;width:100%;gap:6px;padding:5px 8px 5px 32px;color:#d8d8da}.t>span:first-child{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.t[aria-current]{background:#ffffff1c;color:#fff}
+.t .when{color:var(--faint);font-size:12px}.t .when.on{color:var(--blue)}.t{position:relative}.t .act{opacity:0;font-size:12px;position:absolute;right:26px}.t .act:last-child{right:8px}.t:hover .act{opacity:1}.t:hover .when{opacity:0}.foot{display:flex;gap:4px;padding:8px;color:var(--dim)}
+main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}header{display:flex;align-items:center;gap:2px;padding:7px 12px;color:var(--dim)}header b{flex:1;color:var(--text);font-weight:500}
+#find{display:flex;gap:6px;position:absolute;right:16px;top:46px;z-index:3;background:#161618;border:1px solid var(--line);border-radius:10px;padding:5px 10px;width:300px}
+#log{flex:1;overflow:auto;padding:14px 24px}#log>*{max-width:740px;margin-inline:auto}.you{margin:0 0 22px auto!important;background:#1c1c1e;border-radius:16px;padding:10px 14px;width:fit-content;max-width:560px!important}
+.ran{color:var(--faint);font-size:13px;padding:2px 0}.meta{display:flex;color:var(--faint)}table{border-collapse:collapse;margin:4px 0 14px}th{font-weight:600}td,th{text-align:left;padding:6px 26px 6px 0;border-bottom:1px solid var(--line)}h4{margin:18px 0 2px;font-size:15px}
+.ask{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--card)}.solid{background:#ececee;color:#111}
+.composer{margin:0 24px 16px;border:1px solid #ffffff1f;border-radius:16px;background:var(--card);padding:12px 14px 9px}main .composer{width:calc(100% - 48px);max-width:740px;align-self:center}
+.composer .row{display:flex;align-items:center;gap:4px;color:var(--dim)}.composer .row i{flex:1}.go{width:32px;height:32px;border-radius:50%;background:#3b6ef5;color:#fff;text-align:center;padding:0}.go.stop{background:var(--red)}
+.panel{border-top:1px solid var(--line);padding:10px 24px;height:120px;font:12px/1.6 ui-monospace,monospace;color:var(--dim)}
+#details{width:276px;flex:none;align-self:flex-start;margin:12px;border:1px solid var(--line);border-radius:14px;background:var(--card);font-size:13px;padding:6px 0}#details section{border-bottom:1px solid var(--line);padding:6px 8px}#details section:last-child{border:0}
+.line{display:flex;align-items:center;gap:6px;width:100%}.line>button:first-child{flex:1;display:flex;gap:8px;align-items:center;min-width:0}.line>button:first-child span:nth-last-child(2){flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.line small{color:var(--faint)}.bar{display:flex;justify-content:space-between;color:var(--dim);padding:3px 8px}
+#right{width:380px;flex:none;border-left:1px solid var(--line);display:flex;flex-direction:column}#right .body{flex:1;overflow:auto;padding:12px 18px}#right .bar{padding:8px 10px;align-items:center;border-bottom:1px solid var(--line);color:var(--text)}
+#shade{position:fixed;inset:0;background:#0009;backdrop-filter:blur(3px);z-index:9}#dialog{position:fixed;left:calc(50% - 290px);top:22%;width:580px;background:#050505;border:1px solid #ffffff24;border-radius:16px;z-index:10}
+#dialog .top{padding:14px 16px}#dialog h5{margin:0;padding:4px 16px;color:var(--faint);font-weight:500}#options{max-height:330px;overflow:auto;padding:0 8px 8px}[role=option]{padding:7px 10px;border-radius:10px}[role=option] div{color:var(--faint);font-size:12px}[aria-selected=true]{background:var(--soft)}
+#dialog footer{border-top:1px solid var(--line);padding:9px 16px;color:var(--dim);font-size:13px}kbd{background:#ffffff17;border-radius:5px;padding:1px 6px;margin-right:4px;font:12px system-ui}
+#menu{position:fixed;background:#111;border:1px solid #ffffff24;border-radius:12px;padding:5px;z-index:8;right:420px;bottom:110px;min-width:230px}#menu [role]{padding:6px 10px;border-radius:8px}#menu [role]:focus{background:var(--soft);outline:0}
+</style>
+<nav aria-label="Threads"><div class="top"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><input role="combobox" aria-expanded="false" aria-label="Search threads" placeholder="Search" id="search"><button aria-label="Filter threads">≡</button><button aria-label="New thread" id="new">✎</button></div><div id="list"></div>
+<div class="foot"><button aria-label="Settings">⚙</button><button aria-label="Pull requests">⑃</button><button aria-label="Usage">▥</button></div></nav>
+<main><header><b id="name"></b><button aria-label="Toggle terminal drawer" data-key="terminal">▁</button><button aria-label="Toggle thread details panel" data-key="details">▤</button><button aria-label="Toggle right panel" data-key="right">◨</button></header>
+<div id="find" role="search" hidden><input type="text" aria-label="Find in thread" placeholder="Find in thread" id="query"><button aria-label="Close find" id="unfind">✕</button></div>
+<div id="log"></div><div id="terminal" class="panel" role="region" aria-label="Terminal" hidden>~/garden_app % <textarea aria-label="Terminal input" rows="1"></textarea></div><div id="diff" class="panel" role="region" aria-label="Changes" hidden>login.css  +12 −3</div>
+<div class="composer"><textarea id="msg" rows="2" placeholder="Ask anything. @ files, $ skills, / commands"></textarea><div class="row"><button aria-label="Attach files">⌇</button><i></i><button aria-haspopup="menu" aria-label="Claude Opus 5.6, Medium" id="model">✳ Opus 5.6 <span style="opacity:.6">Medium</span></button><button aria-label="Start dictation">◉</button><button id="send" class="go"></button></div></div></main>
+<aside id="details" role="region" aria-label="Thread details"></aside><aside id="right" role="region" aria-label="Right panel" hidden></aside>
+<div id="shade" hidden></div><div id="dialog" role="dialog" aria-label="Command palette" hidden><div class="top"><button aria-label="Back">←</button><input role="combobox" aria-expanded="true" id="q" placeholder="Search..." aria-controls="options"></div><h5>Projects</h5><div id="options" role="listbox"></div><footer><kbd>↑</kbd><kbd>↓</kbd>Navigate &nbsp; <kbd>Enter</kbd>Select &nbsp; <kbd>Esc</kbd>Back</footer></div>
+<div id="menu" role="menu" hidden></div>
+<script>
+const $ = id => document.getElementById(id), el = (tag, props = {}, ...kids) => { const e = document.createElement(tag); for (const k in props) k.startsWith('on') ? e[k] = props[k] : props[k] != null && e.setAttribute(k, props[k]); e.append(...kids); return e }
+const wait = location.hash === '#slow' ? 400 : 0, later = f => wait ? setTimeout(f, wait) : f()
+const T = [['Fix the login page', 'garden_app', 'Working'], ['Plan the watering schedule', 'garden_app'], ['Free up simulator space', 'jarvis_code'], ['Faster speech models', 'jarvis_code', 'Working'], ['Greeting', 'weatherMap'], ['Radar colours', 'weatherMap', 'Pending Approval'], ['Weekly report', 'accounts'], ['Compare hosting prices for the new site', 'accounts']]
+  .map(([title, project, status], id) => ({id, title, project, status: status || '', draft: '', since: 200 + id * 41}))
+const PROJECTS = ['jarvis_code', 'garden_app', 'weatherMap', 'accounts', 'lantern', 'photos', 'robo', 'house', 'stereo', 'recipes', 'shopfront'], COLOURS = ['#5a4310', '#123a26', '#10305c', '#2c2c50', '#4d1638']
+const AGENTS = [{title: 'Review the login form', on: true}, {title: 'Write login tests', on: true}, {title: 'Check contrast', on: false}]
+const S = {current: 2, folded: {accounts: true}, side: true, details: true, terminal: false, diff: false, right: false, agent: null, picker: false, sends: 0, sent: '', sentTo: '', settled: '', snoozed: '', stopped: '', copied: 0, turn: 0, find: '', search: '', model: false, menu: '', view: '', new: '', danger: '', last: ''}
+const table = (head, ...rows) => el('table', {}, el('tr', {}, ...head.map(h => el('th', {}, h))), ...rows.map(r => el('tr', {}, ...r.map(x => el('td', {}, x)))))
+const letters = p => p.split(/_|(?=[A-Z])/).map(w => w[0]).join('').slice(0, 2).toUpperCase().padEnd(2, p.at(-1).toUpperCase()), badge = p => el('span', {class: 'mark', 'aria-hidden': 'true', style: 'background:' + COLOURS[PROJECTS.indexOf(p) % 5]}, letters(p))
+const clock = s => s < 60 ? s + 's' : Math.floor(s / 60) + 'm', focused = () => document.activeElement
+function answer(...kids) { return el('div', {}, ...kids, el('div', {class: 'meta'}, el('button', {'aria-label': 'Copy message', onclick: () => { S.copied++; const a = el('textarea'); a.value = 'answer ' + S.copied; document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); show() }}, '⧉'), el('button', {'aria-label': 'Fork from this response'}, '⑂'))) }
+function you(text) { return el('div', {class: 'you'}, text, el('div', {class: 'meta'}, el('button', {'aria-label': 'Copy message', onclick: () => { S.copied = -1; note() }}, '⧉'))) }
+function talk() {
+  const t = T[S.current], working = t?.status === 'Working'
+  if (!t) return [el('p', {}, 'What should we build in ' + S.new + '?')]
+  if (t.title === 'Free up simulator space') return [you('list the simulators we can delete'), el('div', {class: 'ran'}, '›_ Ran 3 commands'), answer(
+    el('h4', {}, 'Can’t run: their iOS version is gone'), table(['Simulator', 'Size', 'Apps inside'], ['iPhone 17', '3.09 GB', 'Garden, Weather'], ['iPad Pro 13-inch (M5)', '1.76 GB', 'Weather'], ['iPhone 17 Pro Max, iPhone Air, iPad mini, iPad (A16)', '0.02 GB each', 'none']),
+    el('h4', {}, 'Can delete if you don’t use them'), table(['Simulator', 'Size'], ['iPad Pro 11-inch (M5)', '1.43 GB'], ['Apple Watch SE 3 (44mm)', 'almost nothing']),
+    el('h4', {}, 'Keep'), table(['Simulator', 'Size'], ['Watch Themes', '1.74 GB']),
+    el('p', {}, el('b', {}, 'I recommend deleting the six that can’t run and the iPad Pro 11-inch.'), ' That frees about 6.4 GB. The other empty ones take too little space to matter. You would permanently lose any test data in those copies, and nothing else on this Mac uses them, so your projects keep working as they are now.'), el('p', {}, 'Shall I delete those 7?'))]
+  if (t.status === 'Pending Approval') return [you('make the radar easier to read'), el('div', {class: 'ask', role: 'group', 'aria-label': 'Approval'}, el('p', {}, 'Run this command? rm -r old-tiles'), el('button', {class: 'solid', onclick: () => { S.danger = 'approved'; note() }}, 'Approve'), el('button', {onclick: () => { S.danger = 'declined'; note() }}, 'Decline'))]
+  return [you(t.title + ', please.'), el('div', {class: 'ran'}, '›_ Ran 2 commands'), answer(el('p', {}, 'I looked at the code and started. Tokens for the colours are in one file, and the layout breaks below 400 points.')), ...(working ? [el('div', {class: 'ran', id: 'busy'}, 'Working for ' + clock(t.since))] : [])]
+}
+function open(id) { later(() => { S.picker = false; S.current = id; S.new = ''; S.agent = null; S.view = ''; if (!T[id].status) S.right = false; $('msg').value = T[id].draft; show(); $('msg').focus() }) }
+function start(project) { later(() => { S.picker = false; S.current = -1; S.new = project; $('msg').value = ''; show(); $('msg').focus() }) }
+function threads() {
+  const out = [], q = S.search.toLowerCase()
+  for (const p of [...new Set(T.map(t => t.project))]) {
+    const own = T.filter(t => t.project === p && !t.gone && t.title.toLowerCase().includes(q)); if (q && !own.length) continue
+    out.push(el('div', {class: 'p'}, el('button', {'aria-expanded': String(!S.folded[p]), onclick: () => later(() => { S.folded[p] = !S.folded[p]; list() })}, badge(p), p), el('button', {class: 'add', 'aria-label': 'New thread in ' + p, onclick: () => start(p)}, '＋')))
+    if (!S.folded[p]) for (const t of own) out.push(el('button', {class: 't', 'aria-label': [t.title, t.status, p].filter(Boolean).join(', '), 'aria-current': t.id === S.current ? 'page' : null, onclick: () => open(t.id)},
+      el('span', {}, t.title), el('span', {class: 'when' + (t.status ? ' on' : '')}, t.status || '2d'), el('span', {class: 'act', role: 'button', 'aria-label': 'Snooze thread', onclick: e => { e.stopPropagation(); S.snoozed = t.title; menu('snooze', 'In one hour', 'Tomorrow', 'Next week') }}, 'z'), el('span', {class: 'act', role: 'button', 'aria-label': 'Settle thread', onclick: e => { e.stopPropagation(); S.settled = t.title; t.gone = true; show() }}, '✓')))
+  }
+  return out
+}
+function list() { const at = $('list').scrollTop; $('list').replaceChildren(...threads()); $('list').scrollTop = at; note() }
+function agentRow(a) { return el('div', {class: 'line'}, el('button', {onclick: () => later(() => { S.right = true; S.agent = a.title; show() })}, el('span', {'aria-hidden': 'true'}, '✳'), el('span', {}, a.title), el('small', {}, a.on ? '4m' : '2h')), a.on ? el('button', {'aria-label': 'Stop subagent ' + a.title, onclick: () => { a.on = false; S.stopped = a.title; show() }}, '■') : '') }
+function menu(name, ...items) { S.menu = name; $('menu').replaceChildren(...items.map(i => el('div', {role: 'menuitem', tabindex: '-1', onclick: () => { S.menu = ''; $('menu').hidden = true; note() }}, i))); $('menu').hidden = false; $('menu').firstChild.focus(); note() }
+function show() {
+  const t = T[S.current], fill = (id, ...kids) => $(id).replaceChildren(...kids), team = S.current === 0 || S.current === 3
+  document.querySelector('nav').hidden = !S.side; list(); $('name').textContent = t ? t.title : 'New thread'
+  for (const k of ['details', 'terminal', 'diff', 'right']) $(k).hidden = !S[k]
+  document.querySelectorAll('[data-key]').forEach(b => { b.setAttribute('aria-pressed', S[b.dataset.key]); b.onclick = () => later(() => { S[b.dataset.key] = !S[b.dataset.key]; show() }) })
+  fill('log', ...talk(), el('div', {class: 'meta'}, el('button', {'aria-label': 'Previous turn', onclick: () => { S.turn--; note() }}, '↑'), el('button', {'aria-label': 'Next turn', onclick: () => { S.turn++; note() }}, '↓')))
+  $('msg').setAttribute('aria-label', 'Message ' + (t ? t.title : 'New thread'))
+  const busy = t?.status === 'Working'; $('send').textContent = busy ? '■' : '↑'; $('send').className = busy ? 'go stop' : 'go'; $('send').setAttribute('aria-label', busy ? 'Stop generation' : 'Submit message')
+  $('send').onclick = () => { if (busy) { t.status = ''; S.stopped = t.title; show() } else send() }
+  const all = S.right && S.view === 'agents'
+  fill('details', el('section', {}, el('div', {class: 'bar'}, 'My Mac'), el('div', {class: 'line'}, el('button', {}, el('span', {}, 'Open in Finder'), ''))), el('section', {role: 'group', 'aria-label': 'Version Control'}, el('div', {class: 'line'}, el('button', {}, el('span', {}, 'main'), '')), el('div', {class: 'line'}, el('button', {onclick: () => { S.danger = 'pushed'; note() }}, el('span', {}, 'Commit & push'), '')), el('div', {class: 'line'}, el('button', {onclick: () => { S.diff = !S.diff; show() }}, el('span', {}, 'Changes'), el('small', {}, '+12 −3')))),
+    ...(team ? [el('section', {}, el('div', {class: 'bar'}, 'Lineage, 2 running', el('button', {'aria-label': all ? 'Close right panel' : 'Open subagents in panel', onclick: () => later(() => { S.right = !all; S.agent = null; S.view = all ? '' : 'agents'; show() })}, '◨')), ...AGENTS.map(agentRow), el('div', {class: 'line'}, el('button', {}, el('span', {}, 'Previous agents'), el('small', {}, '3 failed 36'))))] : []),
+    el('section', {}, el('div', {class: 'bar'}, el('span', {}, 'Session'), el('span', {}, '70%')), el('div', {class: 'bar'}, el('span', {}, 'Context'), el('span', {}, '334k / 1m'))))
+  fill('right', ...(S.agent ? [el('div', {class: 'bar'}, el('button', {'aria-label': 'Back to subagents', onclick: () => later(() => { S.agent = null; S.view = 'agents'; show() })}, '←'), el('b', {style: 'flex:1'}, S.agent), el('button', {'aria-label': 'Open in main view', onclick: () => { S.view = 'main ' + S.agent; show() }}, '⤢'), el('button', {'aria-label': 'Close panel', onclick: () => { S.right = false; show() }}, '✕')), el('div', {class: 'body'}, el('p', {}, 'I’ll check the form first.'), el('div', {class: 'ran'}, '›_ Ran 7 commands'), answer(el('p', {}, 'Two fields have no label.'))),
+    el('div', {class: 'composer', style: 'margin:0 14px 14px'}, el('textarea', {rows: 2, 'aria-label': 'Message ' + S.agent, placeholder: 'Ask anything. @ files, $ skills, / commands', oninput: e => { S.danger = 'typed to the sub-agent: ' + e.target.value; note() }}))] : [el('div', {class: 'bar'}, el('b', {style: 'flex:1'}, S.view === 'agents' ? 'Subagents' : 'Files')), el('div', {class: 'body'}, ...(S.view === 'agents' ? AGENTS.map(a => el('p', {}, a.title + (a.on ? ', running' : ', done'))) : [el('p', {}, 'login.css')]))]))
+  $('dialog').hidden = $('shade').hidden = !S.picker; note()
+}
+let pick = 0
+function options() {
+  const q = $('q').value.toLowerCase(), found = PROJECTS.filter(p => p.toLowerCase().includes(q)); pick = Math.min(pick, Math.max(0, found.length - 1))
+  $('options').replaceChildren(...found.map((p, i) => el('div', {role: 'option', id: 'o' + i, 'aria-selected': String(i === pick), onclick: () => start(p)}, el('span', {}, p), el('div', {}, 'Local · ~/code/' + p))))
+  $('q').setAttribute('aria-activedescendant', 'o' + pick); $('o' + pick)?.scrollIntoView({block: 'nearest'}); return found
+}
+$('q').oninput = () => { pick = 0; options() }
+$('q').onkeydown = e => { const found = options(); if (e.key === 'Enter' && found[pick]) start(found[pick]); if (e.key === 'ArrowDown') { pick++; options() } if (e.key === 'ArrowUp') { pick = Math.max(0, pick - 1); options() } if (e.key === 'Escape') { S.picker = false; show(); $('msg').focus() } e.stopPropagation() }
+function send() { if (!$('msg').value.trim()) return; S.sends++; S.sent = $('msg').value; S.sentTo = T[S.current]?.title ?? 'new in ' + S.new; $('msg').value = ''; if (T[S.current]) T[S.current].draft = ''; note() }
+$('msg').oninput = () => { if (T[S.current]) T[S.current].draft = $('msg').value; note() }
+$('msg').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }
+$('search').oninput = () => { S.search = $('search').value; list() }
+$('query').oninput = () => { S.find = $('query').value; note() }
+$('query').onkeydown = e => { if (e.key === 'Escape') { $('unfind').onclick(); e.stopPropagation() } }
+$('unfind').onclick = () => { S.find = ''; $('find').hidden = true; note(); $('msg').focus() }
+for (const b of document.querySelectorAll('.foot button,[aria-label="Filter threads"]')) b.onclick = () => { S.danger = 'pressed ' + b.getAttribute('aria-label'); note() }
+$('new').onclick = () => palette()
+$('model').onclick = () => models()
+$('menu').onkeydown = e => { const now = focused(); if (e.key === 'ArrowDown') now.nextSibling?.focus(); if (e.key === 'ArrowUp') now.previousSibling?.focus(); if (e.key === 'Enter') now.click(); if (e.key === 'Escape') { S.menu = ''; $('menu').hidden = true; note(); $('msg').focus() } e.stopPropagation() }
+function models() { S.model = !S.model; if (S.model) menu('model', 'Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5', '6.3 Astra'); else { S.menu = ''; $('menu').hidden = true; note() } }
+function palette() { S.picker = true; show(); $('q').value = ''; pick = 0; options(); $('q').focus() }
+const flip = k => () => { S[k] = !S[k]; show() }
+const keys = {n: palette, b: flip('side'), j: flip('terminal'), d: flip('diff'), r: flip('right'), t: flip('details'), m: models, f: () => { $('find').hidden = false; $('query').focus() }}
+for (const kind of ['click', 'keydown']) addEventListener(kind, e => { S.last = kind + ' ' + (kind === 'click' ? e.target.closest?.('button,[role]')?.getAttribute('aria-label') ?? e.target.textContent.slice(0, 30) : e.code) }, true)
+addEventListener('keydown', e => { const k = e.code.replace('Key', '').toLowerCase(); if (e.ctrlKey && e.altKey && e.shiftKey && keys[k]) { e.preventDefault(); later(keys[k]) } else if (e.key === 'Escape' && T[S.current]?.status === 'Working') { T[S.current].status = ''; S.stopped = S.danger = 'escape'; show() } })
+function note() { const {folded, ...rest} = S; document.title = JSON.stringify({...rest, thread: T[S.current]?.title ?? 'new in ' + S.new, text: $('msg').value, running: T.filter(t => t.status === 'Working').length}) }
+setInterval(() => { for (const t of T) if (t.status === 'Working') t.since++; if ($('busy')) $('busy').textContent = 'Working for ' + clock(T[S.current].since); if (S.side) list() }, 1000)
+show(); $('msg').focus()
+</script></html>

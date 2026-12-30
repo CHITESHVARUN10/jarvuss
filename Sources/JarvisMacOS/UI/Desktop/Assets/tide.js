@@ -22,7 +22,7 @@ const ORBS = {
   prism: ['Prism', 'Faceted, reflective geometry']
 };
 const TITLES = {assistant: 'Assistant', voice: 'Voice & Speech', routines: 'Routines', activity: 'Activity', appearance: 'Appearance', settings: 'Settings'};
-const NAMES = {apple: 'Apple Speech', fluid: 'Fluid Speech Pro'};
+const NAMES = {apple: 'Apple Speech', parakeet: 'Parakeet v2'};
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const S = {view: 'assistant', accent: 'mint', orb: 'tide', animate: true, scale: 1, glass: 90, contrast: 100, listening: false, scope: ''};
 let state, settingsTab = 'general', voiceTab = 'recognition', activityFilter = 'all', range = 'week';
@@ -137,7 +137,9 @@ function navigate(section, tab, notify = true) {
   text('#viewTitle', TITLES[section]);
   if (entering) view.scrollTop = 0;
   if (app.classList.contains('open')) sidebar(false);
-  if (section === 'activity' && entering && activityFilter === 'stats') renderActivity();
+  if (section === 'activity' && entering) {
+    if (activityFilter === 'stats') renderActivity(); else renderLog();
+  }
   if (notify) act('navigate', {section, tab: section === 'voice' ? voiceTab : section === 'settings' ? settingsTab : ''});
   Orb.redrawStatic(); Orb.wake();
 }
@@ -385,11 +387,21 @@ function syncControls() {
   renderVolume(state.volume);
 }
 $('#quickControls').onclick = controls;
+function modelsMenu() {
+  const current = state?.preferences.shortcutEngine;
+  dialog('models', 'Shortcut speech', $$('#shortcutModel option').map(option =>
+    `<button class="option" data-model="${esc(option.value)}" ${option.disabled ? 'disabled' : ''}><span class="grow">${esc(option.textContent)}</span>${option.value === current ? icon('check') : ''}</button>`).join('') +
+    '<p class="note">Used for ⇧⌘A and ⇧⌘D. Change live listening separately in Voice &amp; Speech.</p>');
+}
+sheetEl.addEventListener('click', event => {
+  const target = event.target.closest('[data-model]');
+  if (target && !target.disabled) { pref('shortcutEngine', target.dataset.model); closeSheet(); }
+});
 document.addEventListener('click', event => {
   const target = event.target.closest('[data-act]');
   if (!target) return;
   if (target.dataset.act === 'sidebar') sidebar(getComputedStyle($('aside')).display === 'none');
-  if (target.dataset.act === 'speech') navigate('voice', 'recognition');
+  if (target.dataset.act === 'models') modelsMenu();
   if (target.dataset.act === 'find') openSpot();
 });
 function renderAppNotes() {
@@ -552,7 +564,7 @@ function renderPreferences(preferences) {
     if (control.getAttribute('role') === 'switch') control.setAttribute('aria-checked', value === true);
     else if (control !== document.activeElement) control.value = value;
   });
-  for (const id of ['#engShortcut', '#buildSpeech', '#shortcutModel']) text(id, NAMES[preferences.shortcutEngine] ?? preferences.shortcutEngine);
+  for (const id of ['#engShortcut', '#buildSpeech']) text(id, NAMES[preferences.shortcutEngine] ?? preferences.shortcutEngine);
   text('#engIntent', preferences.rust ? 'T5 Small on Rust' : 'System routing');
 }
 let draggedRange;
@@ -698,14 +710,124 @@ segment('#activitySeg', 'f', filter => {
   if (filter === 'stats') renderActivity(); else renderLog();
 });
 segment('#rangeSeg', 'range', value => { range = value; renderActivity(); });
+const LOG_ICONS = {heard: 'wave', done: 'check', failed: 'close', ignored: 'minus', info: 'info'};
+const logSearch = $('#logSearch'), logList = $('#logList');
+logSearch.oninput = renderLog;
+
+function logEvent(original) {
+  const stamp = original.match(/^\[(\d{4}-\d\d-\d\dT[^\]]+)\]\s*/);
+  const date = stamp && new Date(stamp[1]);
+  const valid = date && !isNaN(date);
+  const body = valid ? original.slice(stamp[0].length) : original;
+  const tags = body.match(/^(?:\[[^\]]+\]\s*)+/)?.[0] || '';
+  const message = body.slice(tags.length).trim().replace(/ +\u2014 +/g, ', ');
+  const event = {original, date: valid ? date : null, body, kind: 'info', title: message || body};
+  const request = message.match(/^(FINAL|Received|Ignored|Enqueued \(\w+\)|HIGH priority queued|started|finished|Planning): '([\s\S]+)'/);
+  if (request) {
+    const [, verb, words] = request;
+    event.request = words;
+    event.title = '“' + words + '”';
+    if (verb === 'Ignored') return {...event, kind: 'ignored', detail: 'Ignored because it didn’t sound like a command.', closed: true};
+    if (verb === 'finished') return {...event, kind: 'done', detail: 'Finished', closed: true};
+    if (verb === 'started' || verb === 'Planning') return {...event, running: true, step: verb === 'Planning', detail: 'Started'};
+    if (/queued/i.test(verb)) return {...event, queued: true, detail: 'Queued'};
+    return {...event, kind: 'heard', detail: tags.includes('[Typed]') ? 'Typed command' : 'Heard'};
+  }
+  const result = message.match(/^(✓|✗|Finished after \d+ ms:|Stopped after \d+ ms:)\s*([\s\S]+)/);
+  if (result) {
+    event.kind = /^(✓|Finished)/.test(result[1]) ? 'done' : 'failed';
+    event.title = result[2].replace(/^✓\s*/, '').replace(/ \(\d+ ms\)$/, '');
+    event.step = tags.startsWith('[Assistant]') && event.title.startsWith('@');
+    event.result = !event.step && (!tags || tags.startsWith('[Assistant]') || tags.startsWith('[Automation]'));
+    if (event.step) event.title = event.kind === 'done' ? 'Completed a step' : 'A step failed';
+  } else if (/\[ERROR\]/i.test(tags) || /\b(failed|error|refused|blocked|watchdog)\b/i.test(message)) event.kind = 'failed';
+  else if (/\b(ignored|skipped|dropped|suppressed)\b/i.test(message)) event.kind = 'ignored';
+  else if (tags.startsWith('[Assistant]')) {
+    event.step = /^(→|First step after|Read the screen:|Nothing visibly changed)/.test(message);
+    if (message === 'Paused.') event.title = 'Assistant paused.';
+    if (message.startsWith('Mode ')) event.title = 'Assistant mode ' + message.slice(5);
+    if (message.startsWith('→')) event.title = 'Sent to the assistant';
+    if (message.startsWith('First step after')) event.title = 'Started the first step';
+  } else if (/^▶/.test(message) || tags.startsWith('[Plan]')) event.step = true;
+  return event;
+}
+
+// The bridge sends the newest lines first. Join only consecutive stages of the
+// same request, and attach unlabelled steps only inside an active execution.
+function logGroups(history) {
+  const groups = [];
+  for (const line of history.slice().reverse().map(logEvent)) {
+    const last = groups.at(-1);
+    const same = line.request && last?.request === line.request;
+    const next = same && (line.closed || line.step || (line.running && !last.running) ||
+      (line.queued && !last.queued && !last.running));
+    const step = !line.request && last?.running && (line.step || line.result);
+    if (!(next || step) || last.closed) {
+      groups.push({...line, lines: [line]});
+      continue;
+    }
+    last.lines.push(line);
+    last.running ||= line.running;
+    last.queued ||= line.queued;
+    last.closed = line.closed;
+    if (last.kind === 'failed' || (last.kind === 'done' && line.closed)) continue;
+    if (!line.step || line.request) {
+      last.kind = line.kind;
+      last.detail = line.detail || line.title;
+    }
+  }
+  return groups.reverse();
+}
+
 function renderLog() {
   if (!state) return;
-  const entries = state.history.filter(entry => activityFilter === 'all' ||
-    (activityFilter === 'dictation') === /dictat/i.test(entry));
-  text('#logCount', state.logCount ? `${state.logCount} entries this session` : '');
-  $('#logList').innerHTML = entries.length
-    ? entries.map(entry => `<div class="event">${tile(entry)}<span class="title">${esc(entry.trim())}</span></div>`).join('')
-    : '<p class="empty">No activity yet.</p>';
+  const now = new Date(), yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const clock = new Intl.DateTimeFormat('en-GB', {timeStyle: 'medium', hourCycle: 'h23'});
+  const calendar = new Intl.DateTimeFormat('en-GB', {dateStyle: 'medium'});
+  const zone = new Intl.DateTimeFormat('en-IN', {timeZoneName: 'short'});
+  const zoneName = date => zone.formatToParts(date).find(part => part.type === 'timeZoneName').value;
+  const full = date => date ? calendar.format(date) + ', ' + clock.format(date) + ' ' + zoneName(date) : '';
+  const query = logSearch.value.trim().toLowerCase();
+  const entries = logGroups(state.history).filter(item => {
+    const raw = item.lines.map(line => line.original).join('\n');
+    if (activityFilter !== 'all' && (activityFilter === 'dictation') !== /dictat/i.test(raw)) return false;
+    return !query || [raw, item.title, item.detail, full(item.date)].join(' ').toLowerCase().includes(query);
+  });
+  const recent = state.logCount > state.history.length ? 'Latest ' + state.history.length + ' of ' : '';
+  const count = query ? entries.length + (entries.length === 1 ? ' match' : ' matches') :
+    recent + state.logCount + (state.logCount === 1 ? ' entry' : ' entries') + ' this session';
+  text('#logCount', count + ' · ' + zoneName(now));
+  const expanded = new Set($$('details[open]', logList).map(row => row.dataset.key));
+  const focused = document.activeElement.closest('.log-entry');
+  const target = document.activeElement.matches('button') ? 'button' : 'summary';
+  let day;
+  logList.innerHTML = entries.map(({date, kind, title, detail, lines}, index) => {
+    const key = date?.toDateString() || 'Undated';
+    const label = key === now.toDateString() ? 'Today' : key === yesterday.toDateString() ? 'Yesterday' :
+      date?.toLocaleDateString('en-GB', {dateStyle: 'long'}) || 'Undated';
+    const heading = day === key ? '' : `<h3>${esc(label)}</h3>`;
+    day = key;
+    const id = (date?.getTime() ?? '') + ':' + lines[0].body;
+    const stamp = esc(full(date));
+    return `${heading}<details class="log-entry" data-key="${esc(id)}" ${expanded.has(id) ? 'open' : ''}>
+      <summary title="${stamp}">
+        <span role="img" aria-label="${kind}" class="log-icon ${kind}">${icon(LOG_ICONS[kind])}</span>
+        <span class="log-text"><span>${esc(title)}</span>${detail ? `<small>${esc(detail)}</small>` : ''}</span>
+        <span class="log-time"><time aria-label="${stamp}">${date ? clock.format(date) : ''}</time>${icon('next')}</span>
+      </summary>
+      <div class="log-details">${lines.map(line => `<p><time>${esc(full(line.date))}</time>${esc(line.body)}</p>`).join('')}
+        <button class="link" data-log-copy="${index}">${icon('copy')}Copy original ${lines.length === 1 ? 'line' : 'lines'}</button>
+      </div></details>`;
+  }).join('') || `<p class="empty">${query ? 'No matching activity.' : activityFilter === 'dictation' ? 'No dictation yet.' : activityFilter === 'commands' ? 'No commands yet.' : 'No activity yet.'}</p>`;
+  if (focused) {
+    const row = $$('.log-entry', logList).find(node => node.dataset.key === focused.dataset.key);
+    if (row) $(target, row).focus({preventScroll: true});
+  }
+  logList.onclick = event => {
+    const button = event.target.closest('[data-log-copy]');
+    if (button) copyText(entries[button.dataset.logCopy].lines.map(line => line.original).join('\n'));
+  };
 }
 let activityGeneration = 0;
 async function renderActivity() {
@@ -746,8 +868,8 @@ let previewOriginal = false;
 function panelPreview() {
   const box = markup => `<div class="float"><div class="voicebox">${markup}</div></div>`;
   const result = () => box(tideHUD({mode: 'dictation', phase: 'result', original: previewOriginal, hasOriginal: true,
-    message: SAMPLE[previewOriginal ? 'original' : 'formatted'], engine: NAMES[state?.preferences.shortcutEngine] ?? 'Fluid Speech Pro'}));
-  const engine = NAMES[state?.preferences.shortcutEngine] ?? 'Fluid Speech Pro';
+    message: SAMPLE[previewOriginal ? 'original' : 'formatted'], engine: NAMES[state?.preferences.shortcutEngine] ?? 'Parakeet v2'}));
+  const engine = NAMES[state?.preferences.shortcutEngine] ?? 'Parakeet v2';
   dialog('panels', 'Shortcut panels', `<div class="gallery" id="gallery">
     <h3>Dictation · ⇧⌘D</h3>${box(tideHUD({mode: 'dictation', phase: 'recording', engine}))}${box(tideHUD({mode: 'dictation', phase: 'processing', engine}))}<div data-slot="result">${result()}</div>
     <p class="note" style="text-align:center">When pasting succeeds, the panel closes by itself.</p>
@@ -766,11 +888,11 @@ $('#previewPanels').onclick = () => { previewOriginal = false; panelPreview(); }
 
 /* ------------------------------------------------------------------ settings */
 let subpage = '';
-const SUB_TITLES = {display: 'Display & sound', files: 'Files & projects', services: 'Local services', safeguards: 'Advanced & safeguards'};
+const SUB_TITLES = {display: 'Display & sound', files: 'Files & projects', services: 'History & services', safeguards: 'Command safeguards'};
 function openSub(page) {
   if (!Object.hasOwn(SUB_TITLES, page) || !state) return;
   if (S.view !== 'settings' || settingsTab !== 'general') navigate('settings', 'general', false);
-  subpage = page;
+  subpage = page; view.scrollTop = 0;
   $('#generalMain').hidden = true; $('#generalSub').hidden = false; $('#settingsSeg').hidden = true;
   renderSub(); $('#crumb').focus();
   if (page === 'display') act('displayOpened');
@@ -835,16 +957,21 @@ document.addEventListener('change', event => {
   act('renameFolder', {id: folder.id, name});
 });
 $$('[data-sub]').forEach(button => button.onclick = () => openSub(button.dataset.sub));
-$('#crumb').onclick = () => { const key = subpage; closeSub(); $(`[data-sub="${key}"]`)?.focus(); };
+$('#crumb').onclick = () => {
+  const button = $(`[data-sub="${subpage}"]`);
+  closeSub();
+  const more = button.closest('details');
+  if (more) more.open = true;
+  button.focus();
+};
 
 const SETUP_TOPICS = [
-  ['microphone', 'Microphone', 'For dictation and voice commands.', 'mic', 'violet'],
-  ['accessibility', 'Accessibility', 'For inserting text at your cursor and controlling apps.', 'app', ''],
-  ['intentModel', 'Intent command model', 'On-device command understanding.', 'cpu', 'teal'],
-  ['helper', 'Local helper', 'Shares the command model with developer tools.', 'key', 'orange'],
-  ['spotify', 'Spotify', 'For voice-controlled music.', 'music', 'pink']
+  ['microphone', 'Microphone', 'For voice commands and dictation.'],
+  ['accessibility', 'Accessibility', 'Type at the cursor and control apps.'],
+  ['intentModel', 'Intent command model', 'Understand commands on this Mac.'],
+  ['helper', 'Local helper', 'Share the command model with developer tools.'],
+  ['spotify', 'Spotify', 'Play music by voice.']
 ];
-const READY = new Set(['Ready', 'Installed', 'Available', 'Connected', 'Configured', 'Running', 'Backend running', 'Healthy', 'Online']);
 function renderModel(model) {
   text('#modelDesc', [model.installed ? `Version ${model.installed} is installed.` : 'No intent model installed.',
     model.latest && model.update ? `Version ${model.latest} is available.` : '', model.message].filter(Boolean).join(' '));
@@ -863,26 +990,63 @@ function speechModelButton(m, inGuide = false) {
   const button = (label, action, args, style) => nativeButton(label, action, args, style, label + ' ' + m.name);
   if (m.busy) return button('Pause', 'cancelSpeechModel', {id:m.id});
   if (!m.available) return '';
-  if (m.installed) return '';
-  return button(m.received ? 'Resume' : m.status ? 'Try again' : 'Download', 'installSpeechModel', {id:m.id}, inGuide ? 'plain' : 'cta');
+  const selected = state.preferences.shortcutEngine;
+  if (m.failed) return button('Try again', 'setting', {key:'shortcutEngine', value:m.id});
+  if (m.installed) return m.id === selected ? '' : button('Use', 'setting', {key:'shortcutEngine', value:m.id});
+  if (inGuide && state.setup.speechModels.some(other => other.busy)) return '<button class="plain" disabled>Download</button>';
+  const select = inGuide || !state.setup.speechModels.some(other => other.installed && other.id === selected);
+  return button(m.received ? 'Resume' : m.status ? 'Try again' : 'Download', 'installSpeechModel', {id:m.id, select}, inGuide || !select ? 'plain' : 'cta');
 }
 function renderSetup(setup, model) {
-  const statuses = {...setup, intentModel: model.installed ? 'Installed' : 'Set up'};
-  const done = setup.essentials;
+  const done = setup.essentials, mic = setup.microphone === 'Ready';
+  const selected = setup.speechModels.find(m => m.id === state.preferences.shortcutEngine);
+  const available = setup.speechModels.some(m => m.available);
+  const steps = [];
+  if (!mic) steps.push('allow microphone access');
+  if (!selected?.installed) {
+    if (!available) steps.push('check speech model availability');
+    else if (setup.speechModels.some(m => m.busy)) steps.push('wait for the speech model to download');
+    else steps.push(setup.speechModels.some(m => m.installed) ? 'choose a speech model' : 'download a speech model');
+  }
   text('#ringVal', done + '/2');
   $('#ringArc').style.strokeDashoffset = 169.6 * (1 - done / 2);
-  text('#setupTitle', done === 2 ? 'Jarvis is ready' : 'Almost ready');
-  const rows = SETUP_TOPICS.map(([id, name, desc, glyph, color]) => {
-    const status = statuses[id], ok = READY.has(status);
-    return `<div class="line"><div class="lead"><span class="tile ${color}">${icon(glyph)}</span><div>${name}<small>${desc}</small></div></div>
-      <div class="row-actions"><span class="pill ${ok ? 'ok' : 'warn'}">${ok ? icon('check') : ''}${esc(status === 'Backend running' ? 'Running' : status)}</span>${setupButton(id, ok ? 'Details' : 'Set up')}</div></div>`;
+  text('#setupTitle', done === 2 ? 'Jarvis is ready' : done ? 'One step left' : 'Set up voice shortcuts');
+  text('#setupHint', steps.length ? 'To use voice shortcuts, ' + steps.join(' and ') + '.' : 'Press ⇧⌘A for a command or ⇧⌘D to dictate.');
+  const list = $('#setupList');
+  const focused = list.contains(document.activeElement) ? document.activeElement : null;
+  const opener = list.contains(lastFocus) ? lastFocus : null;
+  const topic = focused?.dataset.setup || opener?.dataset.setup;
+  const speech = focused?.closest('#speechModels .line');
+  const rows = SETUP_TOPICS.map(([id, name, desc]) => {
+    const ok = SETUP[id](state).ok;
+    const label = ok ? 'Ready' : id === 'intentModel' && model.damaged ? 'Repair' : 'Set up';
+    const style = ok ? 'link ready' : id === 'microphone' ? 'cta' : 'plain';
+    return line(id === 'intentModel' ? 'Command model' : name, desc, `<button class="${style}" data-setup="${id}" aria-label="${name}, ${label}. View details">${ok ? icon('check') : ''}${label}${ok ? icon('next') : ''}</button>`);
   });
-  $('#setupCore').innerHTML = rows.slice(0, 3).join('');
+  $('#setupCore').innerHTML = rows[0];
+  $('#setupOptions').innerHTML = rows.slice(1, 3).join('');
   $('#setupExtras').innerHTML = rows.slice(3).join('');
-  $('#speechModels').innerHTML = setup.speechModels.map(m => `<div class="line" id="speech-model-${esc(m.id)}"><div>${esc(m.name)}<small>${esc(m.detail)}</small></div>
-    <div class="row-actions">${m.busy ? `<div class="progress"><i style="width:${100 * m.received / m.bytes}%"></i></div>` : ''}
-    ${m.installed && !m.busy ? `<span class="pill ok">${icon('check')}Installed</span>` : `<span class="value" role="status">${esc(m.status)}</span>`}
-    ${speechModelButton(m)}</div></div>`).join('');
+  $('#speechModels').innerHTML = setup.speechModels.map(m => {
+    const active = m === selected && m.installed && !m.failed;
+    const status = m.status === 'Installed' && active ? '' : m.status;
+    return `<div class="line" id="speech-model-${esc(m.id)}">
+      <div>Speech model<small>${esc(m.name)} · ${esc(m.detail)}</small>${status ? `<small role="status">${esc(status)}</small>` : ''}</div>
+      <div class="row-actions">
+        ${m.busy ? `<div class="progress"><i style="width:${100 * m.received / m.bytes}%"></i></div>` : ''}
+        ${active ? `<span class="ready">${icon('check')}In use</span>` : ''}${speechModelButton(m)}
+      </div></div>`;
+  }).join('') || line('Speech model', 'No speech models available.', '');
+  if (topic) {
+    const button = $(`[data-setup="${topic}"]`, list);
+    if (focused?.dataset.setup) button.focus({preventScroll: true});
+    if (opener) lastFocus = button;
+  }
+  if (speech) document.getElementById(speech.id)?.querySelector('button')?.focus({preventScroll: true});
+  for (const m of setup.speechModels) {
+    for (const option of $$('#shortcutModel option').filter(option => option.value === m.id)) {
+      option.disabled = !m.installed; option.textContent = (NAMES[m.id] ?? m.name) + (m.installed ? '' : ' (not installed)');
+    }
+  }
 }
 /* Setup sheets. The status region follows the app; the forms below it are drawn once, so typing is never lost. */
 const setupButton = (topic, label = 'Details') => `<button class="plain" data-setup="${topic}">${esc(label)}</button>`;
@@ -1136,7 +1300,7 @@ function updateDesktop(snapshot) {
   if (changed('actionTypes')) actionTypes = snapshot.actionTypes;
   if (changed('routines') || changed('actionTypes')) { routines = snapshot.routines; renderRoutines(); }
   if (changed('build')) for (const [id, value] of Object.entries(snapshot.build)) text('#' + id, value);
-  if (changed('history') || changed('logCount')) renderLog();
+  if (S.view === 'activity' && activityFilter !== 'stats' && (changed('history') || changed('logCount'))) renderLog();
   text('#fullRunner', snapshot.testRunning ? 'Stop full runner' : 'Open full runner');
   if (subpage) renderSub();
   guide.update(snapshot);

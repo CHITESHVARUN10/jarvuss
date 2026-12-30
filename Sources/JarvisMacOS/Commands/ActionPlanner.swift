@@ -50,6 +50,13 @@ final class ActionPlanner {
         guard !Task.isCancelled else { return [] }
         let preparation = corePrepareCommandPlan(raw: raw)
         let cleaned = preparation.text
+        // The words as spoken come first, because cleaning drops "please" from a message.
+        var own = await T3Code.command(raw)
+        if own == nil { own = await T3Code.command(cleaned) }
+        if let own {
+            logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: [own])
+            return [own]
+        }
         let assisted = await assistantReady()
         if assisted, let search = await Self.searchHere(cleaned) {
             logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: [search])

@@ -80,13 +80,19 @@ pub fn normalize_misheard_targets(command: String) -> String {
     }
     result
 }
+/// "Jarvis, open Chrome" calls him. "Open the thread in Jarvis code" names something.
+pub(crate) fn strip_opening_name(text: &str) -> String {
+    replace(r"(?i)^\s*(?:(?:hey|hi)\s+)?(?:jarvis\b[\s,.!:]*)+", text, "")
+}
 #[uniffi::export]
 pub fn remove_wake_fragment(command: String) -> String {
     let mut tokens = words(&command);
     let Some(last) = tokens.last() else {
         return command;
     };
-    if ["ja", "jar", "jarv", "jarvi", "jarvis"].contains(&last.to_lowercase().as_str()) {
+    // "Open the project Jarvis" names it.
+    let names = tokens.len() > 2 && has(r"(?i)^(?:project|folder|thread|repo|called|named|under|in|from|of|about)$", &tokens[tokens.len() - 2]);
+    if !(names && last.eq_ignore_ascii_case("jarvis")) && ["ja", "jar", "jarv", "jarvi", "jarvis"].contains(&last.to_lowercase().as_str()) {
         tokens.pop();
     }
     tokens.join(" ").trim_matches(is_space).to_string()
@@ -201,11 +207,13 @@ pub fn prepare_voice_segment(text: String) -> VoiceSegment {
         10,
         3,
     );
-    let cleaned = replace(r"\b(please|okay|ok|uh|um|you know|like)\b", &cleaned, " ");
+    // "Make it look like the other one" needs its "like".
+    let cleaned = replace(r"\b(please|okay|ok|uh|um|you know)\b", &cleaned, " ");
+    let cleaned = replace(r"^\s*like\b|,\s*like\s*,", &cleaned, " ");
     let cleaned = replace(r"\s+", &cleaned, " ")
         .trim_matches(is_space)
         .to_string();
-    let cleaned = replace(r"(?i)\bjarvis\b", &cleaned, " ");
+    let cleaned = strip_opening_name(&cleaned);
     let before = replace(r"\s+", &cleaned, " ")
         .trim_matches(is_space)
         .to_string();

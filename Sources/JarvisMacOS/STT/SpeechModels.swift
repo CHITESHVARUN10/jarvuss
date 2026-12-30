@@ -3,12 +3,15 @@ import CryptoKit
 import Foundation
 
 enum ShortcutSpeechModel: String, CaseIterable {
-    case fluid
+    case parakeet
+    static let key = "jarvis.shortcutSpeech.engine"
 
-    /// Saved choices of models that were removed fall back to Fluid Speech Pro.
+    /// Saved choices of models that were removed fall back to Parakeet.
     static var selected: Self {
-        UserDefaults.standard.string(forKey: "jarvis.shortcutSpeech.engine").flatMap(Self.init(rawValue:)) ?? .fluid
+        UserDefaults.standard.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .parakeet
     }
+
+    var name: String { "Parakeet v2" }
 }
 
 struct SpeechModelError: LocalizedError {
@@ -51,6 +54,9 @@ final class SpeechModels: ObservableObject {
     @Published private(set) var status: [String: String] = [:]
     private var received: [String: Int] = [:]
     private var downloads: [String: Task<Void, Never>] = [:]
+    private var preparing: Set<String> = []
+    /// Models that macOS could not adapt yet. They still work, only slower at first.
+    private var unprepared: Set<String> = []
 
     private init() {
         let assets = Bundle.main.url(forResource: "JarvisMacOS_JarvisMacOS", withExtension: "bundle")
@@ -85,12 +91,39 @@ final class SpeechModels: ObservableObject {
             if !installed && received[model.id] == nil { received[model.id] = Self.savedBytes(model, in: stage) }
             let saved = installed ? model.bytes : received[model.id] ?? 0
             return ["bytes": model.bytes, "received": saved, "id": model.id, "name": model.name, "detail": model.detail, "source": model.source,
-                    "available": available, "installed": installed && available, "busy": downloads[model.id] != nil,
+                    "available": available, "installed": installed && available, "failed": unprepared.contains(model.id), "busy": downloads[model.id] != nil,
                     "status": status[model.id] ?? (available ? (installed ? "Installed" : "") : "Runtime unavailable")]
         }
     }
 
-    func install(_ id: String) throws {
+    /// macOS adapts a model to the Neural Engine the first time, which can take a minute.
+    /// Doing it now keeps the first recording fast. Repeated after an update of Jarvis or macOS.
+    func prepare(_ id: String) {
+        guard !preparing.contains(id), let runtime = try? runtime(id) else { return }
+        let built = (try? FileManager.default.attributesOfItem(atPath: runtime.executable.path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let key = "jarvis.speech.prepared.\(id)", stamp = "\(runtime.directory.path) \(Int(built)) \(ProcessInfo.processInfo.operatingSystemVersionString)"
+        guard UserDefaults.standard.string(forKey: key) != stamp else { return }
+        preparing.insert(id)
+        unprepared.remove(id)
+        status[id] = "Preparing for this Mac…"
+        let process = Process()
+        process.executableURL = runtime.executable
+        process.arguments = [id, runtime.directory.path, "prepare"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { [weak self] process in
+            let ready = process.terminationStatus == 0
+            Task { @MainActor in
+                self?.preparing.remove(id)
+                if ready { self?.unprepared.remove(id) } else { self?.unprepared.insert(id) }
+                self?.status[id] = ready ? "Installed" : "Couldn’t prepare this model. The first recording may be slow."
+                if ready { UserDefaults.standard.set(stamp, forKey: key) }
+            }
+        }
+        do { try process.run() } catch { preparing.remove(id); status[id] = error.localizedDescription }
+    }
+
+    func install(_ id: String, select: Bool = false) throws {
         guard let model = models.first(where: { $0.id == id }), executable != nil else {
             throw SpeechModelError(message: "This speech runtime is unavailable.")
         }
@@ -107,7 +140,9 @@ final class SpeechModels: ObservableObject {
                         self.status[id] = count == model.bytes ? "Checking files…" : "\(100 * count / model.bytes)%"
                     }
                 }
+                if select { UserDefaults.standard.set(id, forKey: ShortcutSpeechModel.key) }
                 status[id] = "Installed"
+                prepare(id)
             } catch {
                 status[id] = Task.isCancelled ? "Download paused." : error.localizedDescription
             }
@@ -120,7 +155,7 @@ final class SpeechModels: ObservableObject {
 
     private var executable: URL? {
         let roots = Bundle.main.bundleURL.pathExtension == "app" ? [installedRuntimes] : [developerRuntimes]
-        return roots.map { $0.appendingPathComponent("JarvisOfflineSpeech") }
+        return roots.map { $0.appendingPathComponent("JarvisSpeech") }
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
@@ -163,6 +198,7 @@ final class SpeechModels: ObservableObject {
         for file in model.files {
             try Task.checkCancellation()
             let target = stage.appendingPathComponent(file.name)
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let previous = destination.appendingPathComponent(file.name)
             if size(target) >= file.bytes {
                 if size(target) == file.bytes, try checksum(target) == file.sha256 {

@@ -33,11 +33,6 @@ const ACTION_VERBS: &[&str] = &[
     "calculate", "summarise", "summarize", "rename", "move", "delete", "sort",
 ];
 
-fn jarvis_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)\bjarvis\b").expect("jarvis regex"))
-}
-
 fn squash_ws_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"\s+").expect("ws regex"))
@@ -109,15 +104,10 @@ pub fn validate(raw: &str) -> Option<String> {
     if cleaned.is_empty() || cleaned.len() < MINIMUM_LENGTH {
         return None;
     }
-    // Strip residual wake-word tokens rather than rejecting.
-    if jarvis_re().is_match(&cleaned) {
-        cleaned = squash_ws_re()
-            .replace_all(&jarvis_re().replace_all(&cleaned, " "), " ")
-            .trim()
-            .to_string();
-        if cleaned.is_empty() {
-            return None;
-        }
+    // A name inside the command belongs to a project or a thread.
+    cleaned = crate::transcript::strip_opening_name(&cleaned);
+    if cleaned.is_empty() {
+        return None;
     }
     // Reject commands ending with a dangling conjunction/article.
     let lower = cleaned.to_lowercase();

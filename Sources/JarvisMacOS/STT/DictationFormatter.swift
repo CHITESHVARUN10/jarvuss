@@ -10,8 +10,12 @@ enum DictationFormatter {
         var elapsedMs = 0
     }
 
-    /// The recognizer already punctuates short dictations well.
-    static func needsModel(_ rules: TranscriptFormatter.Output) -> Bool { rules.outputWords > 25 }
+    /// The speech models hear the pauses and punctuate well. Marking their text up again
+    /// only added wrong commas, so the punctuation model gets long text that has hardly any.
+    static func needsModel(_ rules: TranscriptFormatter.Output) -> Bool {
+        let marks = rules.text.filter { ".,!?;:".contains($0) }.count
+        return rules.outputWords > 25 && marks * 25 < rules.outputWords
+    }
 
     static func format(_ rules: TranscriptFormatter.Output, sessionID: String? = nil,
                        prepared: DictationPunctuation.PreparedPrefix? = nil) async -> Result {

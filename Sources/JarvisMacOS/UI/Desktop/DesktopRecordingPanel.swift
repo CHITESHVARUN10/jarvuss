@@ -107,7 +107,7 @@ final class DesktopRecordingPanel: NSView {
             "elapsed": Int(model.recordedSeconds), "limit": model.activeRecordingLimitMinutes,
             "starting": model.captureStarting, "level": model.audioLevel.isFinite ? min(1, max(0, model.audioLevel)) : 0,
             "partial": model.livePreviewEnabled ? model.partialTranscript : "",
-            "engine": "Fluid Speech Pro",
+            "engine": model.activeSpeechModel.name,
             "message": model.transcript, "original": model.copyOriginalEnabled ? model.originalTranscript : "",
             "resultTitle": model.copyCardTitle, "notice": model.insertNotice,
             "permission": model.insertNotice.localizedCaseInsensitiveContains("Accessibility")

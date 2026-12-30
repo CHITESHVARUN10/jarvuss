@@ -273,7 +273,7 @@ final class DesktopSession {
             "testRunning": CommandTestHarness.shared.isRunning,
             "dictation": ["formatted": dictation.lastPolished.isEmpty ? dictation.lastOriginal : dictation.lastPolished,
                           "original": dictation.copyOriginalEnabled ? dictation.lastOriginal : ""],
-            "recent": app.recentCommands, "logCount": app.logs.count, "history": Array(app.logs.suffix(35).reversed()),
+            "recent": app.recentCommands, "logCount": app.logs.count, "history": Array(app.logs.suffix(100).reversed()),
             "appNotes": app.appNotes.notes.map { ["app": $0.app, "text": $0.text] },
             "folders": folders(), "routines": app.automations.map(routineValues), "actionTypes": actionTypes()
         ]
@@ -421,7 +421,7 @@ final class DesktopSession {
         case "checkModel": model.checkForUpdates()
         case "installModel": model.installLatest()
         case "installSpeechModel":
-            try speechModels.install(args["id"] as? String ?? "")
+            try speechModels.install(args["id"] as? String ?? "", select: args["select"] as? Bool == true)
         case "cancelSpeechModel": speechModels.cancel(args["id"] as? String ?? "")
         case "cancelModel": model.cancel()
         case "addAppNote", "removeAppNote":
@@ -536,6 +536,11 @@ final class DesktopSession {
         switch key {
         case "helperMode": if let mode = BackendMode(rawValue: text) { app.backendMode = mode }
         case "memoryLimit": if let limit = Int(text), [0, 2, 4, 6, 8].contains(limit) { app.memoryLimitGB = limit }
+        case "shortcutEngine":
+            if ShortcutSpeechModel(rawValue: text) != nil, (try? speechModels.runtime(text)) != nil {
+                UserDefaults.standard.set(text, forKey: ShortcutSpeechModel.key)
+                speechModels.prepare(text)
+            }
         case "modelIdle":
             if let minutes = Int(text) { dictation.updateModelIdleTimeout(minutes: minutes) }
         case "locale":

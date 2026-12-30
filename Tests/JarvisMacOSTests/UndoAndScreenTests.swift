@@ -84,6 +84,98 @@ final class UndoAndScreenTests: XCTestCase {
         XCTAssertFalse(AutoScroller.shared.obey("faster"), "Nothing is scrolling")
     }
 
+    func testOneClickOfALongerRequestIsNotTheOther() {
+        func names(_ spoken: String, _ request: String, _ label: String) -> Bool { ScreenMemory.names(ScreenMemory.words(spoken), in: request, of: label) }
+        let request = "click on the profile picture and then YouTube studio"
+        XCTAssertFalse(names("YouTube studio", request, "Account menu"))
+        XCTAssertTrue(names("YouTube studio", request, "YouTube Studio"))
+        XCTAssertTrue(names("profile picture", "click the profile picture", "Account menu"))
+    }
+
+    func testAnOpenMenuIsListedOnALongPage() {
+        func item(_ label: String, _ pid: pid_t) -> ScreenElement { ScreenElement(element: AXUIElementCreateApplication(pid), label: label, role: "AXLink", frame: CGRect(x: 0, y: 0, width: 9, height: 9)) }
+        let page = (1...300).map { item("Video \($0)", pid_t($0)) }, menu = [item("Settings", 501), item("YouTube Studio", 502)]
+        let before = Set(page.map { CFHash($0.element) })
+        let opened = ControlTools.chosen(page + menu, wanted: [], before: before).map(\.label)
+        XCTAssertEqual(opened.count, 160)
+        XCTAssertEqual(opened.first, "Video 1")
+        XCTAssertEqual(Array(opened.suffix(2)), ["Settings", "YouTube Studio"])
+        let named = ControlTools.chosen(page + menu, wanted: ControlTools.wanted("click on YouTube studio"), before: nil).map(\.label)
+        XCTAssertEqual(named.last, "YouTube Studio")
+        XCTAssertEqual(ControlTools.chosen(menu, wanted: [], before: nil).count, 2)
+    }
+
+    /// Controls the screen: a page with more links than the list holds, and a menu that comes last.
+    func testClicksInsideAMenuItJustOpened() async throws {
+        guard ProcessInfo.processInfo.environment["JARVIS_TEST_MENU"] == "1" else { throw XCTSkip("Takes over the screen") }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let page = dir.appendingPathComponent("menu.html")
+        try """
+        <title>start</title><body><button aria-label="Account menu" onclick="setTimeout(()=>{m.hidden=!m.hidden},250)">o</button>
+        <div id=d style="display:flex;flex-wrap:wrap;gap:3px;font-size:9px"></div>
+        <div id=m hidden style="position:fixed;top:40px;right:10px;background:#ddd"><a href="#a">Google Account</a><br><a href="#s" onclick="document.title='studio'">YouTube Studio</a></div>
+        <script>d.innerHTML=Array.from({length:300},(_,i)=>'<a href="#'+i+'">Link '+i+'</a>').join('')</script>
+        """.write(to: page, atomically: true, encoding: .utf8)
+        let chrome = Process()
+        chrome.executableURL = URL(fileURLWithPath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        chrome.arguments = ["--user-data-dir=\(dir.path)/profile", "--no-first-run", "--no-default-browser-check", "--window-size=1000,800", "--app=\(page.absoluteString)"]
+        chrome.standardError = FileHandle.nullDevice
+        try chrome.run()
+        defer { chrome.terminate(); chrome.waitUntilExit(); try? FileManager.default.removeItem(at: dir) }
+        try await Task.sleep(for: .seconds(3))
+        let app = try XCTUnwrap(NSRunningApplication(processIdentifier: chrome.processIdentifier))
+        app.activate()
+        try await Task.sleep(for: .seconds(1))
+        guard FrontApp.shared.target == app else { throw XCTSkip("Chrome did not come to the front") }
+        AX.wake(app.processIdentifier)
+        try await Task.sleep(for: .seconds(2.5))
+        func title() -> String { AX.element(AXUIElementCreateApplication(app.processIdentifier), kAXMainWindowAttribute).flatMap { AX.string($0, kAXTitleAttribute) } ?? "" }
+        let was = LiveControl.shared.isEnabled
+        LiveControl.shared.isEnabled = true
+        defer { LiveControl.shared.isEnabled = was }
+
+        let tools = ControlTools(enabled: { true }) { _ in ToolReply("ok") }, turn = ControlTools.Turn(takeover: { false }) { _ in }
+        tools.bind(turn)
+        let first = await tools.readScreen() ?? ""
+        XCTAssertFalse(first.contains("YouTube Studio"))
+        // The assistant opens the menu and gets a list that shows it.
+        let reply = await tools.perform(try XCTUnwrap(AgentStep("@click Account menu")))
+        try await Task.sleep(for: .milliseconds(500))
+        let start = ContinuousClock.now, second = await tools.readScreen() ?? ""
+        print("LIVE list: \(reply.text), \(second.split(separator: "\n").count) lines in \((ContinuousClock.now - start) / .milliseconds(1)) ms")
+        XCTAssertTrue(second.contains("YouTube Studio"))
+        turn.end()
+        _ = await LiveControl.shared.click("account menu", noun: "")
+        try await Task.sleep(for: .milliseconds(900))
+
+        // The direct way, exactly as it was spoken.
+        if FrontApp.shared.target != app { app.activate(); try await Task.sleep(for: .milliseconds(600)) }
+        guard FrontApp.shared.target == app else { throw XCTSkip("Another app came to the front") }
+        let plan = RustPipeline.map(corePrepareCommandPlan(raw: "click on the profile picture and then YouTube studio").actions ?? [])
+        XCTAssertEqual(plan.count, 2)
+        let began = ContinuousClock.now, results = await ActionExecutor().execute(plan: plan, onStepStart: { _ in }, onStepComplete: { print("LIVE step: \($0.message)") })
+        print("LIVE both steps: \((ContinuousClock.now - began) / .milliseconds(1)) ms → \(title())")
+        XCTAssertTrue(results.allSatisfy(\.success))
+        XCTAssertTrue(title().contains("studio"), title())
+    }
+
+    /// Controls the screen: a program in Finder's Applications folder.
+    func testPointsAtAnAppInFinder() async throws {
+        guard let name = ProcessInfo.processInfo.environment["JARVIS_TEST_POINT"] else { throw XCTSkip("Takes over the screen") }
+        NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications"))
+        try await Task.sleep(for: .seconds(2))
+        guard FrontApp.shared.target?.bundleIdentifier == "com.apple.finder" else { throw XCTSkip("Finder did not come to the front") }
+        let was = LiveControl.shared.isEnabled
+        LiveControl.shared.isEnabled = true
+        defer { LiveControl.shared.isEnabled = was }
+        let plan = RustPipeline.map(corePrepareCommandPlan(raw: "point \(name) to me").actions ?? []), start = ContinuousClock.now
+        let results = await ActionExecutor().execute(plan: plan, onStepStart: { _ in }, onStepComplete: { _ in })
+        print("LIVE point: \(results.map(\.message)) \((ContinuousClock.now - start) / .milliseconds(1)) ms")
+        XCTAssertEqual(results.first?.success, true)
+        try await Task.sleep(for: .seconds(1))
+    }
+
     func testMemoryKnowsWhatWasPointedAt() {
         func names(_ spoken: String, _ request: String) -> Bool { ScreenMemory.names(ScreenMemory.words(spoken), in: request) }
         XCTAssertTrue(names("the search bar", "can you point where the search bar is"))

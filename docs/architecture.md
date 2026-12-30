@@ -76,9 +76,10 @@ accepts phrases that read as commands; "Jarvis" alone accepts the next phrase.
 "Jarvis, stop listening" turns the microphone off.
 
 Both shortcuts share one model setting. Rust owns microphone capture, silence
-detection and recording generations for Fluid Speech Pro. The
+detection and recording generations for Parakeet v2, which runs through
+Core ML on the Neural Engine. macOS prepares a model once, when it is first chosen. The
 model starts loading when capture opens. It can decode during a breath pause,
-with a 20-second ceiling on new audio and a one-second overlap.
+with a 14-second ceiling on new audio and a one-second overlap.
 The idle timeout defaults to 15 minutes and can be changed under Voice & Speech
 → Recognition.
 Jarvis merges overlapping text and decodes the remaining audio at Stop.
@@ -132,7 +133,7 @@ cannot be interrupted by a user-space deadline.
 through queued command work, planning and execution. New pipeline
 events contain metadata/timing by default and rotate to one predecessor.
 Existing command logs and opt-in dictation text diagnostics remain separate.
-Settings → General → Advanced & safeguards → Correct a command writes a private reviewed record with the associated
+Settings → General → Advanced → Command safeguards → Correct a command writes a private reviewed record with the associated
 request ID when available. Nothing uploads or starts training from this UI.
 
 `evaluate_pipeline.py` separates WER, exact plans, verified effects and p50/p95

@@ -129,6 +129,7 @@ TYPES = [
          "DesktopCommand", "AppCommand", "FileTask", "FileOperation", "ScreenControl"]
 FUNCS = {"commandParts": "coreCommandParts", "commandVerbCount": "coreCommandVerbCount", "mediaContentWords": "coreMediaContentWords", "parseMediaCommand": "coreParseMediaCommand", "ruleCommand": "coreRuleCommand", "cleanCommand": "coreCleanCommand", "nativeIntentParseCancellable": "coreNativeIntentParseCancellable", "findIndexedProjects": "coreFindIndexedProjects", "invalidateProjectIndex": "coreInvalidateProjectIndex", "compileRoutineAction": "coreCompileRoutineAction", "mapIntentsWithSource": "coreMapIntentsWithSource", "nativeCommand": "coreNativeCommand", "fastCommand": "coreFastCommand", "parseFileQuery": "coreParseFileQuery", "parseSettings": "coreParseSettings", "normalizeCompact": "coreNormalizeCompact",
          "personalCommand": "corePersonalCommand",
+         "t3Command": "coreT3Command", "matchThreads": "coreMatchThreads",
          "prepareCommandPlan": "corePrepareCommandPlan",
          "commandSafety": "coreCommandSafety", "requestSafety": "coreRequestSafety",
          "localSearchAction": "coreLocalSearchAction",

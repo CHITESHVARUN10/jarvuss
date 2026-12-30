@@ -65,6 +65,7 @@ final class DesktopController {
             return await reversible(op)
         case .mediaSeek, .mediaSpeed, .mediaPlay, .mediaPause, .mediaMute, .mediaUnmute, .mediaRestart, .skipAd, .mediaNext, .mediaPrevious, .mediaFullscreen, .captions:
             return await player(command)
+        case _ where op.isThread: return await T3Code.perform(command)
         case .openChat, .searchChats:
             let front = FrontApp.shared.target?.localizedName?.filter { $0.isLetter } ?? ""
             let app = !command.place.isEmpty ? command.place : ChatOpener.supports(front) ? front : "WhatsApp"
@@ -363,6 +364,9 @@ final class DesktopController {
         guard FrontApp.shared.hasKeys(app), !Task.isCancelled else { return failed(Self.moved) }
         guard !Self.passwordFieldFocused(app) else { return failed(Self.noPasswords) }
         let terminal = Self.isTerminal(app), sensitive = ControlTools.sensitive(text) || ControlTools.showsSecret(text)
+        if !terminal, !sensitive, let typed = await ScreenReader.typeInPicker(text, app) {
+            return typed ? done("Typed it in \(app.localizedName ?? "the front app").", verified: true) : failed("The search field didn’t take the text.")
+        }
         if terminal {
             guard case .allowed = SafetyGuard.validate(request: text) else { return failed("Jarvis does not type that command into a terminal.") }
         }

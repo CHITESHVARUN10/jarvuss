@@ -47,7 +47,7 @@
       <button data-view="appearance" data-i="appearance">Appearance<span class="keyhint">⌘5</span></button>
       <button data-view="settings" data-i="settings">Settings<span class="keyhint">⌘6</span></button>
     </nav>
-    <div class="footer"><button class="pick-model" data-act="speech" aria-label="Open speech settings"><span class="badge" data-i="wave"></span><span class="details"><strong id="engShortcut"></strong><small><span class="dot" id="engDot"></span><span id="engStatus">On device</span></small></span><span data-i="chevrons"></span></button></div>
+    <div class="footer"><button class="pick-model" data-act="models" aria-label="Change shortcut speech model"><span class="badge" data-i="wave"></span><span class="details"><strong id="engShortcut"></strong><small><span class="dot" id="engDot"></span><span id="engStatus">On device</span></small></span><span data-i="chevrons"></span></button></div>
   </aside>
   <div id="scrim" data-act="sidebar" hidden></div>
   <main>
@@ -90,9 +90,11 @@
           <div class="segment" id="voiceSeg" role="group" aria-label="Voice section"><button data-tab="recognition" aria-pressed="true">Recognition</button><button data-tab="dictation" aria-pressed="false">Dictation</button></div>
 
           <div id="voice-recognition">
-            <section class="section"><h3>Speech</h3><div class="group">
+            <section class="section"><h3>Speech models</h3><div class="group">
               <div class="line"><div>Shortcut speech<small>For voice commands and dictation.</small></div>
-                <span class="value" id="shortcutModel"></span></div>
+                <select id="shortcutModel" data-pref="shortcutEngine" aria-label="Shortcut speech model">
+                  <option value="parakeet" disabled>Parakeet v2 (not installed)</option>
+                </select></div>
               <div class="line"><div>Unload when idle<small>Minutes before the speech model leaves memory. Enter 0 to keep it loaded.</small></div>
                 <span class="unit"><input class="field num" type="number" min="0" max="1440" value="15" data-pref="modelIdle" aria-label="Speech model idle timeout in minutes">min</span></div>
               <div class="line"><div>Live listening language<small>Uses Apple Speech on this Mac. A locale such as en-IN, en-US or en-GB.</small></div>
@@ -137,7 +139,13 @@
       <section class="view" id="view-activity" aria-label="Activity" hidden>
         <div class="page">
           <div class="segment" id="activitySeg" role="group" aria-label="Activity"><button data-f="all" aria-pressed="true">All</button><button data-f="commands" aria-pressed="false">Commands</button><button data-f="dictation" aria-pressed="false">Dictation</button><button data-f="stats" aria-pressed="false">Statistics</button></div>
-          <div id="activityLog"><div class="rowhead"><h3>Recent</h3><span class="value" id="logCount"></span></div><div class="log" id="logList"></div></div>
+          <div id="activityLog">
+            <div class="rowhead">
+              <label class="log-search" data-i="search"><input type="search" id="logSearch" placeholder="Search recent activity" aria-label="Search recent activity"></label>
+              <span class="value" id="logCount" role="status"></span>
+            </div>
+            <div id="logList"></div>
+          </div>
           <div id="activityStats" hidden>
             <div class="stats-head"><h3>Usage</h3><div class="segment" id="rangeSeg" role="group" aria-label="Range"><button data-range="day" aria-pressed="false">Day</button><button data-range="week" aria-pressed="true">Week</button><button data-range="year" aria-pressed="false">Year</button><button data-range="lifetime" aria-pressed="false">Lifetime</button></div></div>
             <div id="usage" aria-live="polite"></div>
@@ -170,20 +178,15 @@
 
           <div id="set-general">
             <div id="generalMain">
-              <section class="section"><h3>General</h3><div class="group">
-                <div class="line"><div>Open Jarvis at login<small>Ready when you sign in to macOS.</small></div><button role="switch" data-pref="login" aria-label="Open Jarvis at login" aria-checked="false"><span class="toggle"></span></button></div>
-                <div class="line"><div>Workspace folder<small>Where file search and commands look first.</small></div><select id="workspaceFolder" class="folder-select" aria-label="Workspace folder"></select></div>
-                <button class="option" data-sheet="behavior"><div>Assistant behavior<small>Which assistant answers, voice and app notes.</small></div><span data-i="next" class="go-wrap"></span></button>
+              <section class="section"><h3>Startup &amp; workspace</h3><div class="group">
+                <div class="line"><div>Open Jarvis at login</div><button role="switch" data-pref="login" aria-label="Open Jarvis at login" aria-checked="false"><span class="toggle"></span></button></div>
+                <div class="line"><div>Workspace folder<small>Where Jarvis looks first for files.</small></div><select id="workspaceFolder" class="folder-select" aria-label="Workspace folder"></select></div>
               </div></section>
-              <section class="section"><h3>Model updates</h3><div class="group">
-                <div class="line"><div>Intent command model<small id="modelDesc">Checking the installed model…</small></div>
-                  <div class="row-actions"><div class="progress" id="modelProg" hidden><i></i></div><button class="plain" id="modelCheck">Check for updates</button><button class="cta" id="modelInstall" hidden>Install update</button></div></div>
-              </div></section>
-              <section class="section"><h3>More settings</h3><div class="group">
-                <button class="option" data-sub="display"><div class="lead"><span class="tile orange" data-i="sun"></span><div>Display &amp; sound<small>Brightness, volume and display recovery.</small></div></div><span data-i="next" class="go-wrap"></span></button>
-                <button class="option" data-sub="files"><div class="lead"><span class="tile" data-i="folder"></span><div>Files &amp; projects<small>Project folders, aliases and file search.</small></div></div><span data-i="next" class="go-wrap"></span></button>
-                <button class="option" data-sub="services"><div class="lead"><span class="tile teal" data-i="server"></span><div>Local services<small>The local helper, history and Spotify.</small></div></div><span data-i="next" class="go-wrap"></span></button>
-                <button class="option" data-sub="safeguards"><div class="lead"><span class="tile grey" data-i="shield"></span><div>Advanced &amp; safeguards<small>Command limits, memory limit and diagnostics.</small></div></div><span data-i="next" class="go-wrap"></span></button>
+              <section class="section"><h3>Assistant &amp; Mac</h3><div class="group">
+                <button class="option" data-sheet="behavior" data-i="wave"><div>Assistant behavior<small>Choose an assistant, voice and app notes.</small></div><span data-i="next" class="go-wrap"></span></button>
+                <button class="option" data-sub="display" data-i="sun"><div>Display &amp; sound</div><span data-i="next" class="go-wrap"></span></button>
+                <button class="option" data-sub="files" data-i="folder"><div>Files &amp; projects</div><span data-i="next" class="go-wrap"></span></button>
+                <button class="option" data-sub="services" data-i="server"><div>History &amp; services<small>Saved requests, Spotify and the local helper.</small></div><span data-i="next" class="go-wrap"></span></button>
               </div></section>
               <section class="section"><h3>Keyboard shortcuts</h3><div class="group">
                 <div class="line"><div>Voice command</div><kbd>⇧⌘A</kbd></div>
@@ -191,6 +194,13 @@
                 <div class="line"><div>Search files</div><kbd>⌘K</kbd></div>
                 <div class="line"><div>Restore display visibility</div><kbd>⇧⌘R</kbd></div>
               </div></section>
+              <details class="more"><summary><span data-i="next"></span>Advanced<small>Model updates and safeguards</small></summary>
+                <div class="group">
+                  <div class="line"><div>Command model<small id="modelDesc">Checking the installed model…</small></div>
+                    <div class="row-actions"><div class="progress" id="modelProg" hidden><i></i></div><button class="plain" id="modelCheck">Check for updates</button><button class="cta" id="modelInstall" hidden>Install update</button></div></div>
+                  <button class="option" data-sub="safeguards"><div>Command safeguards<small>Command limits, memory and diagnostics.</small></div><span data-i="next" class="go-wrap"></span></button>
+                </div>
+              </details>
             </div>
             <div id="generalSub" hidden>
               <button class="crumb" id="crumb" data-i="back">General</button>
@@ -199,20 +209,24 @@
           </div>
 
           <div id="set-setup" hidden>
-            <div class="group"><div class="setup-hero">
-              <div class="ring"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="27" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="6"/><circle id="ringArc" cx="32" cy="32" r="27" fill="none" stroke="var(--tint)" stroke-width="6" stroke-linecap="round" stroke-dasharray="169.6" stroke-dashoffset="169.6" style="transition:stroke-dashoffset .8s"/></svg><b id="ringVal"></b></div>
-              <div><h3 id="setupTitle">Almost ready</h3><p>Voice shortcuts need microphone access and one selected speech model. Everything else is optional.</p></div>
-              <button class="cta" id="openGuide">Open guide</button>
-            </div></div>
-            <section class="section" style="margin-top:26px"><h3>Speech model</h3><div class="group" id="speechModels"></div></section>
-            <section class="section" id="setupList"><h3>Permissions and commands</h3><div class="group" id="setupCore"></div>
-              <details class="more"><summary><span data-i="next"></span>Extras</summary><div class="group" id="setupExtras"></div></details>
-            </section>
+            <div class="setup-hero">
+              <div class="ring" aria-hidden="true"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="27"/><circle id="ringArc" cx="32" cy="32" r="27" stroke-dasharray="169.6" stroke-dashoffset="169.6"/></svg><b id="ringVal"></b></div>
+              <div role="status"><h2 id="setupTitle">Checking setup…</h2><p id="setupHint"></p></div>
+              <button class="plain" id="openGuide">Open guide</button>
+            </div>
+            <div id="setupList">
+              <section class="section"><h3>Voice shortcuts</h3><div class="group">
+                <div id="setupCore"></div>
+                <div id="speechModels"></div>
+              </div></section>
+              <section class="section"><h3>Optional features</h3><div class="group" id="setupOptions"></div></section>
+              <details class="more"><summary><span data-i="next"></span>Advanced<small>Local helper and Spotify</small></summary><div class="group" id="setupExtras"></div></details>
+            </div>
           </div>
 
           <div id="set-about" hidden>
             <section class="section"><h3>On this Mac</h3><div class="group">
-              <div class="line"><div>Speech</div><span class="row-actions"><span class="value" id="buildSpeech"></span></span></div>
+              <div class="line"><div>Speech</div><span class="row-actions"><span class="value" id="buildSpeech"></span><button class="plain" data-act="models">Change…</button></span></div>
               <div class="line"><div>Intent recognition</div><span class="value" id="engIntent">T5 Small</span></div>
               <div class="line"><div>Text formatting</div><span class="value">On this Mac</span></div>
             </div></section>
@@ -222,16 +236,16 @@
               <div class="line"><div>Binary ID</div><span class="value" id="buildBinary"></span></div>
               <div class="line"><div>Architecture</div><span class="value" id="buildArchitecture"></span></div>
             </div></section>
-            <section class="section"><h3>Engine &amp; diagnostics</h3><div class="group">
+            <details class="more"><summary><span data-i="next"></span>Advanced<small>Engine, diagnostics and testing</small></summary><div class="group">
               <div class="line"><div>Rust pipeline<small>Understand commands with the native Rust core.</small></div><button role="switch" data-pref="rust" aria-label="Rust pipeline" aria-checked="false"><span class="toggle"></span></button></div>
               <div class="line"><div>Diagnostics<small>Session logs and crash reports stay on this Mac.</small></div><div class="row-actions"><button class="plain" data-native="openLogs">Open logs</button><button class="plain" data-native="copyDiagnostics">Copy crash summary</button></div></div>
-              <div class="line"><div>Command testing<small>See how the intent router plans a command, without running it.</small></div><div class="row-actions"><button class="cta" id="runnerToggle">Start test runner</button><button class="plain" id="fullRunner">Open full runner</button></div></div>
+              <div class="line"><div>Command testing<small>Preview a command without running it.</small></div><div class="row-actions"><button class="cta" id="runnerToggle">Start test runner</button><button class="plain" id="fullRunner">Open full runner</button></div></div>
               <div class="runner" id="runner" hidden>
                 <div class="row-actions"><input class="field" id="runnerInput" placeholder="open spotify and play liked songs" aria-label="Command to evaluate"><button class="cta" id="runnerGo">Evaluate</button></div>
                 <p class="note" style="margin:10px 0"><span id="runnerStatus">Waiting for a command</span> · Dry run, nothing executes</p>
                 <pre class="json" id="runnerOut">{ }</pre>
               </div>
-            </div></section>
+            </div></details>
           </div>
         </div>
       </section>

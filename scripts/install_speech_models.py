@@ -28,19 +28,22 @@ def install(model, root):
         modified = False
         for asset in model["files"]:
             saved, target = destination / asset["name"], stage / asset["name"]
+            target.parent.mkdir(parents=True, exist_ok=True)
             if verified(saved, asset["sha256"]):
                 target.hardlink_to(saved)
                 continue
             modified = True
-            print(f"{model['name']}: downloading {target.name}", flush=True)
+            print(f"{model['name']}: downloading {asset['name']}", flush=True)
             subprocess.run(["curl", "-fLsS", "--retry", "2", "--max-time", "1800",
                             asset["url"], "-o", str(target)], check=True)
             if not verified(target, asset["sha256"]):
-                raise ValueError(f"Checksum failed for {target.name}")
+                raise ValueError(f"Checksum failed for {asset['name']}")
         if modified:
             destination.mkdir(exist_ok=True)
-            for target in stage.iterdir():
-                target.replace(destination / target.name)
+            for asset in model["files"]:
+                target = destination / asset["name"]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                (stage / asset["name"]).replace(target)
         print(f"{model['name']}: verified at {destination}", flush=True)
 
 

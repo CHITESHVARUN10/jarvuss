@@ -12,7 +12,7 @@ for option in "$@"; do
     --no-open) OPEN_APP=0 ;;
     --install) INSTALL_APP=1 ;;
     --speech-models=*) speech_selection="${option#--speech-models=}"; SPEECH_MODELS+=("${(@s:,:)speech_selection}") ;;
-    *) echo "Usage: $0 [--refresh-app] [--install] [--no-open] [--speech-models=fluid]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--refresh-app] [--install] [--no-open] [--speech-models=all|parakeet]" >&2; exit 2 ;;
   esac
 done
 
@@ -100,19 +100,15 @@ if (( ${#SPEECH_MODELS} )); then
   # Rebuild the folder so removed models (Whisper, SpeedASR, Moonshine) never linger.
   rm -rf "$APP_RESOURCES/speech-models"
   mkdir -p "$APP_RESOURCES/speech-models"
-  for speech_model in fluid; do
+  for speech_model in parakeet; do
     if (( ${SPEECH_MODELS[(Ie)all]} || ${SPEECH_MODELS[(Ie)$speech_model]} )); then
       mkdir -p "$APP_RESOURCES/speech-models/$speech_model"
       rsync -a --delete "$ROOT_DIR/.build/speech-weights/$speech_model/" "$APP_RESOURCES/speech-models/$speech_model/"
     fi
   done
 fi
-rm -rf "$APP_RESOURCES/speech-models/moonshine"
-# The app cannot write into its signed bundle, so make the faster encoder graph here.
-for speech_model in "$APP_RESOURCES/speech-models/fluid/"*(/N); do
-  "$APP_CONTENTS/Frameworks/JarvisSpeech/JarvisOfflineSpeech" fluid "$speech_model" prepare \
-    || echo "[Package][WARN] Fluid Speech Pro will use its slower original graph"
-done
+# Models of older versions, which nothing reads any more.
+rm -rf "$APP_RESOURCES/speech-models/moonshine" "$APP_RESOURCES/speech-models/fluid"
 mkdir -p "$APP_RESOURCES/native"
 # Older builds staged a speaker model under voice/. Leave it out and drop it from the bundle.
 rsync -a --delete --delete-excluded --exclude=/voice/ "$ROOT_DIR/.build/native-runtime/" "$APP_RESOURCES/native/"

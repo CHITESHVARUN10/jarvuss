@@ -30,7 +30,10 @@ final class DictationAppDelegate: NSObject, NSApplicationDelegate {
         DictationController.shared.launch()
         // Service startup must not depend on a WindowGroup appearing (a
         // second instance or restored windowless launch can have no scene).
-        Task { @MainActor in await AppState.shared?.bootstrap() }
+        Task { @MainActor in
+            await AppState.shared?.bootstrap()
+            SpeechModels.shared.prepare(ShortcutSpeechModel.selected.rawValue)
+        }
         guard !isTest else { return }
         registerDictationHotkey()
         NSLog("[Jarvis] Dictation ready (⌘⇧D dictate · ⌘⇧A action)")
