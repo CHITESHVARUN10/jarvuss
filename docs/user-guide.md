@@ -171,9 +171,10 @@ before sharing. Stopping/cancelling cannot undo completed actions.
     permission, are never saved by Jarvis, and are not taken of a screen that
     shows a password field, code or key.
   - The orb at the top centre of the screen shows the words it hears, the step it
-    is on and the answer. Its white button stops the running request, or turns
-    assistant mode off when nothing runs. Clicking, scrolling or typing
-    yourself also stops it; moving the mouse does not.
+    is on and the answer. Its white button stops what is running. When nothing
+    runs, it pauses the microphone: assistant mode stays on, **Listen** goes on
+    and **×** turns the mode off. “Pause listening” does the same. Clicking,
+    scrolling or typing yourself also stops a request; moving the mouse does not.
   - “Undo that”, or the Undo button beside the answer, takes back the last request:
     typed text, a new tab, moved or renamed files, an opened app, volume,
     brightness, drawings and window moves. It works for ten minutes. Sent
@@ -186,7 +187,17 @@ before sharing. Stopping/cancelling cannot undo completed actions.
   - It knows which text box is active and what is selected, and can copy and paste.
     It asks before pasting something that looks like a password or key, or when
     you did not mention pasting.
-  - “Open the fifth video” counts the ones you can see, from the top left.
+  - “Open the fifth video” counts the ones you can see, from the top left. “Number
+    the videos I can see” puts a number on each, and “open number 3” opens it.
+  - “Type here” types everything you say, over pauses, until you say “stop typing”,
+    change to another app or text box, or are quiet for a minute. “New line”,
+    “scratch that” and “send” work meanwhile; sending asks first. Say “Jarvis, …”
+    to give another command. A long “type …” also waits a few seconds for more.
+  - “Close the settings page” or “close this” closes that panel, dialog or menu and
+    leaves the app open. “Which tabs are open?” lists the browser’s tabs, and “close
+    the GitHub and YouTube tabs” closes them by name.
+  - “Take a screenshot of this” saves the screen with the marks on it and without
+    the orb.
   - “List the Wi-Fi networks” writes the list on a card you can drag, copy or close.
   - “Search …” uses the search field of the app in front; in a browser it searches
     the web. “The first option” after that means the first result.
@@ -198,7 +209,8 @@ before sharing. Stopping/cancelling cannot undo completed actions.
   - It can draw, write by hand, highlight, underline, circle, point arrows and put
     up speech bubbles: “draw a cat”, “highlight the second heading”, “where do I
     change the font?”. Drawings stay until you say “remove the cat” or “clear the
-    drawing”; arrows and notes leave with your next request.
+    drawing”. Rings, arrows and numbers belong to what they mark: they go when you
+    scroll, click it, or change the tab, window or app.
   - Removing text or a drawing is allowed. Shell commands and deleting files,
     folders, disks or apps are blocked, and it does not work in terminal apps.
   - The assistant has no tools of its own; Jarvis checks and runs every step, and
@@ -215,11 +227,12 @@ before sharing. Stopping/cancelling cannot undo completed actions.
 - **SafetyGuard**: blocks sudo, destructive operations, protected paths, and installs before anything runs.
 
 **The rest**
-- **Setup pane (first run)**: a checklist that detects what's missing and fixes it in-app — microphone and Accessibility grants, the Whisper model plus a custom model-folder picker, Ollama (install via brew / start / pull `qwen2.5:1.5b-instruct` with download status), PostgreSQL (install, start, **create the jarvis database with an editable user + password**, configure itself, enable logging), and native Spotify permissions. Reopen it anytime from the rail.
+- **First-run guide and Setup**: the guide walks a new user through the microphone, permissions, a speech model and an optional AI assistant. **Settings → Setup** shows the same items afterwards, with Ollama and Spotify under **Extras**.
 - **Recording duration**: Voice & speech → Dictation → *Maximum recording time* accepts 1–60 minutes (default 5). It applies to the next ⌘⇧D or ⌘⇧A recording; the floating panel shows elapsed audio time and the active limit. Capture stops and transcribes automatically at that limit, preserving the beginning and end. The bundled English punctuation model can format long prose. The Qwen pass for lists and self-corrections retains the full rules-formatted text if it reaches its length or time limit.
-- **On-demand local helper (default: Automatic)**: the bundled native helper serves database connection settings. It starts for that feature and idles out after 2 minutes. Learned intent inference runs inside Jarvis without starting a helper. Settings → General → Assistant behavior → *Backend* offers Automatic / Always running / Off; Off also disables learned parsing. Python is used only by development/training tools. See [native runtime migration and benchmarks](native-runtime-migration.md).
+- **On-demand local helper (default: Automatic)**: the bundled native helper shares the command model with developer tools on this Mac. Jarvis itself does not need it. It idles out after 2 minutes. Learned intent inference runs inside Jarvis without starting a helper. Settings → General → Assistant behavior → *Backend* offers Automatic / Always running / Off; Off also disables learned parsing. Python is used only by development/training tools. See [native runtime migration and benchmarks](native-runtime-migration.md).
 - **Insights**: local stats on dictation, commands, success rates, LLM usage.
-- **Connections**: Spotify (native macOS controls) and PostgreSQL (schema-browsing status/credentials/test).
+- **History**: usage totals and spoken requests are kept in one SQLite file, `~/Library/Application Support/Jarvis/jarvis.sqlite`. Turn off **Settings → General → Local services → Save what Jarvis hears** to stop saving spoken requests there. No database server is needed.
+- **Connections**: Spotify (native macOS controls).
 - **rail + panes shell**: Setup, Assistant, Voice, Routines, Connections, Insights, System, About.
 - **Start at login**: Settings → General → Assistant behavior — macOS opens Jarvis for you when you log in (Login Items via `SMAppService`; no helper app).
 - **Memory guard**: if the app's footprint ever exceeds the limit (Settings → General → Assistant behavior, default ~¼ of RAM), it writes the reason to `~/Library/Application Support/Jarvis/logs/memory.log` and terminates itself instead of dragging your Mac into swap.
@@ -437,23 +450,29 @@ or say "Jarvis, open chrome" hands-free.
 
 ## 🛠️ Installation & Setup
 
-### First run: the Setup pane
+### New here: one command
 
-On first launch the app opens on **Setup** — a checklist with inline fixes, so
-the manual steps below become optional:
+After cloning, run this in the project folder:
 
-- **Microphone / Accessibility** — grant buttons, right there.
-- **Whisper model** — status, active file path, auto-download, verification, and an in-app retry that resumes partial downloads. Optionally choose a model folder; the selection applies on the next launch.
-- **Ollama** — Install, Start, or **Pull model**. A refused interactive request can launch the installed desktop app in the background and retry once. If the service is already running but the model is missing, choose **Pull model**. Local speech and native commands work independently of Ollama.
-- **PostgreSQL (optional)** — Install & start, then **Create** the `jarvis_db` database + `jarvis_user` role. A blank new-role password generates a secure password and saves it to the Keychain. If the server requires authentication, supply its existing administrator name/password in the separate administrator fields; these credentials are used only during setup. Existing Jarvis role passwords are preserved and verified before setup reports success.
-- **Local helper (optional)** — Start the helper included with Jarvis. Voice models remain lazy-loaded; no Python installation is needed to use the packaged app.
-- **Spotify (optional)** — install and sign in to the desktop app; allow Automation and Accessibility for native controls.
+```zsh
+./scripts/setup.zsh
+```
 
-Nothing on this checklist blocks dictation: mic + Whisper are the only requirements, and the Whisper download starts automatically at launch. PostgreSQL setup preserves existing role passwords; use the existing password or configure an existing database in Settings → General.
+It lists everything that is missing, asks before installing anything, then builds
+and opens Jarvis. `./scripts/setup.zsh --check` only checks. Steps 1 to 3 below
+are for doing it by hand.
 
-At 100% download, the model is still verified before it becomes ready. If setup fails, the Whisper detail shows the actual error and **Retry model setup** resumes the download without restarting. New installs store the model under `~/Library/Application Support/Jarvis/models`; an existing AgentTalk model or partial download is reused in place. The active path is shown in Setup.
+### First run: the guide
 
-Audio input uses the device's native format and converts it to mono 16 kHz for Whisper. Other apps can usually share the microphone; an unavailable/exclusive input, device change, or stopped audio stream produces a visible error with **Retry**. No-speech recordings also show an error instead of silently disappearing. On a fresh install, ⌘⇧A with verification enabled requires enrollment in **Voice**; dictation (⌘⇧D) does not require enrollment or Ollama.
+A new installation opens a short guide: microphone, permissions, one speech
+model, an optional AI assistant, and a few phrases to try. Only the microphone and
+one speech model are needed. You can skip it, quit midway, and open it again in
+**Settings → Setup**. If Jarvis was used on this Mac before, it stays closed.
+
+- **Speech model** — Moonshine v2 Medium (English, 303 MB) or Fluid Speech Pro (25
+  languages, 801 MB). A download can be paused and resumed, and is checked before use.
+- **AI assistant** — sign in through the program itself, then choose **Check again**.
+- **Extras** in Settings → Setup hold Ollama and Spotify.
 
 ### 1) Prerequisites (macOS)
 
@@ -462,7 +481,7 @@ and the native speech dependencies all use a 26.0 deployment target.
 
 ```zsh
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-brew install cmake ffmpeg portaudio ollama postgresql@18 rust
+brew install cmake ffmpeg portaudio ollama rust
 ```
 
 ### 2) Local models
@@ -502,7 +521,7 @@ After frontend changes, refresh an existing bundle without reinstalling backend 
 
 `--install` quits the running app, updates `/Applications/Jarvis.app`, verifies its binary ID/signature, and opens that copy. Omit it to refresh only `.build/Jarvis.app`. `swift build` alone updates the development executable, leaving both app bundles unchanged. About shows the source revision and binary ID so you can verify which build is running.
 
-Saved connection credentials stay encrypted in macOS Keychain. The signed Jarvis app handles Keychain access; its native helper uses a private, authenticated local connection and cached values. Spotify never accesses backend credentials. Saved Setup edits invalidate the database credential cache. Existing entries may ask you to authorize **Jarvis** during the first migration; choose **Always Allow** for a build you trust. Locked Keychains or a changed signing identity can still require authorization. Refreshing an app updates the Swift and Rust binaries without reinstalling backend dependencies.
+Refreshing an app updates the Swift and Rust binaries without reinstalling backend dependencies.
 
 Crash diagnostics are enabled automatically. **About → Diagnostics** opens `~/Library/Application Support/Jarvis/logs/diagnostics` or copies a summary with the running binary ID and latest crash signature. Each session keeps `session.json`, durable `events.jsonl`, and `runtime.log` (Swift/Objective-C/Rust process output). On relaunch, Jarvis detects an unclean previous exit and copies available macOS `.ips` reports into `crashes/`; delayed reports are collected on subsequent checks. A forced kill can leave an unclean session without an Apple report. Recent sessions and reports are retained locally; runtime output rotates at 8 MB. Logs can include dictated text and commands, so review them before sharing.
 
@@ -541,12 +560,10 @@ xattr -dr com.apple.quarantine /Applications/Jarvis.app
 
 On their first launch, Jarvis opens on **Setup**, which handles the rest:
 microphone + Accessibility grants, the Whisper model download (~1.5 GB), Ollama
-(install / start / pull the model), PostgreSQL (install, start, create the
-database with an editable user and password), and the native local helper for
-database integration. Dictation works once the mic and
+(install / start / pull the model) and Spotify. Dictation works once the mic and
 selected speech model are ready.
 
-Their data (settings, Keychain secrets, logs, models) lives in **their**
+Their data (settings, history, logs, models) lives in **their**
 `~/Library/Application Support/Jarvis` — nothing personal is inside the bundle.
 
 ### Updating Jarvis (delete the old app, unzip the new one)
@@ -556,12 +573,11 @@ bundle.** Replace the app and the friend's setup carries over:
 
 | What | Where it lives | Survives an update |
 |:---|:---|:---|
-| Postgres database + credentials | The database itself; `connection_settings.json` + Keychain | Yes |
+| Usage totals and history | `~/Library/Application Support/Jarvis/jarvis.sqlite` | Yes |
 | Whisper model | `~/Library/Application Support/Jarvis/models`, an existing AgentTalk model, or the folder picked in Setup | Yes |
 | Ollama + qwen model | `~/.ollama/models` | Yes |
 | Settings (toggles, backend mode, follow-up window, setup state) | `~/Library/Preferences/local.jarvis.macos.plist` | Yes (same bundle id) |
 | Microphone + Accessibility grants | macOS TCC, keyed to the signing identity | Yes — **sign every build with the same certificate**; an ad-hoc or different-cert build breaks the grants |
-| PG password | Keychain (`local.jarvis.credentials`) | Yes (same signing identity) |
 | Downloaded intent model | `~/Library/Application Support/Jarvis/models/intent` | Yes; update independently in Setup |
 | Bundled intent fallback, STT core, app code | Inside the bundle | Replaced by the new build |
 
@@ -582,9 +598,7 @@ friend's configuration, logs and stats live. If the backend ever
 reports a stale helper, quitting Jarvis also stops it; the new version starts
 its own.
 
-After an update the Setup pane still shows every optional item as configured
-(Postgres connection prefilled, password left blank so an existing role is
-never altered; "Create" is safe to re-run as a verification).
+After an update the Setup pane still shows every optional item as configured.
 
 ### Start at login
 
@@ -647,7 +661,6 @@ it does not isolate the app from processes that can read files as the same user.
 |:---|:---:|:---|
 | `/health` | `GET` | Backend health check |
 | `/parse_intent` | `POST` | Learned intent router (t5-small int8 ONNX) → JSON plan |
-| `/postgres/status`, `/postgres/credentials`, `/postgres/test` | mixed | PostgreSQL connection management |
 
 ---
 
@@ -658,14 +671,12 @@ it does not isolate the app from processes that can read files as the same user.
 - **SafetyGuard** screens every plan pre-execution and each action: sudo and
   destructive operations, protected paths (system dirs), and install commands
   are blocked or previewed, never run.
-- Stats and command history are stored locally (SQLite/PostgreSQL if you
-  connect it); away from a database, nothing leaves the machine.
-- Saved connection secrets use macOS **Keychain**. Non-secret settings,
-  and the statistics outbox live in
-  `~/Library/Application Support/Jarvis` (or `JARVIS_DATA_DIR`). Runtime updates
-  never modify the signed app bundle. Existing `.env` files are read as literal
-  data and migrated; saved connection edits take precedence.
-- Usage uploads retain immutable batch IDs until PostgreSQL acknowledges them,
+- Usage totals and spoken requests are stored in a SQLite file on this Mac, readable
+  only by your user account. The history switch stops saving spoken requests. Nothing
+  is sent anywhere.
+- Settings and history live in `~/Library/Application Support/Jarvis` (or
+  `JARVIS_DATA_DIR`). Runtime updates never modify the signed app bundle.
+- Usage is buffered in a file until SQLite has saved it, and each batch has its own ID,
   so an outage or a retry does not lose or double-count usage. Local events are
   batched for up to one second and persisted immediately on shutdown.
 
@@ -678,7 +689,6 @@ zsh scripts/test_stt.zsh                 # no microphone/model required
 python3 -m venv /tmp/jarvis-tests
 /tmp/jarvis-tests/bin/pip install -r backend/requirements-test.txt
 /tmp/jarvis-tests/bin/python -B -m unittest discover -s backend/tests -v
-python3 scripts/test_postgres.py         # disposable DB; never uses your database
 ```
 
 `JARVIS_RUN_SYSTEM_TESTS=1 swift test --filter SystemPipelineE2ETests` runs the
@@ -688,8 +698,8 @@ separate harness that opens/closes real apps and controls Spotify. See
 ### Continuous integration
 
 [GitHub Actions](../.github/workflows/tests.yml) builds both native bridges and runs
-Swift, Rust, Python, and disposable PostgreSQL regression tests on macOS 26.
-Live microphone, hardware-control, and Keychain integration checks remain opt-in.
+Swift, Rust and Python regression tests on macOS 26.
+Live microphone and hardware-control checks remain opt-in.
 
 
 ### Pipeline diagnostics and reviewed corrections

@@ -1,4 +1,4 @@
-"""API tests use synthetic secrets and never access the user's Keychain."""
+"""API tests use synthetic tokens."""
 import concurrent.futures
 import os
 from pathlib import Path
@@ -16,8 +16,7 @@ from local_auth import HEADER, create_token
 
 class LocalAuthTests(unittest.IsolatedAsyncioTestCase):
     async def test_unauthenticated_requests_cannot_read_or_mutate_state(self):
-        with patch.object(service.app.state, "auth_token", "test-token"), \
-             patch.object(service, "_persist_env_updates") as save:
+        with patch.object(service.app.state, "auth_token", "test-token"):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=service.app), base_url="http://test") as client:
                 for path in ["/health", "/spotify/token", "/spotify/status", "/docs"]:
                     self.assertEqual((await client.get(path)).status_code, 401)
@@ -25,7 +24,6 @@ class LocalAuthTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await client.post(path, json={})).status_code, 401)
                 response = await client.get("/health", headers={HEADER: "test-token"})
                 self.assertEqual(response.status_code, 200)
-            save.assert_not_called()
 
     async def test_removed_voice_routes_are_unavailable(self):
         with patch.object(service.app.state, "auth_token", "test-token"):

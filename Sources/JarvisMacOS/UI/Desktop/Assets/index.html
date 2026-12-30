@@ -8,9 +8,32 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'">
 <link rel="stylesheet" href="tide-float.css">
 <link rel="stylesheet" href="tide.css">
+<link rel="stylesheet" href="guide.css">
 </head>
 <body>
 <div id="app" class="jarvis motion">
+  <section id="guide" aria-label="Jarvis setup" hidden>
+    <div class="guide-rail">
+      <div class="lights" role="group" aria-label="Window controls"><button data-window="close" aria-label="Close"></button><button data-window="minimize" aria-label="Minimize"></button><button data-window="zoom" aria-label="Zoom"></button></div>
+      <div class="guide-map"><canvas id="guideOrb" width="460" height="460" aria-hidden="true"></canvas>
+        <ol aria-label="Setup steps" id="guideSteps"></ol>
+      </div>
+    </div>
+    <div class="guide-page">
+      <div class="guide-top"><span id="guideCount"></span><button class="link" data-move="skip" title="Resume in Settings → Setup">Skip setup</button></div>
+      <div class="guide-scroll">
+        <div class="guide-content">
+          <h1 tabindex="-1" id="guideTitle"></h1>
+          <p id="guideIntro"></p>
+          <div id="guideBody"></div>
+          <p id="guideStatus" role="status"></p>
+        </div>
+      </div>
+      <div class="guide-bottom"><button class="plain" data-move="back" data-i="back">Back</button>
+        <span class="grow"></span><button class="cta" data-move="next">Get started</button>
+      </div>
+    </div>
+  </section>
   <aside class="sidebar" aria-label="Sidebar">
     <div class="lights" role="group" aria-label="Window controls"><button data-window="close" aria-label="Close"></button><button data-window="minimize" aria-label="Minimize"></button><button data-window="zoom" aria-label="Zoom"></button><span class="grow"></span><button class="icon" data-act="sidebar" data-i="side" aria-label="Hide sidebar"></button></div>
     <button class="find" id="sideSearch" data-act="find" data-i="search">Search files<span class="keyhint">⌘K</span></button>
@@ -161,7 +184,7 @@
               <section class="section"><h3>More settings</h3><div class="group">
                 <button class="option" data-sub="display"><div class="lead"><span class="tile orange" data-i="sun"></span><div>Display &amp; sound<small>Brightness, volume and display recovery.</small></div></div><span data-i="next" class="go-wrap"></span></button>
                 <button class="option" data-sub="files"><div class="lead"><span class="tile" data-i="folder"></span><div>Files &amp; projects<small>Project folders, aliases and file search.</small></div></div><span data-i="next" class="go-wrap"></span></button>
-                <button class="option" data-sub="services"><div class="lead"><span class="tile teal" data-i="server"></span><div>Local services<small>Ollama, the native helper, PostgreSQL and Spotify.</small></div></div><span data-i="next" class="go-wrap"></span></button>
+                <button class="option" data-sub="services"><div class="lead"><span class="tile teal" data-i="server"></span><div>Local services<small>Ollama, the local helper, history and Spotify.</small></div></div><span data-i="next" class="go-wrap"></span></button>
                 <button class="option" data-sub="safeguards"><div class="lead"><span class="tile grey" data-i="shield"></span><div>Advanced &amp; safeguards<small>Command limits, review prompts and diagnostics.</small></div></div><span data-i="next" class="go-wrap"></span></button>
               </div></section>
               <section class="section"><h3>Keyboard shortcuts</h3><div class="group">
@@ -180,10 +203,13 @@
           <div id="set-setup" hidden>
             <div class="group"><div class="setup-hero">
               <div class="ring"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="27" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="6"/><circle id="ringArc" cx="32" cy="32" r="27" fill="none" stroke="var(--tint)" stroke-width="6" stroke-linecap="round" stroke-dasharray="169.6" stroke-dashoffset="169.6" style="transition:stroke-dashoffset .8s"/></svg><b id="ringVal"></b></div>
-              <div><h3 id="setupTitle">Almost ready</h3><p>Microphone access, text insertion and a speech model are all Jarvis needs. The rest adds answers, history and music.</p></div>
+              <div><h3 id="setupTitle">Almost ready</h3><p>Voice shortcuts need microphone access and one selected speech model. Everything else is optional.</p></div>
+              <button class="cta" id="openGuide">Open guide</button>
             </div></div>
-            <section class="section" style="margin-top:26px"><h3>Checklist</h3><div class="group" id="setupList"></div></section>
-            <section class="section"><h3>Optional speech models</h3><div class="group" id="speechModels"></div></section>
+            <section class="section" style="margin-top:26px"><h3>Speech models</h3><div class="group" id="speechModels"></div></section>
+            <section class="section" id="setupList"><h3>Permissions and commands</h3><div class="group" id="setupCore"></div>
+              <details class="more"><summary><span data-i="next"></span>Extras</summary><div class="group" id="setupExtras"></div></details>
+            </section>
           </div>
 
           <div id="set-about" hidden>
@@ -221,6 +247,7 @@
 <script src="tide-icons.js"></script>
 <script src="tide-hud.js"></script>
 <script src="orb.js"></script>
+<script src="guide.js"></script>
 <script src="tide.js"></script>
 </body>
 </html>

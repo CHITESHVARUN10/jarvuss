@@ -15,7 +15,19 @@ final class DesktopController {
         let op = command.op
         // Two things must not move the same page.
         if !["info.", "system.", "timer.", "media.", "scroll.start", "scroll.stop"].contains(where: op.rawValue.hasPrefix) { AutoScroller.shared.stop() }
+        // Marks belong to a place on the page, which is about to move.
+        if ["scroll.", "nav.", "tab.", "window.", "view."].contains(where: op.rawValue.hasPrefix), op != .scrollStop { ScreenMarks.shared.pageMoved() }
         switch op {
+        case .markNumber, .markOutline: return await PageEntries.mark(command.target, numbered: op == .markNumber)
+        case .openEntry: return await PageEntries.open(command.value, command.target)
+        case .closePanel: return await PanelCloser.close(command.target)
+        case .closeNamedTab: return await BrowserTabs.close(command.target.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) })
+        case .tabList: return await BrowserTabs.list()
+        case .startTyping: return await LiveTyping.shared.start(command.target, mode: .asked)
+        case .assistantPause:
+            guard let app = AppState.shared, LiveAgent.shared.isEnabled else { return failed("Assistant mode is not on.") }
+            app.pauseAssistant()
+            return ControllerResult(message: "Paused.", success: true, verification: .verified)
         case .undo:
             if let result = await UndoJournal.shared.undo(spoken: true) { return result }
             return await keys(op.shortcut!, done: op.title)
@@ -24,7 +36,7 @@ final class DesktopController {
             let running = AutoScroller.shared.state != nil
             AutoScroller.shared.stop()
             return ControllerResult(message: running ? "Stopped." : "Nothing is scrolling.", success: true, verification: .verified)
-        case .minimize, .maximize, .center, .nextDisplay, .fullscreen, .exitFullscreen, .left, .right, .top, .bottom, .closeWindow, .restoreWindow:
+        case .minimize, .maximize, .center, .nextDisplay, .fullscreen, .exitFullscreen, .left, .right, .top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight, .closeWindow, .restoreWindow:
             return await WindowController.perform(op, app: command.target)
         case .scrollUp, .scrollDown, .scrollLeft, .scrollRight, .scrollAgain:
             if op != .scrollAgain { lastScroll = op }
@@ -62,7 +74,9 @@ final class DesktopController {
             if !command.target.isEmpty, !ScreenMarks.shared.clear(named: command.target) {
                 return failed("I can’t find a drawing of ‘\(command.target)’.")
             }
-            if command.target.isEmpty { ScreenMarks.shared.clear() }
+            let card = AnswerCard.shared.isShown && command.target.isEmpty
+            if command.target.isEmpty { ScreenMarks.shared.clear(); AnswerCard.shared.hide() }
+            if card, empty { return ControllerResult(message: "Cleared.", success: true, verification: .verified) }
             if !empty { UndoJournal.shared.cannotUndo("clearing drawings") }
             return ControllerResult(message: empty ? "Nothing is drawn on screen." : "Cleared.", success: true, verification: .verified)
         case .assistantOn: return await AppState.shared?.startAssistantMode() ?? failed("Open Jarvis first.")
@@ -272,6 +286,11 @@ final class DesktopController {
             guard await ActionConfirmation.shared.ask("Type this into \(app.localizedName ?? "the app")?", detail: String(text.prefix(200)), action: "Type"),
                   await FrontApp.shared.activateTarget() == app else { return failed("Didn’t type it.") }
         }
+        // A long text usually goes on after the speaker takes a breath.
+        if place.isEmpty, LiveAgent.shared.isEnabled, !Self.isTerminal(app), !text.contains(where: \.isNewline), LiveEndpoint.words(text).count >= 10, LiveTyping.canType(in: app) {
+            // Trying again here could type it twice, or into another app.
+            return await LiveTyping.shared.start(text, mode: .following)
+        }
         let caret = UndoJournal.caret(in: app)
         let outcome = await DictationInsertion.insert(text)
         if outcome == .confirmed { UndoJournal.shared.typed(text, at: caret) }
@@ -280,6 +299,15 @@ final class DesktopController {
             UndoJournal.shared.submitted()
             return await keys("return", done: "Searched for ‘\(text.prefix(60))’", in: app)
         }
+        return outcome == .confirmed ? done("Typed it in \(app.localizedName ?? "the front app").", verified: true) : failed(outcome.notice)
+    }
+
+    /// Puts words at the caret of the app in front, for dictation that goes on.
+    func insert(_ text: String, in app: NSRunningApplication) async -> ControllerResult {
+        guard app.isActive, !Self.isTerminal(app), !Self.passwordFieldFocused(app) else { return failed(Self.noPasswords) }
+        let caret = UndoJournal.caret(in: app)
+        let outcome = await DictationInsertion.insert(text)
+        if outcome == .confirmed { UndoJournal.shared.typed(text, at: caret) }
         return outcome == .confirmed ? done("Typed it in \(app.localizedName ?? "the front app").", verified: true) : failed(outcome.notice)
     }
 
@@ -621,13 +649,21 @@ final class DesktopController {
         if op == .screenshotWindow {
             guard let app = FrontApp.shared.target, let id = Self.frontWindow(app.processIdentifier) else { return failed("No window is open to capture.") }
             arguments += ["-o", "-l\(id)"]
+            // Marks are windows of their own, so the place on screen is captured instead.
+            if !ScreenMarks.shared.isEmpty, let window = AX.element(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute).flatMap(AX.frame) {
+                arguments = ["-x", "-R\(Int(window.minX)),\(Int(window.minY)),\(Int(window.width)),\(Int(window.height))"]
+            }
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         process.arguments = arguments + [file.path]
+        AgentBadge.shared.isHidden = true
+        defer { AgentBadge.shared.isHidden = false }
+        try? await Task.sleep(for: .milliseconds(60))
         do {
             _ = try await process.runCapturingOutputAsync(timeout: op == .screenshotSelection ? 60 : 10)
             guard FileManager.default.fileExists(atPath: file.path) else { return failed("No screenshot was taken.") }
+            UndoJournal.shared.created(file)
             return done("Saved ‘\(file.lastPathComponent)’ to \(folder.lastPathComponent).", verified: true)
         } catch { return failed(error.localizedDescription) }
     }

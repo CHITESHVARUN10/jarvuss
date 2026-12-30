@@ -110,7 +110,7 @@ enum ScreenReader {
     }
 
     /// Where a few words are inside a text on screen, in Accessibility coordinates.
-    static func place(of words: String, pid: pid_t) async -> CGRect? {
+    static func place(of words: String, pid: pid_t) async -> (frame: CGRect, item: ScreenElement)? {
         let texts = await elements(pid: pid, skipsFields: true).filter { $0.label.range(of: words, options: [.caseInsensitive, .diacriticInsensitive]) != nil && $0.label.count > words.count }
         // Containers repeat the words of the text inside them.
         for item in texts.sorted(by: { $0.label.count < $1.label.count }).prefix(6) {
@@ -122,7 +122,7 @@ enum ScreenReader {
                   AXUIElementCopyParameterizedAttributeValue(item.element, kAXBoundsForRangeParameterizedAttribute as CFString, argument, &raw) == .success,
                   let raw, CFGetTypeID(raw) == AXValueGetTypeID(), AXValueGetValue(raw as! AXValue, .cgRect, &box),
                   box.width > 2, box.height > 2, item.frame.insetBy(dx: -4, dy: -4).contains(CGPoint(x: box.midX, y: box.midY)) else { continue }
-            return box
+            return (box, item)
         }
         return nil
     }
@@ -138,6 +138,22 @@ enum ScreenReader {
               let text = AX.string(field, kAXValueAttribute), !text.isEmpty else { return }
         var range = CFRange(location: 0, length: text.utf16.count)
         if let value = AXValueCreate(.cfRange, &range) { AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value) }
+    }
+
+    /// False when a header, dialog or another page lies over the start of the item.
+    static func isOnTop(_ item: ScreenElement, in app: AXUIElement) -> Bool {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(item.frame.minX + min(20, item.frame.width / 2)), Float(item.frame.midY), &hit) == .success, let hit else { return true }
+        func above(_ low: AXUIElement, _ high: AXUIElement) -> Bool {
+            var current: AXUIElement? = low
+            for _ in 0..<30 {
+                guard let element = current else { return false }
+                if CFEqual(element, high) { return true }
+                current = AX.element(element, kAXParentAttribute)
+            }
+            return false
+        }
+        return above(hit, item.element) || above(item.element, hit)
     }
 
     /// Some search fields hand the caret to a smaller field inside them.

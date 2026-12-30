@@ -12,7 +12,10 @@ enum DesktopOp: String, CaseIterable {
     case screenshot = "screenshot.full", screenshotWindow = "screenshot.window"
     case screenshotSelection = "screenshot.selection", screenRecording = "screenshot.record"
     case quitAll = "app.quit_all", forceQuit = "app.force_quit", hide = "app.hide", hideOthers = "app.hide_others"
-    case runningApps = "info.apps", storage = "info.storage", memory = "info.memory", ipAddress = "info.ip", calculate = "info.calculate"
+    case runningApps = "info.apps", tabList = "info.tabs", storage = "info.storage", memory = "info.memory", ipAddress = "info.ip", calculate = "info.calculate"
+    case closeNamedTab = "tab.close_named", closePanel = "ui.close"
+    case markNumber = "mark.number", markOutline = "mark.outline", openEntry = "entry.open", startTyping = "type.start"
+    case topLeft = "window.top_left", topRight = "window.top_right", bottomLeft = "window.bottom_left", bottomRight = "window.bottom_right"
     case newTab = "tab.new", closeTab = "tab.close", reopenTab = "tab.reopen", nextTab = "tab.next", previousTab = "tab.previous"
     case newWindow = "window.new", nextWindow = "window.next", closeWindow = "window.close", restoreWindow = "window.restore"
     case minimize = "window.minimize", maximize = "window.maximize", center = "window.center", nextDisplay = "window.next_display"
@@ -34,7 +37,7 @@ enum DesktopOp: String, CaseIterable {
     case setTimer = "timer.set", cancelTimer = "timer.cancel"
     case createFile = "file.create", createFolder = "folder.create", rename = "file.rename"
     case controlOn = "control.on", controlOff = "control.off", useAgent = "agent.use", clearMarks = "mark.clear", newConversation = "agent.reset"
-    case assistantOn = "agent.on", assistantOff = "agent.off"
+    case assistantOn = "agent.on", assistantOff = "agent.off", assistantPause = "agent.pause"
 
     /// The keys apps already use for this action.
     var shortcut: String? {
@@ -97,6 +100,18 @@ enum DesktopOp: String, CaseIterable {
         case .hide: "Hide"
         case .hideOthers: "Hide other apps"
         case .runningApps: "List open apps"
+        case .tabList: "List the tabs"
+        case .closeNamedTab: "Close the tab"
+        case .closePanel: "Close the panel"
+        case .markNumber: "Number the"
+        case .markOutline: "Outline the"
+        case .openEntry: "Open the"
+        case .startTyping: "Type what you say"
+        case .topLeft: "Move to the top left"
+        case .topRight: "Move to the top right"
+        case .bottomLeft: "Move to the bottom left"
+        case .bottomRight: "Move to the bottom right"
+        case .assistantPause: "Pause listening"
         case .storage: "Check storage"
         case .memory: "Check memory"
         case .ipAddress: "Find the IP address"
@@ -188,6 +203,8 @@ struct DesktopCommand: Equatable, CustomStringConvertible {
 
     var description: String {
         if op == .mediaSeek { return "\(value < 0 ? "Go back" : "Skip") \(abs(value)) seconds" }
+        if op == .openEntry { return "Open \(target) \(value < 0 ? "at the end" : "\(value)")" }
+        if [.markNumber, .markOutline].contains(op) { return "\(op.title) \(target.isEmpty ? "things on the page" : target)" }
         return target.isEmpty ? op.title : "\(op.title) ‘\(target)’"
     }
 }

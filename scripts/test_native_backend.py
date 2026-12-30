@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Isolated native-helper integration tests. Uses temporary settings, synthetic
-credentials and an ephemeral loopback port. Never touches user connections,
-Keychain, Spotify, PostgreSQL, or the installed/running app.
+"""Isolated native-helper integration tests. Uses temporary settings and an
+ephemeral loopback port. Never touches Spotify or the installed/running app.
 """
 import http.client
 import json
@@ -10,11 +9,9 @@ from pathlib import Path
 import re
 import shutil
 import signal
-import socketserver
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 
@@ -36,28 +33,8 @@ class NativeBackendTests(unittest.TestCase):
         native = cls.root / "native"
         native.mkdir()
         (native / "libonnxruntime.1.31.0.dylib").symlink_to(RUNTIME_ASSETS / "libonnxruntime.1.31.0.dylib")
-        cls.secrets = {}
-
-        class Broker(socketserver.StreamRequestHandler):
-            def handle(self):
-                request = json.loads(self.rfile.readline(65537))
-                if request.get("token") != "synthetic-broker-token":
-                    self.wfile.write(b'{"ok":false}\n')
-                    return
-                if request["operation"] == "get":
-                    result = {"ok": True, "values": {key: cls.secrets.get(key) for key in request["keys"]}}
-                else:
-                    cls.secrets.update(request["values"])
-                    result = {"ok": True}
-                self.wfile.write(json.dumps(result).encode() + b"\n")
-
-        cls.broker = socketserver.ThreadingUnixStreamServer(str(cls.root / "broker.sock"), Broker)
-        cls.broker_thread = threading.Thread(target=cls.broker.serve_forever, daemon=True)
-        cls.broker_thread.start()
         env = {"PATH": os.environ["PATH"], "HOME": str(Path.home()),
-               "JARVIS_DATA_DIR": str(cls.data), "JARVIS_BACKEND_PORT": "0",
-               "JARVIS_CREDENTIAL_SOCKET": str(cls.root / "broker.sock"),
-               "JARVIS_CREDENTIAL_TOKEN": "synthetic-broker-token"}
+               "JARVIS_DATA_DIR": str(cls.data), "JARVIS_BACKEND_PORT": "0"}
         cls.log = (cls.root / "helper.log").open("w+")
         cls.process = subprocess.Popen([str(ROOT / "rust-core/target/release/jarvis-backend"),
                                         "--backend-dir", str(cls.backend)], env=env,
@@ -82,8 +59,6 @@ class NativeBackendTests(unittest.TestCase):
         cls.process.send_signal(signal.SIGTERM)
         cls.process.wait(timeout=10)
         cls.log.close()
-        cls.broker.shutdown()
-        cls.broker.server_close()
         cls.tmp.cleanup()
 
     def request(self, method, path, payload=None, authenticated=True, content_type="application/json"):
@@ -107,20 +82,13 @@ class NativeBackendTests(unittest.TestCase):
         status, result = self.request("GET", "/health")
         self.assertEqual(status, 200)
         self.assertEqual(result["runtime"], "rust")
-        self.assertEqual(result["api_version"], 4)
+        self.assertEqual(result["api_version"], 5)
 
-    def test_postgres_contract_preserves_password(self):
-        values = dict(host="localhost", port="", database="synthetic", user="example", password="fake-password")
-        self.assertEqual(self.request("POST", "/postgres/credentials", values)[0], 200)
-        values["password"] = ""
-        self.assertEqual(self.request("POST", "/postgres/credentials", values)[0], 200)
-        status, result = self.request("GET", "/postgres/status")
-        self.assertEqual(status, 200)
-        self.assertEqual(result["port"], "5432")
-        self.assertTrue(result["password_present"])
-        self.assertTrue(result["configured"])
-        self.assertNotIn("fake-password", json.dumps(result))
-        self.assertNotIn("fake-password", (self.data / "connection_settings.json").read_text())
+    def test_removed_database_routes_are_unavailable(self):
+        self.assertEqual(self.request("GET", "/postgres/status")[0], 404)
+        for path in ["/postgres/credentials", "/postgres/test"]:
+            self.assertEqual(self.request("POST", path, {})[0], 404)
+        self.assertFalse((self.data / "connection_settings.json").exists())
 
     def test_removed_spotify_api_has_no_routes_or_unauthenticated_callbacks(self):
         for path in ["/spotify/status", "/spotify/token", "/spotify/connect-url", "/spotify/native-target", "/spotify/callback", "/callback"]:

@@ -12,6 +12,8 @@ final class BadgeModel: ObservableObject {
         case working(request: String, step: String, done: Int)
         case reply(String, good: Bool, offersUndo: Bool)
         case scrolling(AutoScroller.State)
+        case typing
+        case paused
     }
     @Published var phase = Phase.muted
     /// The camera housing on a MacBook. The orb floats below it.
@@ -33,6 +35,8 @@ final class AgentBadge {
     private var reply: BadgeModel.Phase?
     private var fading: Task<Void, Never>?, hovering: Task<Void, Never>?
     static let width: CGFloat = 600
+    /// Kept out of screenshots.
+    var isHidden = false { didSet { panel?.alphaValue = isHidden ? 0 : 1 } }
 
     /// Shows an answer long enough to read it. A question stays longer.
     func say(_ text: String, good: Bool = true, offersUndo: Bool = false) {
@@ -64,7 +68,7 @@ final class AgentBadge {
         let agent = LiveAgent.shared
         Publishers.Merge5(agent.$activity.map { _ in () }, agent.$isEnabled.map { _ in () }, agent.$trail.map { _ in () },
                           app.$livePartial.map { _ in () }, app.$micActive.map { _ in () })
-            .merge(with: AutoScroller.shared.$state.map { _ in () })
+            .merge(with: AutoScroller.shared.$state.map { _ in () }, LiveTyping.shared.$mode.map { _ in () }, app.$assistantPaused.map { _ in () })
             .merge(with: NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).map { _ in () })
             // Published values change after they are announced.
             .receive(on: DispatchQueue.main)
@@ -84,6 +88,8 @@ final class AgentBadge {
         let app = AppState.shared, heard = app?.livePartial ?? "", phase: BadgeModel.Phase
         switch agent.activity {
         case .idle where !heard.isEmpty: phase = .hearing(heard)
+        case .idle where app?.assistantPaused == true: phase = reply ?? .paused
+        case .idle where LiveTyping.shared.mode != nil: phase = .typing
         case .idle: phase = reply ?? AutoScroller.shared.state.map { .scrolling($0) } ?? (app?.micActive == true ? .listening : .muted)
         case .thinking: (phase, reply) = (.working(request: agent.asking, step: "Thinking", done: agent.trail.count), nil)
         case .acting(let step): (phase, reply) = (.working(request: agent.asking, step: step, done: agent.trail.count), nil)
@@ -122,8 +128,9 @@ final class AgentBadge {
         window.contentView = NSHostingView(rootView: AgentBadgeView(model: model, voice: app?.audioTelemetry ?? AudioTelemetryStore(), stop: {
             if LiveAgent.shared.activity != .idle { LiveAgent.shared.stop() }
             else if AutoScroller.shared.state != nil { AutoScroller.shared.stop() }
-            else { AppState.shared?.endAssistantMode() }
-        }, undo: { [weak self] in
+            else if LiveTyping.shared.mode != nil { LiveTyping.shared.stop(quietly: true) }
+            else { AppState.shared?.pauseAssistant() }
+        }, resume: { Task { await AppState.shared?.resumeAssistant() } }, leave: { AppState.shared?.endAssistantMode() }, undo: { [weak self] in
             Task {
                 guard !LiveAgent.shared.isBusy else { return }
                 let result = await UndoJournal.shared.undo(spoken: false)
@@ -149,6 +156,8 @@ struct AgentBadgeView: View {
     @ObservedObject var model: BadgeModel
     let voice: AudioTelemetryStore
     let stop: () -> Void
+    var resume: () -> Void = {}
+    var leave: () -> Void = {}
     var undo: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -156,12 +165,12 @@ struct AgentBadgeView: View {
 
     /// Words change constantly while someone speaks; only a new kind of content fades.
     private var kind: Int {
-        switch model.phase { case .listening, .muted: 0; case .hearing: 1; case .working: 2; case .reply: 3; case .ignored: 4; case .scrolling: 5 }
+        switch model.phase { case .listening, .muted: 0; case .hearing: 1; case .working: 2; case .reply: 3; case .ignored: 4; case .scrolling: 5; case .typing: 6; case .paused: 7 }
     }
 
     var body: some View {
         VStack(spacing: -9) {
-            Orb(voice: voice, mood: model.phase == .muted ? .asleep : kind == 2 || kind == 5 ? .busy : kind == 1 ? .alert : .calm, still: still)
+            Orb(voice: voice, mood: model.phase == .muted || kind == 7 ? .asleep : kind == 2 || kind == 5 ? .busy : kind == 1 || kind == 6 ? .alert : .calm, still: still)
                 .frame(width: 58, height: 58).zIndex(1)
             content.id(kind)
                 .transition(still ? .opacity : .scale(scale: 0.86, anchor: .top).combined(with: .opacity))
@@ -207,6 +216,27 @@ struct AgentBadgeView: View {
                     Text("Say “faster”, “slower” or “stop”").font(.system(size: 12.5, weight: .medium)).foregroundStyle(.white.opacity(0.75))
                 }
             }
+        case .typing:
+            pill {
+                HStack(spacing: 8) {
+                    Image(systemName: "character.cursor.ibeam").font(.system(size: 13, weight: .bold)).foregroundStyle(Self.mint)
+                    Text("Typing").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                    Text("Say “stop typing” to finish").font(.system(size: 12.5, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+                }
+            }
+        case .paused:
+            HStack(spacing: 10) {
+                Text("Paused").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.9))
+                Button(action: resume) {
+                    Label("Listen", systemImage: "mic.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color(white: 0.1))
+                        .padding(.horizontal, 10).frame(height: 24).background(Self.mint, in: Capsule()).contentShape(Capsule())
+                }.buttonStyle(.plain).clickArea("resume").help("Go on listening")
+                Button(action: leave) {
+                    Image(systemName: "xmark").font(.system(size: 9.5, weight: .bold)).foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 22, height: 22).background(.white.opacity(0.16), in: Circle()).contentShape(Circle())
+                }.buttonStyle(.plain).clickArea("leave").help("Turn off assistant mode").accessibilityLabel("Turn off assistant mode")
+            }
+            .padding(.leading, 17).padding(.trailing, 7).frame(height: 36).modifier(JarvisGlass(shape: Capsule()))
         case .reply(let text, let good, let offersUndo):
             ViewThatFits(in: .vertical) {
                 answer(text, good, offersUndo)
@@ -219,15 +249,18 @@ struct AgentBadgeView: View {
         }
     }
 
+    private var stops: Bool { [2, 5, 6].contains(kind) }
+
     private func pill(@ViewBuilder _ words: () -> some View) -> some View {
         HStack(spacing: 11) {
             words()
             Button(action: stop) {
-                RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(Color(white: 0.12)).frame(width: 8, height: 8)
+                // Two bars pause the microphone; a square ends what is running.
+                Image(systemName: stops ? "square.fill" : "pause.fill").font(.system(size: stops ? 8 : 9.5, weight: .bold)).foregroundStyle(Color(white: 0.12))
                     .frame(width: 20, height: 20).background(.white, in: Circle()).contentShape(Circle())
             }
-            .buttonStyle(.plain).clickArea("stop").help(kind == 2 || kind == 5 ? "Stop" : "Turn off assistant mode")
-            .accessibilityLabel(kind == 2 || kind == 5 ? "Stop" : "Turn off assistant mode")
+            .buttonStyle(.plain).clickArea("stop").help(stops ? "Stop" : "Pause listening")
+            .accessibilityLabel(stops ? "Stop" : "Pause listening")
         }
         .padding(.leading, 17).padding(.trailing, 7).frame(height: 36).modifier(JarvisGlass(shape: Capsule()))
     }

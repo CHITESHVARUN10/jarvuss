@@ -29,7 +29,6 @@ final class DictationAppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         AppState.shared?.shutdown()
         CrashDiagnostics.shared.markExit()
-        CredentialBroker.shared.stop()
         unregisterDictationHotkey()
     }
 

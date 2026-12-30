@@ -111,6 +111,10 @@ enum WindowController {
         case .right: return CGRect(x: to.minX + halfWidth, y: to.minY, width: to.width - halfWidth, height: to.height)
         case .top: return CGRect(x: to.minX, y: to.minY, width: to.width, height: halfHeight)
         case .bottom: return CGRect(x: to.minX, y: to.minY + halfHeight, width: to.width, height: to.height - halfHeight)
+        case .topLeft: return CGRect(x: to.minX, y: to.minY, width: halfWidth, height: halfHeight)
+        case .topRight: return CGRect(x: to.minX + halfWidth, y: to.minY, width: to.width - halfWidth, height: halfHeight)
+        case .bottomLeft: return CGRect(x: to.minX, y: to.minY + halfHeight, width: halfWidth, height: to.height - halfHeight)
+        case .bottomRight: return CGRect(x: to.minX + halfWidth, y: to.minY + halfHeight, width: to.width - halfWidth, height: to.height - halfHeight)
         case .maximize: return to
         case .nextDisplay:
             let size = CGSize(width: min(window.width, to.width), height: min(window.height, to.height))

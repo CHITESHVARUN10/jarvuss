@@ -14,7 +14,7 @@ final class CommandTestHarnessTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         executor = HarnessExecutor()
         app = AppState(micManager: HarnessMic(), logger: Logger(logURL: directory.appendingPathComponent("commands.log")),
-            dbManager: DBManager(configuration: [:]), actionPlanner: HarnessPlanner(), actionExecutor: executor,
+            dbManager: DBManager(file: nil), actionPlanner: HarnessPlanner(), actionExecutor: executor,
             statsRecorder: StatsRecorder(buffer: StatsBufferStore(fileURL: directory.appendingPathComponent("stats.json")), retryInterval: 0),
             intentLog: IntentRouterLog(logURL: directory.appendingPathComponent("intent.jsonl")), activateServices: false)
         harness = CommandTestHarness(directory: directory.appendingPathComponent("testing"))

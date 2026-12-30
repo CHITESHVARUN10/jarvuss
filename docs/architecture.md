@@ -1,6 +1,6 @@
 # Runtime ownership
 
-Swift owns SwiftUI/AppKit, Accessibility, Apple Events, permissions, Keychain,
+Swift owns SwiftUI/AppKit, Accessibility, Apple Events, permissions, SQLite,
 audio-device capture, security-scoped bookmarks, Spotlight and hardware adapters.
 Rust owns the portable command/action contract, parsing, model mapping,
 validation, literal arguments, routine compilation, indexing and native model
@@ -151,10 +151,11 @@ risk/coverage with sample-size bounds and never changes thresholds. Existing
 model integrity, audit evidence and rollback checks remain required. Run 6
 weights and the serving threshold are unchanged.
 
-Statistics persist a serialized outbox. Rust sends up to 64 batches in one
-PostgreSQL statement that deduplicates submission IDs and applies daily totals
-atomically. The native helper retains local-token authentication, signed Keychain
-brokerage. Stable signing and clean bundle
+Statistics persist a serialized outbox. Swift writes up to 64 batches in one
+SQLite transaction that skips known batch IDs and adds to the daily totals, and
+clears them from the outbox only after the commit. Transcripts and results go to the
+same file (`jarvis.sqlite`) unless the user turns history off. The native helper
+retains local-token authentication. Stable signing and clean bundle
 verification remain packaging requirements.
 
 ## Experimental acceleration

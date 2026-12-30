@@ -144,7 +144,7 @@ final class DisplayRecoveryEntryTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         var recoveries = 0
-        let app = AppState(logger: Logger(logURL: folder.appendingPathComponent("commands.log")), dbManager: DBManager(configuration: [:]),
+        let app = AppState(logger: Logger(logURL: folder.appendingPathComponent("commands.log")), dbManager: DBManager(file: nil),
             statsRecorder: StatsRecorder(buffer: StatsBufferStore(fileURL: folder.appendingPathComponent("stats.json")), retryInterval: 0),
             intentLog: IntentRouterLog(enabled: false), activateServices: false,
             emergencyDisplayRecovery: { recoveries += 1 })
@@ -167,7 +167,7 @@ final class DisplayRecoveryEntryTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let app = AppState(logger: Logger(logURL: folder.appendingPathComponent("commands.log")),
-                           dbManager: DBManager(configuration: [:]), intentLog: IntentRouterLog(enabled: false),
+                           dbManager: DBManager(file: nil), intentLog: IntentRouterLog(enabled: false),
                            activateServices: false)
         app.handleActionPillCommand("Search for " + String(repeating: "API. ", count: 23))
         XCTAssertTrue(app.logs.contains { $0.contains("[Action] Received: 'Search for API.'") })

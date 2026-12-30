@@ -43,7 +43,3 @@ jobs:
           zsh scripts/test_stt.zsh
       - name: Swift regression tests
         run: swift test --build-system native
-      - name: PostgreSQL integration tests
-        run: |
-          brew install postgresql@18
-          python scripts/test_postgres.py

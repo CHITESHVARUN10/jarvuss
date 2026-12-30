@@ -69,6 +69,8 @@ final class LiveAgent: ObservableObject {
     @Published private(set) var catalog: [AgentKind: [AgentModel]] = [:]
     /// Why a program cannot answer, if known.
     @Published private(set) var problems: [AgentKind: String] = [:]
+    /// A cached model list is not evidence that today's session is signed in.
+    @Published private(set) var signInStatus: [AgentKind: Bool] = [:]
     @Published private(set) var loading: Set<AgentKind> = []
     private(set) var problem: String {
         get { problems[kind] ?? "" }
@@ -160,17 +162,22 @@ final class LiveAgent: ObservableObject {
         for kind in AgentKind.allCases where kind.executable != nil && !loading.contains(kind) {
             let running = kind == self.kind ? agent : nil
             loading.insert(kind)
+            signInStatus[kind] = nil
             Task {
                 defer { loading.remove(kind) }
                 let agent = running ?? make(kind)
                 let models = await agent.models()
                 remember(models, kind)
+                if !models.isEmpty { signInStatus[kind] = true }
                 if running == nil {
                     agent.shutdown()
                     problems[kind] = nil
                     for await event in agent.events where models.isEmpty {
                         if case .failed(let reason) = event { problems[kind] = reason }
-                        if case .needsSignIn(let reason) = event { problems[kind] = reason }
+                        if case .needsSignIn(let reason) = event {
+                            signInStatus[kind] = false
+                            problems[kind] = reason
+                        }
                     }
                 }
             }
@@ -388,6 +395,7 @@ final class LiveAgent: ObservableObject {
             if let steps { reader.finish().forEach { steps.yield($0) } }
             steps?.finish()
         case .failed(let message), .needsSignIn(let message):
+            if case .needsSignIn = event { signInStatus[kind] = false }
             problem = message
             guard writing else { return }
             writing = false

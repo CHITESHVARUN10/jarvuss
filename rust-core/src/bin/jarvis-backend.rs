@@ -1,9 +1,6 @@
-//! Authenticated local transport for the connection and intent helper.
-use jarvis_core::{
-    backend_config::{Broker, Config},
-    backend_services::{random_token, ApiError, Services},
-    native_intent,
-};
+//! Authenticated local transport for the command model.
+use jarvis_core::native_intent;
+use rand::Rng;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -16,8 +13,20 @@ use std::{
 use subtle::ConstantTimeEq;
 use tiny_http::{Header, Request, Response, Server, StatusCode};
 
+struct ApiError {
+    status: u16,
+    detail: &'static str,
+}
+impl ApiError {
+    fn new(status: u16, detail: &'static str) -> Self {
+        Self { status, detail }
+    }
+}
+fn random_token() -> String {
+    let bytes: [u8; 32] = rand::rng().random();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
 struct App {
-    services: Services<Broker>,
     backend: PathBuf,
     data: PathBuf,
     token: String,
@@ -56,11 +65,8 @@ impl App {
         };
         let value = match (method, path) {
             ("GET", "/health") => {
-                json!({"status":"ok","api_version":4,"credential_owner_pid":self.owner,"runtime":"rust"})
+                json!({"status":"ok","api_version":5,"owner_pid":self.owner,"runtime":"rust"})
             }
-            ("GET", "/postgres/status") => self.services.postgres_status()?,
-            ("POST", "/postgres/credentials") => self.services.postgres_save(&payload()?)?,
-            ("POST", "/postgres/test") => self.services.postgres_test(&payload()?)?,
             ("GET", "/intent_model/status") => {
                 serde_json::from_str(&native_intent::status()).unwrap_or(Value::Null)
             }
@@ -174,15 +180,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let token = random_token();
     write_token(&data, &token)?;
-    let owner = std::env::var("JARVIS_CREDENTIAL_OWNER_PID")
+    let owner = std::env::var("JARVIS_OWNER_PID")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
-    let services = Services::new(
-        Config::from_environment(&backend, data.clone())
-    );
     let app = Arc::new(App {
-        services,
         backend,
         data,
         token,
@@ -207,7 +209,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     eprintln!(
-        "[Backend] Native connection helper ready port={}",
+        "[Backend] Native helper ready port={}",
         server
             .server_addr()
             .to_ip()

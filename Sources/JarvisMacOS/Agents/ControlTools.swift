@@ -110,6 +110,7 @@ final class ControlTools {
         }
 
         subscript(id: Int) -> ScreenElement? { entries[id] }
+        var all: [ScreenElement] { Array(entries.values) }
 
         /// Which part of the window something is in, as a person would say it.
         static func side(_ item: ScreenElement, in window: CGRect) -> String {
@@ -322,7 +323,7 @@ final class ControlTools {
     }
 
     func perform(_ step: AgentStep) async -> ToolReply {
-        guard let turn, ready(turn), turn.allowCall(drawing: [.draw, .canvas, .circle, .arrow, .note, .highlight, .underline].contains(step.verb)) else { return Self.stopped }
+        guard let turn, ready(turn), turn.allowCall(drawing: [.draw, .canvas, .circle, .arrow, .note, .highlight, .underline, .number, .outline].contains(step.verb)) else { return Self.stopped }
         guard !Self.sensitive(step.target), !Self.sensitive(step.note) else { return Self.invalid }
         switch step.verb {
         case .run:
@@ -348,7 +349,7 @@ final class ControlTools {
             return ToolReply("Drawn.")
         case .canvas where step.target.lowercased() == "window":
             guard let scale = screen.scale else { return .refused("There is no window to draw on.") }
-            ScreenMarks.shared.place(on: scale)
+            ScreenMarks.shared.place(on: scale, in: FrontApp.shared.target, near: screen.all)
             return ToolReply("Ready.")
         case .canvas: return ScreenMarks.shared.place(step.target) ? ToolReply("Ready.") : .refused("Use a place and a size, such as: top left 30")
         case .list:
@@ -368,19 +369,33 @@ final class ControlTools {
         guard usable(app) else { return .refused("Jarvis does not work in this app or field.") }
         // Drawing changes nothing, so it does not need the app's focus.
         let marks: [AgentStep.Verb: ScreenMarks.Shape] = [.circle: .ring, .arrow: .arrow, .note: .note, .highlight: .highlight, .underline: .underline]
+        if step.verb == .number || step.verb == .outline {
+            let ids = step.target.split { !$0.isNumber }.compactMap { Int($0) }
+            var entries: [PageEntries.Entry] = []
+            if step.target.contains("#") {
+                guard screen.pid == app.processIdentifier else { return .refused("The app changed. Use @look.") }
+                entries = ids.compactMap { id in screen[id].flatMap { item in AX.frame(item.element).map { (ScreenElement(element: item.element, label: item.label, role: item.role, frame: $0), $0) } } }
+                guard entries.count == ids.count else { return Self.stale }
+            } else { entries = await PageEntries.visible(step.target, in: app) }
+            guard ready(turn) else { return Self.stopped }
+            guard !entries.isEmpty else { return .refused("There are no headlines here. Name the controls: @\(step.verb.rawValue) #12 #15") }
+            ScreenMarks.shared.mark(entries, numbered: step.verb == .number, in: app)
+            Self.drew(pointer: true)
+            return ToolReply("Marked \(entries.count).")
+        }
         if let shape = marks[step.verb] {
-            var frame: CGRect?
+            var frame: CGRect?, owner: ScreenElement?
             // A few words inside a longer text get their own place.
-            if [.highlight, .underline].contains(shape), !step.target.hasPrefix("#") { frame = await ScreenReader.place(of: step.target, pid: app.processIdentifier) }
+            if [.highlight, .underline].contains(shape), !step.target.hasPrefix("#") { if let place = await ScreenReader.place(of: step.target, pid: app.processIdentifier) { (frame, owner) = (place.frame, place.item) } }
             if frame == nil {
                 let found = await find(step.target, app, turn, all: true)
                 guard found.count == 1, let item = found.first else { return missing(step.target, found.count) }
-                frame = item.frame
+                (frame, owner) = (item.frame, item)
                 ScreenMemory.shared.remember(item, in: app, request: ScreenMarks.shared.request)
             }
             await ScreenMarks.shared.penReady()
             guard ready(turn) else { return Self.stopped }
-            ScreenMarks.shared.draw(shape, around: frame, note: step.note)
+            ScreenMarks.shared.draw(shape, around: frame, note: step.note, on: owner, in: app)
             Self.drew(pointer: true)
             return ToolReply("Drawn.")
         }
@@ -498,7 +513,7 @@ final class ControlTools {
         case .desktop(let step) where [.scrollStart, .scrollStop].contains(step.op): break
         case .desktop(let step) where ["tab.", "nav.", "view."].contains(where: step.op.rawValue.hasPrefix) && FrontApp.shared.target.map(DesktopController.isTerminal) == true:
             return .refused("Jarvis does not work in terminal apps.")
-        case .desktop(let step) where ["window.", "tab.", "nav.", "media.", "chat.", "info.", "view."].contains(where: step.op.rawValue.hasPrefix): break
+        case .desktop(let step) where ["window.", "tab.", "nav.", "media.", "chat.", "info.", "view."].contains(where: step.op.rawValue.hasPrefix) || step.op == .closePanel: break
         default: return Self.invalid
         }
         if coreIsRiskyControl(label: text) || coreIsRiskyControl(label: action.description) {
@@ -579,7 +594,7 @@ final class ControlTools {
 
     // ScreenReader.elements also requests AXValue and child text. Only enumerate metadata
     // here, skipping the entire subtree of any protected or editable control.
-    private static func controls(_ pid: pid_t, limit: Int = 80) async -> [ScreenElement] {
+    nonisolated static func controls(_ pid: pid_t, limit: Int = 80) async -> [ScreenElement] {
         await Task.detached(priority: .userInitiated) {
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, 0.4)
@@ -621,18 +636,7 @@ final class ControlTools {
     /// A header that stays in place hides what scrolls under it.
     nonisolated private static func isCovered(_ item: ScreenElement, _ app: AXUIElement, _ page: CGRect) -> Bool {
         guard item.frame.midY < page.minY + page.height * 0.3 else { return false }
-        var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(app, Float(item.frame.minX + min(20, item.frame.width / 2)), Float(item.frame.midY), &hit) == .success, let hit else { return false }
-        func above(_ low: AXUIElement, _ high: AXUIElement) -> Bool {
-            var current: AXUIElement? = low
-            for _ in 0..<30 {
-                guard let element = current else { return false }
-                if CFEqual(element, high) { return true }
-                current = AX.element(element, kAXParentAttribute)
-            }
-            return false
-        }
-        return !above(hit, item.element) && !above(item.element, hit)
+        return !ScreenReader.isOnTop(item, in: app)
     }
 
     /// Wi-Fi, clock and the other icons at the top right belong to a system app.

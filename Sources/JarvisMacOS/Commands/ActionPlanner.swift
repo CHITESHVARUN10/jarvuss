@@ -58,6 +58,10 @@ final class ActionPlanner {
             logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: [search])
             return [search]
         }
+        if let here = await Self.onScreen(cleaned, preparation.actions.map(RustPipeline.map) ?? []) {
+            logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: [here])
+            return [here]
+        }
         // The word filter stops "remove" anywhere. The assistant's own check looks at what would be lost.
         var stopped = false
         if assisted, ["blocked", "install"].contains(preparation.branch), case .allowed = SafetyGuard.validate(request: raw) { stopped = true }
@@ -137,6 +141,33 @@ final class ActionPlanner {
         logPlanEvent(branch: decision.branch, text: cleaned, requestID: requestID, actions: actions)
         return actions
     }
+
+    /// "Close the settings" means the page in front when no such app is open, and
+    /// "number 3" is what is numbered on screen before it is a file.
+    @MainActor private static func onScreen(_ text: String, _ actions: [PlannedAction]) -> PlannedAction? {
+        guard actions.count == 1 else { return nil }
+        let hasNumbers = !ScreenMarks.shared.numbers.isEmpty
+        switch actions[0] {
+        case .closeApp(let name):
+            guard let front = FrontApp.shared.target, FrontApp.running(named: name) == nil || isSettings(name) && front.bundleIdentifier != "com.apple.systempreferences" && !text.lowercased().contains("system") else { return nil }
+            let said = text.replacingOccurrences(of: #"(?i)^.*?\b(close|quit)\b (the |this |that |my )*"#, with: "", options: .regularExpression)
+            return .desktop(DesktopCommand(op: .closePanel, target: said.isEmpty ? name : said))
+        case .fileResult(let selection):
+            func says(_ pattern: String) -> Bool { text.range(of: "(?i)\\b(\(pattern))s?\\b", options: .regularExpression) != nil }
+            // Without numbers on screen, "number 3" is not a guess about the page.
+            guard selection.operation == .open, !says("file|folder|document|pdf"),
+                  hasNumbers || says("result|link|video|post|article") && DesktopController.browsers.contains(FrontApp.shared.target?.bundleIdentifier ?? "") else { return nil }
+            return .desktop(DesktopCommand(op: .openEntry, target: "result", value: Int(selection.index)))
+        default:
+            // "Open the second one" while numbers show.
+            guard hasNumbers, text.range(of: #"(?i)\b(one|option|item)$"#, options: .regularExpression) != nil else { return nil }
+            let again = text.replacingOccurrences(of: #"(?i)\b(one|option|item)$"#, with: "video", options: .regularExpression)
+            guard let found = corePrepareCommandPlan(raw: again).actions.map(RustPipeline.map), found.count == 1, case .desktop(let command) = found[0], command.op == .openEntry else { return nil }
+            return found[0]
+        }
+    }
+
+    nonisolated private static func isSettings(_ name: String) -> Bool { name.lowercased().hasSuffix("settings") }
 
     /// "The first option" and "the one you marked" are places, not names on a button.
     static func needsSight(_ actions: [PlannedAction], pointing: Bool) -> Bool {

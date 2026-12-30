@@ -146,4 +146,185 @@ final class UndoAndScreenTests: XCTestCase {
             XCTAssertEqual(allowed, expected)
         }
     }
+
+    // MARK: - Pages, panels and typing
+
+    func testTypingOrdersAreNotPartOfTheMessage() {
+        for (words, order) in [("Stop typing.", LiveTyping.Order.stop), ("done", .stop), ("that's it", .stop), ("okay send it", .send), ("send the message", .send),
+                               ("new line", .newLine), ("scratch that", .takeBack)] { XCTAssertEqual(LiveTyping.order(words), order, words) }
+        for words in ["we should stop the project", "send it to Sam tomorrow", "the work is done", "open Safari", "delete that file from the list"] { XCTAssertNil(LiveTyping.order(words), words) }
+        XCTAssertEqual(LiveTyping.ending("see you tomorrow stop typing"), "see you tomorrow")
+        XCTAssertNil(LiveTyping.ending("stop typing"))
+    }
+
+    func testPhrasesJoinIntoOneMessage() {
+        let first = LiveTyping.joining("hello sam", after: "", formatted: "Hello Sam.")
+        XCTAssertEqual(first.lead + first.text, "Hello Sam")
+        XCTAssertTrue(first.owesStop)
+        let next = LiveTyping.joining("how are you", after: "Hello Sam", formatted: "Hello Sam. How are you?")
+        XCTAssertEqual(next.lead + next.text, ". How are you?")
+        // Without the model, or when it changes the words, they are only appended.
+        let plain = LiveTyping.joining("and then we left", after: "Hello Sam", formatted: "Hello Sam and we left.")
+        XCTAssertEqual(plain.lead + plain.text, " and then we left")
+    }
+
+    func testCloseFindsThePanelAndNeverTheApp() {
+        let window = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        func button(_ label: String, y: CGFloat = 20, inDialog: Bool = false) -> PanelCloser.Button { .init(label: label, role: "AXButton", frame: CGRect(x: 900, y: y, width: 20, height: 20), inDialog: inDialog) }
+        func choose(_ buttons: [PanelCloser.Button], _ name: String, dialog: Bool = false) -> Int? { PanelCloser.choose(buttons, for: PanelCloser.keywords(name), in: window, hasDialog: dialog) }
+        XCTAssertEqual(choose([button("Search"), button("Close settings")], "setting page"), 1)
+        XCTAssertEqual(choose([button("Close"), button("Close", y: 300, inDialog: true)], "", dialog: true), 1)
+        XCTAssertEqual(choose([button("Close")], "settings"), 0)
+        XCTAssertNil(choose([button("Close tab"), button("Close window"), button("Close thread")], "settings"))
+        XCTAssertNil(choose([button("Close", y: 700)], "settings"), "Something lower down has its own close button")
+        XCTAssertNil(choose([button("Close")], "settings", dialog: true))
+        XCTAssertNil(choose([button("Close and discard changes", inDialog: true)], "settings page", dialog: true), "It loses work")
+        XCTAssertEqual(PanelCloser.keywords("the setting speech"), ["setting"])
+        XCTAssertTrue(PanelCloser.same("setting", "settings"))
+        XCTAssertFalse(PanelCloser.changed(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"], ["a", "b", "c", "d", "e", "f", "g", "h", "i"]))
+    }
+
+    func testTabsAreMatchedByName() {
+        let titles = ["YouTube Studio", "YouTube", "https – Network error", "New tab", "Inbox - Gmail", "New tab"]
+        XCTAssertEqual(BrowserTabs.match(["new tab", "HTTPS", "gmail tab"], in: titles), [3, 2, 4])
+        XCTAssertEqual(BrowserTabs.match(["YouTube"], in: titles), [1])
+        XCTAssertEqual(BrowserTabs.match(["Maps", "you"], in: titles), [nil, nil])
+        XCTAssertEqual(BrowserTabs.plain("New tab - Memory usage - 74.6 MB"), "New tab")
+    }
+
+    func testFreeDrawingsStayAndTheOldPointersGo() {
+        let marks = ScreenMarks()
+        marks.begin("draw a cat")
+        marks.draw(Sketch("circle 50 50 20")!)
+        marks.draw(.arrow, around: CGRect(x: 100, y: 100, width: 40, height: 20))
+        marks.pageMoved()
+        XCTAssertEqual(marks.drawings, NSScreen.screens.isEmpty ? [] : ["draw a cat"])
+        marks.begin("something else")
+        XCTAssertFalse(marks.isPointing)
+        XCTAssertEqual(marks.drawings.count, NSScreen.screens.isEmpty ? 0 : 1)
+        marks.clear()
+        XCTAssertTrue(marks.isEmpty)
+    }
+
+    /// Set JARVIS_TEST_PAGE=1 to try it in a throwaway Chrome window.
+    func testMarksTabsAndPanelsInAThrowawayBrowser() async throws {
+        guard ProcessInfo.processInfo.environment["JARVIS_TEST_PAGE"] == "1" else { throw XCTSkip("Takes over the screen") }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        let page = dir.appendingPathComponent("videos.html"), other = dir.appendingPathComponent("other.html"), third = dir.appendingPathComponent("third.html")
+        try """
+        <title>Videos</title><style>body{margin:0;font:16px sans-serif}header{position:fixed;top:0;left:0;right:0;height:60px;background:#ddd;z-index:9}
+        #g{margin:80px 20px;display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.t{height:190px;background:#89a}h3{margin:8px 0 2px;height:44px}
+        #s{display:none;position:fixed;inset:60px;background:#fff;border:3px solid #333;z-index:20;padding:20px}</style>
+        <header><input id=q placeholder="Message"> <button onclick="s.style.display='block'">Settings</button></header><div id=g></div>
+        <div id=s role=dialog aria-label="Settings"><h2>Settings</h2><p>Version and updates</p><p>General appearance</p>
+        <button aria-haspopup=listbox onclick="l.style.display='block'">Update track</button><ul id=l role=listbox style="display:none"><li role=option>Stable<li role=option>Nightly</ul></div>
+        <script>g.innerHTML=Array.from({length:30},(_,i)=>`<div><a href="#w"><div class=t></div></a><h3><a href="https://www.youtube.com/watch?v=${i+1}" onclick="document.title='opened ${i+1}';return false">Video title number ${i+1}</a></h3><a href="#c">Channel ${i+1}</a></div>`).join('');
+        onkeydown=e=>{if(e.key=='Escape'){if(l.style.display=='block')l.style.display='none';else s.style.display='none'}}</script>
+        """.write(to: page, atomically: true, encoding: .utf8)
+        try "<title>Another page</title><h1>Other</h1>".write(to: other, atomically: true, encoding: .utf8)
+        try "<title>Third page</title><h1>Third</h1>".write(to: third, atomically: true, encoding: .utf8)
+        let chrome = Process()
+        chrome.executableURL = URL(fileURLWithPath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        chrome.arguments = ["--user-data-dir=\(dir.path)/profile", "--no-first-run", "--no-default-browser-check", "--window-size=1100,850", page.absoluteString, other.absoluteString, third.absoluteString]
+        chrome.standardError = FileHandle.nullDevice
+        try chrome.run()
+        let control = LiveControl.shared.isEnabled
+        _ = LiveControl.shared.setEnabled(true)
+        defer { ScreenMarks.shared.clear(); _ = LiveControl.shared.setEnabled(control); chrome.terminate(); chrome.waitUntilExit(); try? FileManager.default.removeItem(at: dir) }
+        try await Task.sleep(for: .seconds(3))
+        let app = try XCTUnwrap(NSRunningApplication(processIdentifier: chrome.processIdentifier))
+        app.activate()
+        try await Task.sleep(for: .seconds(1))
+        guard FrontApp.shared.target == app else { throw XCTSkip("Chrome did not come to the front") }
+        AX.wake(app.processIdentifier)
+        try await Task.sleep(for: .seconds(2.5))
+        func title() -> String { AX.element(AXUIElementCreateApplication(app.processIdentifier), kAXMainWindowAttribute).flatMap { AX.string($0, kAXTitleAttribute) } ?? "" }
+        /// Someone uses the Mac: nothing may land in their app.
+        func alone() throws { guard NSWorkspace.shared.frontmostApplication == app else { throw XCTSkip("Another app came to the front") } }
+        func press(_ key: String) async throws -> Bool { try alone(); return await KeySender.press(key) }
+        func run(_ command: DesktopCommand) async throws -> ControllerResult {
+            try alone()
+            let start = ContinuousClock.now, result = await DesktopController.shared.perform(command)
+            print("LIVE \(command.op.rawValue) \(command.target): \(result.message) \(result.success) \(Int((ContinuousClock.now - start) / .milliseconds(1))) ms → \(title())")
+            return result
+        }
+        func gone(_ why: String) async {
+            let start = ContinuousClock.now
+            for _ in 0..<30 where !ScreenMarks.shared.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
+            print("LIVE marks gone after \(why): \(ScreenMarks.shared.isEmpty) \(Int((ContinuousClock.now - start) / .milliseconds(1))) ms")
+            XCTAssertTrue(ScreenMarks.shared.isEmpty, why)
+        }
+        let entries = await PageEntries.visible("videos", in: app)
+        print("LIVE entries:", entries.map { "\($0.item.label) \($0.frame)" })
+        XCTAssertGreaterThanOrEqual(entries.count, 6)
+        XCTAssertEqual(entries.map(\.item.label), (1...max(1, entries.count)).map { "Video title number \($0)" })
+        XCTAssertTrue(entries.allSatisfy { $0.frame.height > 60 }, "The whole card, not only the headline")
+        // Numbers stay while nothing moves, and go with the page.
+        let numbered = try await run(DesktopCommand(op: .markNumber, target: "videos"))
+        XCTAssertTrue(numbered.success)
+        try await Task.sleep(for: .seconds(1.2))
+        XCTAssertFalse(ScreenMarks.shared.isEmpty, "Nothing moved")
+        if let shot = ProcessInfo.processInfo.environment["JARVIS_TEST_SHOT"], let box = AX.element(AXUIElementCreateApplication(app.processIdentifier), kAXMainWindowAttribute).flatMap(AX.frame) {
+            let capture = try Process.run(URL(fileURLWithPath: "/usr/sbin/screencapture"), arguments: ["-x", "-R\(Int(box.minX)),\(Int(box.minY)),\(Int(box.width)),\(Int(box.height))", shot])
+            capture.waitUntilExit()
+        }
+        // Someone else moves the page.
+        _ = try await press("pagedown")
+        await gone("page down")
+        try await Task.sleep(for: .milliseconds(500))
+        let below = await PageEntries.visible("videos", in: app)
+        print("LIVE after scrolling:", below.map(\.item.label))
+        _ = try await run(DesktopCommand(op: .markOutline, target: "videos"))
+        _ = try await run(DesktopCommand(op: .previousTab))
+        await gone("changing tabs")
+        _ = try await run(DesktopCommand(op: .nextTab))
+        // The page's own shortcut, not Jarvis, changes the tab.
+        app.activate()
+        try await Task.sleep(for: .milliseconds(500))
+        if !title().hasPrefix("Videos") { _ = try await press("cmd+1"); try await Task.sleep(for: .milliseconds(500)) }
+        _ = try await run(DesktopCommand(op: .markOutline, target: "videos"))
+        XCTAssertFalse(ScreenMarks.shared.isEmpty)
+        _ = try await press("cmd+2")
+        await gone("cmd+2")
+        _ = try await press("cmd+1")
+        try await Task.sleep(for: .milliseconds(600))
+        _ = try await run(DesktopCommand(op: .scrollUp, value: 20))
+        _ = try await run(DesktopCommand(op: .markNumber, target: "videos"))
+        let opened = try await run(DesktopCommand(op: .openEntry, target: "video", value: 5))
+        XCTAssertTrue(opened.success)
+        XCTAssertTrue(title().hasPrefix("opened 5"), title())
+        ScreenMarks.shared.clear()
+        // The settings dialog closes, with its open menu, and the window stays.
+        _ = try await run(DesktopCommand(op: .click, target: "Settings"))
+        try await Task.sleep(for: .milliseconds(400))
+        _ = try await run(DesktopCommand(op: .click, target: "Update track"))
+        try await Task.sleep(for: .milliseconds(400))
+        let closed = try await run(DesktopCommand(op: .closePanel, target: "setting page"))
+        XCTAssertTrue(closed.success)
+        XCTAssertFalse(app.isTerminated)
+        let again = try await run(DesktopCommand(op: .closePanel, target: "settings page"))
+        XCTAssertFalse(again.success && title().isEmpty)
+        // Typing goes on over pauses and ends by itself in another box.
+        let list = try await run(DesktopCommand(op: .tabList))
+        XCTAssertTrue(list.message.hasPrefix("3 "), list.message)
+        AnswerCard.shared.hide()
+        let tabs = try await run(DesktopCommand(op: .closeNamedTab, target: "Another|third page"))
+        XCTAssertTrue(tabs.success)
+        try await Task.sleep(for: .milliseconds(300))
+        let left = await UndoJournal.tabs(app).all.count
+        XCTAssertEqual(left, 1)
+        _ = try await run(DesktopCommand(op: .click, target: "Message"))
+        try await Task.sleep(for: .milliseconds(300))
+        _ = try await run(DesktopCommand(op: .startTyping, target: "hello Sam"))
+        XCTAssertTrue(LiveTyping.shared.take("this is a test message"))
+        XCTAssertTrue(LiveTyping.shared.take("open Safari"), "Words are typed, not run")
+        XCTAssertTrue(LiveTyping.shared.take("stop typing"))
+        for _ in 0..<60 where LiveTyping.shared.mode != nil { try await Task.sleep(for: .milliseconds(100)) }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        let text = AX.element(root, kAXFocusedUIElementAttribute).flatMap { AX.string($0, kAXValueAttribute) } ?? ""
+        print("LIVE typed:", text)
+        XCTAssertTrue(text.lowercased().contains("hello sam") && text.lowercased().contains("test message") && text.lowercased().contains("open safari"), text)
+        _ = try await run(DesktopCommand(op: .center))
+    }
 }

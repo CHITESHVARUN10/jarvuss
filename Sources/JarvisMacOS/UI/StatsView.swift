@@ -54,10 +54,8 @@ struct StatsProvider {
         }
         let today = DayBucket.dayString()
         var merged: [String: DayBucket] = [:]
-        if dbManager.isConfigured {
-            for b in await dbManager.fetchDailyStats(sinceDays: sinceDays) {
-                merged[b.day] = b
-            }
+        for b in await dbManager.fetchDailyStats(sinceDays: sinceDays) {
+            merged[b.day] = b
         }
         for b in StatsRecorder.shared.bufferedDays() {
             if b.day < todayMinus(days: sinceDays, from: today) { continue }

@@ -4,6 +4,72 @@ A macOS assistant for dictation and voice commands. Open apps and projects,
 find files, control music and system settings, and run routines from your voice
 or keyboard. Speech and intent recognition run on your Mac.
 
+## Getting started
+
+Jarvis is built from source on your own Mac. There’s no notarized download.
+You need **Apple silicon**, **macOS 26 or newer**, a full installation of
+**Xcode 26 or newer**, an internet connection and about **12 GB free**.
+Open Xcode once to finish installing its tools.
+
+In Terminal, run
+
+```zsh
+git clone https://github.com/CHITESHVARUN10/jarvuss.git
+cd jarvuss
+./scripts/setup.zsh
+```
+
+Setup checks the Mac, SDK, Rust 1.92+, CMake, Python 3.11+ and disk space.
+It lists missing tools together and asks before installing any with Homebrew.
+For a read-only check, run `./scripts/setup.zsh --check`. Fix any listed
+issues and run setup again. The first build can take several minutes.
+It quits any running copy of Jarvis, replaces `/Applications/Jarvis.app`
+and opens the verified build.
+
+**Signing is optional.** Without a certificate, the build uses an ad-hoc
+signature. macOS can then forget Accessibility after every rebuild. Setup
+offers to pause while you create a reusable certificate. In Xcode → Settings →
+Accounts, sign in with your [free Apple Account](https://developer.apple.com/support/compare-memberships/).
+Select your Personal Team → [Manage Certificates](https://developer.apple.com/documentation/xcode/sharing-your-teams-signing-certificates)
+→ **+** → **Apple Development**. Return to Terminal and press Return.
+Setup never creates a certificate for you.
+
+### Your first voice command
+
+1. Allow **Microphone** in the guide. Speech recognition runs on your Mac.
+2. Optionally allow **Accessibility** to paste dictation and control apps.
+   Without it, you can copy dictation from a card. **Screen Recording** lets
+   the assistant take a picture of the front app when needed.
+3. Download **Moonshine v2 Medium** for English (303 MB) or **Fluid Speech
+   Pro** for 25 languages (801 MB). One model is enough.
+4. Optionally connect [Codex](https://github.com/openai/codex),
+   [Claude Code](https://code.claude.com/docs/en/setup),
+   [OpenCode](https://opencode.ai/docs/) or
+   [Antigravity](https://antigravity.google/docs/getting-started/?tab=cli).
+   Copy the commands into Terminal and sign in through the program itself.
+   Choose **Check again**, then select your provider, model and reasoning
+   level. Assistant mode stays off until you enable it. When on, it sends
+   your requests and visible button names to the selected provider.
+5. Press **⇧⌘A**, say “What time is it?”, then press **⇧⌘A** again.
+
+You can skip the guide or quit midway. Reopen it in **Settings → Setup**.
+**Extras** there includes Ollama for local answers and complex formatting, and
+Spotify for music controls.
+
+### Troubleshooting
+
+- **Accessibility stopped working after a rebuild.** In System Settings →
+  Privacy & Security → Accessibility, remove the old Jarvis entry, add the
+  current app from Applications and turn it on. Use the same signing
+  certificate for subsequent builds.
+- **A model download failed.** Check your connection and free space, then
+  choose **Resume** or **Try again** in Settings → Setup → Speech models.
+  Jarvis keeps partial files and verifies them before use.
+- **An assistant isn’t signed in.** Run its sign-in command in Terminal
+  and finish the provider’s own sign-in flow. Use a ChatGPT account for
+  Codex or a Claude subscription for Claude Code. Choose **Check again**.
+  Never paste passwords or tokens into Jarvis.
+
 ## Features
 
 - Dictate at the cursor with local speech models. A confirmed paste closes the
@@ -32,23 +98,9 @@ or keyboard. Speech and intent recognition run on your Mac.
 
 Live listening starts only when you enable it. You can also type commands in Assistant.
 
-## Getting started
-
-Requires **macOS 26 or later**. Allow microphone access for recording,
-Accessibility for text insertion and app control, and Automation when prompted.
-Use **Settings → Setup** to prepare models and permissions. Configure project
-folders and local services in **Settings → General**.
-
-Spotify uses the native desktop app; no Spotify API key or OAuth setup is needed.
-Ollama serves optional answers and complex formatting with
-`qwen2.5:1.5b-instruct`. Use **Setup → Ollama** to start the service or pull the
-model. Jarvis can start an installed Ollama desktop app on the first refused
-interactive request. PostgreSQL activity storage uses the libpq client supplied
-by Homebrew PostgreSQL or libpq.
-
 ## Speech models
 
-Install alternatives under **Settings → Setup → Optional speech models**.
+Install alternatives under **Settings → Setup → Speech models**.
 Under **Voice & Speech → Recognition**, choose a **Shortcut speech model** for both
 **⌘⇧A** and **⌘⇧D**. Set **Unload when idle** on the same screen to release
 the loaded model after 15 minutes by default. Enter 0 to disable timed
@@ -76,9 +128,9 @@ to run the packaged app.
 ```
 
 This builds, signs, installs, and opens `/Applications/Jarvis.app`.
-Pass `--speech-models=all` to bundle the three alternatives, or pass a
+Pass `--speech-models=all` to bundle both speech models, or pass a
 comma-separated list such as `--speech-models=moonshine,fluid`.
-Together the optional weights add about 1.4 GB.
+Together the optional weights add about 1.1 GB.
 
 For a UI refresh using existing native speech components:
 

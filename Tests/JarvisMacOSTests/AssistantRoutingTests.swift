@@ -253,29 +253,31 @@ final class AssistantRoutingTests: XCTestCase {
         func title() -> String {
             AX.element(AXUIElementCreateApplication(app.processIdentifier), kAXMainWindowAttribute).flatMap { AX.string($0, kAXTitleAttribute) } ?? ""
         }
-        func run(_ command: DesktopCommand) async -> ControllerResult {
+        func run(_ command: DesktopCommand) async throws -> ControllerResult {
+            // Someone uses the Mac: nothing may land in their app.
+            guard NSWorkspace.shared.frontmostApplication == app else { throw XCTSkip("Another app came to the front") }
             let start = ContinuousClock.now, result = await DesktopController.shared.perform(command)
             print("LIVE \(command.op.rawValue): \(result.message) [\(result.verification)] \((ContinuousClock.now - start) / .milliseconds(1)) ms → \(title())")
             try? await Task.sleep(for: .milliseconds(300))
             return result
         }
-        let up = await run(DesktopCommand(op: .scrollUp, value: 3))
+        let up = try await run(DesktopCommand(op: .scrollUp, value: 3))
         XCTAssertFalse(up.success, "Already at the top")
         let mouse = NSEvent.mouseLocation
-        let typed = await run(DesktopCommand(op: .typeText, target: "Gmail", place: "search"))
+        let typed = try await run(DesktopCommand(op: .typeText, target: "Gmail", place: "search"))
         XCTAssertTrue(typed.success, typed.message)
         XCTAssertTrue(title().hasSuffix("q=Gmail"), title())
-        let down = await run(DesktopCommand(op: .scrollDown, value: 3))
+        let down = try await run(DesktopCommand(op: .scrollDown, value: 3))
         XCTAssertTrue(down.success, down.message)
         XCTAssertFalse(title().hasPrefix("y=0 "), title())
-        _ = await run(DesktopCommand(op: .scrollAgain, value: 1))
-        let back = await run(DesktopCommand(op: .scrollUp, value: 8))
+        _ = try await run(DesktopCommand(op: .scrollAgain, value: 1))
+        let back = try await run(DesktopCommand(op: .scrollUp, value: 8))
         XCTAssertTrue(back.success, back.message)
         func offset() -> Int { Int(title().dropFirst(2).prefix { $0.isNumber }) ?? -1 }
         // Undo takes back the scrolling, then only the typed word.
-        func again() async { UndoJournal.shared.begin(); _ = await run(DesktopCommand(op: .scrollUp, value: 20)); UndoJournal.shared.begin() }
-        await again()
-        _ = await run(DesktopCommand(op: .typeText, target: "designs", place: "search"))
+        func again() async throws { UndoJournal.shared.begin(); _ = try await run(DesktopCommand(op: .scrollUp, value: 20)); UndoJournal.shared.begin() }
+        try await again()
+        _ = try await run(DesktopCommand(op: .typeText, target: "designs", place: "search"))
         XCTAssertTrue(title().hasSuffix("q=designs"), title())
         let undone = await UndoJournal.shared.undo(spoken: false)
         try await Task.sleep(for: .milliseconds(300))
@@ -283,7 +285,7 @@ final class AssistantRoutingTests: XCTestCase {
         XCTAssertEqual(undone?.success, true, undone?.message ?? "")
         XCTAssertTrue(title().hasSuffix("q=Gmail"), "The word it replaced is back: \(title())")
         // Scrolling that goes on until it is told to stop.
-        _ = await run(DesktopCommand(op: .scrollStart, target: "down", value: 2))
+        _ = try await run(DesktopCommand(op: .scrollStart, target: "down", value: 2))
         try await Task.sleep(for: .seconds(1))
         let early = offset()
         XCTAssertTrue(AutoScroller.shared.obey("faster"))
@@ -301,7 +303,7 @@ final class AssistantRoutingTests: XCTestCase {
         XCTAssertEqual(offset(), stopped)
         XCTAssertTrue(AutoScroller.shared.obey("stop"), "The finished word is not a second request")
         // It ends by itself at the end of the page.
-        _ = await run(DesktopCommand(op: .scrollStart, target: "down", value: 3))
+        _ = try await run(DesktopCommand(op: .scrollStart, target: "down", value: 3))
         for _ in 0..<4 { _ = AutoScroller.shared.obey("faster") }
         for _ in 0..<60 where AutoScroller.shared.state != nil { try await Task.sleep(for: .milliseconds(250)) }
         XCTAssertNil(AutoScroller.shared.state, "At the end: \(title())")

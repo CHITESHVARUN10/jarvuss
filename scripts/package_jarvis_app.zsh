@@ -190,11 +190,6 @@ python3 "$ROOT_DIR/scripts/check_private_artifacts.py" --bundle "$APP_BUNDLE"
 sign_app
 
 if (( ! REFRESH_FRONTEND )); then
-  for ENV_SOURCE in "$BACKEND_DEST/.env" "$ROOT_DIR/.env"; do
-    if [[ -f "$ENV_SOURCE" ]]; then
-      "$APP_MACOS/Jarvis" --import-env "$ENV_SOURCE"
-    fi
-  done
   if [[ -f "$BACKEND_DEST/.env" || -f "$BACKEND_DEST/embeddings.npy" ]]; then
     rm -f "$BACKEND_DEST/.env" "$BACKEND_DEST/embeddings.npy"
     sign_app
@@ -206,7 +201,8 @@ if (( INSTALL_APP )); then
   # Never replace executable pages under a running process. Quit normally so
   # state and the clean-exit marker are saved before copying the new bundle.
   if pgrep -x Jarvis >/dev/null; then
-    osascript -e 'tell application id "local.jarvis.macos" to quit'
+    # By path: the bundle id can also match the copy that was just built.
+    osascript -e 'tell application "/Applications/Jarvis.app" to quit'
     for attempt in {1..50}; do
       if ! pgrep -x Jarvis >/dev/null; then break; fi
       sleep 0.1

@@ -234,8 +234,8 @@ rewrite a query. Result actions require an existing results session.
 
 ## Other user-facing capabilities
 
-- Setup separates required speech/permission setup from optional Ollama,
-  PostgreSQL and Spotify setup. Typed native commands do not need microphone
+- Setup separates required speech/permission setup from optional Ollama
+  and Spotify setup. Typed native commands do not need microphone
   enrollment; verification is a separate gate for voice commands.
 - Setup also offers independent intent-model downloads and update checks from
   the public Hugging Face repository. Releases are pinned and checksum-verified;
@@ -245,7 +245,7 @@ rewrite a query. Result actions require an existing results session.
   (default 5) and a 1–10-second result-card duration. Only the latest original
   and polished dictation pair is kept. Long transcripts skip optional LLM polish.
 - Voice manages enrollment and verification; Routines manages saved workflows;
-  Connections manages Spotify and PostgreSQL; Insights shows local usage;
+  Connections manages Spotify; Insights shows local usage;
   About exposes version, diagnostics and the Rust pipeline option.
 - Crash diagnostics are recorded locally without needing to press Report in
   the macOS crash dialog. No diagnostic upload is required to collect them.

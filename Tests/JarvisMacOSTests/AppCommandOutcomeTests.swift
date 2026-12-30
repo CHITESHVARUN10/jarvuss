@@ -70,7 +70,7 @@ final class AppCommandOutcomeTests: XCTestCase {
         stats = StatsRecorder(buffer: StatsBufferStore(fileURL: directory.appendingPathComponent("stats.json")), retryInterval: 0)
         executor = FailedExecutor()
         app = AppState(micManager: SilentMicrophone(), logger: Logger(logURL: directory.appendingPathComponent("commands.log")),
-                       dbManager: DBManager(configuration: [:]), actionPlanner: FixedPlanner(actions: [.openApp("test")]),
+                       dbManager: DBManager(file: nil), actionPlanner: FixedPlanner(actions: [.openApp("test")]),
                        actionExecutor: executor, statsRecorder: stats,
                        intentLog: IntentRouterLog(logURL: directory.appendingPathComponent("intent.jsonl")),
                        activateServices: false)
@@ -169,7 +169,7 @@ final class AppCommandOutcomeTests: XCTestCase {
         let plan: [PlannedAction] = [.closeApp("WhatsApp"), .closeApp("Google Chrome")]
         executor.failingCalls = [plan[0].description]
         app = AppState(micManager: SilentMicrophone(), logger: Logger(logURL: directory.appendingPathComponent("commands.log")),
-                       dbManager: DBManager(configuration: [:]), actionPlanner: FixedPlanner(actions: plan),
+                       dbManager: DBManager(file: nil), actionPlanner: FixedPlanner(actions: plan),
                        actionExecutor: executor, statsRecorder: stats,
                        intentLog: IntentRouterLog(logURL: directory.appendingPathComponent("intent.jsonl")),
                        activateServices: false)
@@ -253,7 +253,7 @@ final class AppCommandOutcomeTests: XCTestCase {
         executor.succeed = true
         let plan: [PlannedAction] = [.openApp("Notes"), .openFolder("Downloads")]
         app = AppState(micManager: SilentMicrophone(), logger: Logger(logURL: directory.appendingPathComponent("commands.log")),
-                       dbManager: DBManager(configuration: [:]), actionPlanner: FixedPlanner(actions: plan),
+                       dbManager: DBManager(file: nil), actionPlanner: FixedPlanner(actions: plan),
                        actionExecutor: executor, statsRecorder: stats,
                        intentLog: IntentRouterLog(logURL: directory.appendingPathComponent("intent.jsonl")),
                        activateServices: false)
@@ -323,7 +323,7 @@ final class AppCommandOutcomeTests: XCTestCase {
         let newStarted = expectation(description: "replacement planner started")
         let planner = DeferredPlanner(oldStarted: oldStarted, newStarted: newStarted)
         app = AppState(micManager: SilentMicrophone(), logger: Logger(logURL: directory.appendingPathComponent("commands.log")),
-                       dbManager: DBManager(configuration: [:]), actionPlanner: planner,
+                       dbManager: DBManager(file: nil), actionPlanner: planner,
                        actionExecutor: executor, statsRecorder: stats,
                        intentLog: IntentRouterLog(logURL: directory.appendingPathComponent("intent.jsonl")),
                        activateServices: false)

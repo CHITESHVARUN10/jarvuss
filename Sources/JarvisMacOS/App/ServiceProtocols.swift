@@ -64,17 +64,14 @@ extension MicManager: AudioCapturing {}
 
 // MARK: - EventLogging
 
-/// PostgreSQL event/stats logging. Production: DBManager.
+/// Local event and usage storage. Production: DBManager.
 ///
 /// AppState.dbManager stays concrete for now because StatsView observes
 /// `DBManager` directly — migrating that view is a separate change. New
 /// code should depend on this protocol instead.
 protocol EventLogging: AnyObject {
     var loggingEnabled: Bool { get set }
-    var isConfigured: Bool { get }
 
-    func setup()
-    func reloadConfiguration()
     func saveEvent(
         eventType: String,
         transcript: String?,

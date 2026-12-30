@@ -63,7 +63,7 @@ const PHRASES: &[(&str, &str)] = &[
     (r"(?:turn off|disable|switch off) (?:the |my )?bluetooth|(?:turn |switch )?(?:the )?bluetooth off", "system.bluetooth_off"),
     (r"(?:turn on|turn off|enable|disable|toggle) (?:the )?(?:do not disturb|dnd|focus(?: mode)?)", "system.focus"),
     (r"(?:take|capture|grab) (?:a |the )?(?:screenshot|screen shot|screen)(?: of (?:the |my )?(?:whole |entire |full )?(?:screen|desktop))?|screenshot", "screenshot.full"),
-    (r"(?:take |capture |grab )?(?:a )?(?:screenshot|screen shot) (?:of )?(?:this|the|the current) (?:window|app)", "screenshot.window"),
+    (r"(?:take |capture |grab )?(?:a )?(?:screenshot|screen shot|snapshot) (?:of )?(?:(?:this|the|the current|my|that) (?:window|app|page|tab|website|site|video|chat|thing)|this|it|that|here)", "screenshot.window"),
     (r"(?:take |capture |grab )?(?:a )?(?:screenshot|screen shot) (?:of )?(?:a |the |this )?(?:selection|area|part|region)(?: of (?:the |my )?screen)?", "screenshot.selection"),
     (r"(?:start )?(?:record|recording) (?:the |my )?screen|(?:start )?(?:a )?screen recording", "screenshot.record"),
     (r"empty (?:the |my )?(?:trash|bin|trash can|recycle bin)", "system.empty_trash"),
@@ -73,7 +73,8 @@ const PHRASES: &[(&str, &str)] = &[
     (r"eject (?:the |my |all |all the )?(?:external )?(?:drives?|disks?|usb(?: drive)?)", "system.eject"),
     (r"(?:quit|close) (?:all|every)(?: (?:the |my |open |running )*(?:apps?|applications?))|(?:quit|close) everything", "app.quit_all"),
     (r"hide (?:all )?(?:the )?(?:other apps|others|other windows|everything else)", "app.hide_others"),
-    (r"(?:what|which) (?:apps|applications) are (?:open|running)|(?:list|show)(?: me)? (?:the )?(?:open|running) (?:apps|applications)", "info.apps"),
+    (r"(?:what|which) (?:apps|applications) are (?:open|running)|(?:list|show)(?: me)? (?:the |all |all the )?(?:open|running) (?:apps|applications)|(?:(?:list|show|tell)(?: me)? )?(?:what|which)(?: all)?(?: the| my)? (?:apps|applications)(?: that)?(?: are)?(?: currently)? (?:open|running)(?:(?: in)?(?: the)? background)?(?: on (?:my|the|this) (?:mac|computer))?", "info.apps"),
+    (r"how many tabs (?:are|do i have|have i got)(?: (?:there|currently))?(?: open(?:ed)?)?(?: (?:here|in (?:brave|chrome|safari|the browser|this window)))?|(?:list|show)(?: me)? (?:all )?(?:the |my )?(?:open )?tabs|(?:what|which) tabs (?:are|do i have) open", "info.tabs"),
     (r"(?:how much|what(?:'s| is)(?: my| the)?) (?:free |available )?(?:disk |storage )?(?:storage|space|disk space)(?: (?:is|do i have|have i got))?(?: (?:left|free|available|remaining))*(?: on (?:my|the|this) (?:mac|computer|disk))?|(?:check|show)(?: me)? (?:the |my )?(?:free )?(?:storage|disk space)", "info.storage"),
     (r"how much (?:free )?(?:ram|memory)(?: (?:is|do i have))?(?: (?:left|free|available|used|in use|being used))*|(?:check|show)(?: me)? (?:the |my )?(?:ram|memory)(?: usage)?", "info.memory"),
     (r"(?:what(?:'s| is) |show (?:me )?|tell me )?my (?:local )?ip(?: address)?", "info.ip"),
@@ -96,7 +97,7 @@ const PHRASES: &[(&str, &str)] = &[
     (r"copy(?: (?:that|this|it|the selection|the selected text))?", "edit.copy"),
     (r"cut(?: (?:that|this|it|the selection))?", "edit.cut"),
     (r"paste(?: (?:that|this|it))?(?: here)?", "edit.paste"),
-    (r"undo(?: (?:that|this|it|the last (?:change|thing|step|action)|(?:everything|what|all) you(?: just)? did))?|(?:take|put) (?:that|it) back(?: (?:how|the way) it was)?", "edit.undo"),
+    (r"undo(?: (?:the |that |your )?(?:last )?(?:pasting|paste|typing|text|scrolling|scroll|move|click|drawing|change)| (?:that|this|it|the last (?:change|thing|step|action)|(?:everything|what|all) you(?: just)? did))?|(?:take|put) (?:that|it) back(?: (?:how|the way) it was)?", "edit.undo"),
     (r"redo(?: (?:that|this|it))?", "edit.redo"),
     (r"select (?:all|everything)(?: (?:the )?text)?", "edit.select_all"),
     (r"save(?: (?:this|it|that|the|my|this file|the file|the document|this document|my work))?", "edit.save"),
@@ -106,8 +107,9 @@ const PHRASES: &[(&str, &str)] = &[
     (r"(?:reset (?:the )?zoom|actual size|zoom to 100(?: ?%| percent)?)", "view.zoom_reset"),
     (r"(?:cancel|stop|clear) (?:the |my |all )?timers?", "timer.cancel"),
     (r"(?:start |begin )?(?:a )?new conversation|start (?:over|afresh) with (?:the )?assistant|forget (?:this|our|the) conversation", "agent.reset"),
-    (r"(?:clear|remove|erase|hide) (?:the |your |all |all the )?(?:marks|markings|drawings|annotations)(?: (?:on|from|off) (?:the |my )?screen)?", "mark.clear"),
+    (r"(?:clear|remove|erase|hide) (?:the |your |all |all the )?(?:marks|markings|drawings|annotations)(?: (?:on|from|off) (?:the |my )?screen)?|(?:clear|clean|wipe)(?: up| off)? (?:the |my |this )?(?:whole |entire )?screen", "mark.clear"),
     (r"(?:(?:turn on|enable|start|switch on|open|enter|go into|switch to) (?:the )?)?(?:assistant|skydive|ai) mode(?: on)?|(?:turn on|start) (?:the )?(?:assistant|skydive)", "agent.on"),
+    (r"pause (?:listening|the (?:microphone|mic|assistant)|assistant mode|jarvis|yourself)|mute (?:yourself|the (?:microphone|mic)|my mic(?:rophone)?)", "agent.pause"),
     (r"(?:turn off|disable|stop|end|switch off|exit|leave|close) (?:the )?(?:(?:assistant|skydive|ai) mode|assistant|skydive)|(?:assistant|skydive|ai) mode off", "agent.off"),
     (r"(?:turn on|enable|start|switch on|open) (?:the )?(?:live control|screen control|computer use)(?: mode)?", "control.on"),
     (r"(?:turn off|disable|stop|switch off|exit) (?:the )?(?:live control|screen control|computer use)(?: mode)?", "control.off"),
@@ -151,6 +153,13 @@ fn windows(text: &str) -> Option<A> {
     }
     if let Some(g) = captures(&format!(r"^cent(?:er|re) {name}$"), text) {
         return on("window.center", &window_target(&g[0]));
+    }
+    if let Some(g) = captures(&format!(r"^(?:move|put|bring|place|keep) {name} (?:to|in|into|at|on) (?:the |my )?(?:very |exact )?(?:cent(?:er|re)|middle)(?: of (?:the |my )?(?:screen|display))?$"), text) {
+        return on("window.center", &window_target(&g[0]));
+    }
+    if let Some(g) = captures(&format!(r"^(?:move|put|snap|tile|send|dock) {name} (?:to|on|onto|in|at) (?:the )?(top|bottom|upper|lower)[ -](left|right)(?: (?:corner|quarter|side))?(?: of (?:the |my )?(?:screen|display))?$"), text) {
+        let row = if g[1].eq_ignore_ascii_case("top") || g[1].eq_ignore_ascii_case("upper") { "top" } else { "bottom" };
+        return on(&format!("window.{row}_{}", g[2].to_lowercase()), &window_target(&g[0]));
     }
     if let Some(g) = captures(&format!(r"^(?:move|put|snap|tile|send|dock) {name} (?:to|on|onto|in|at)? ?(?:the )?(left|right|top|bottom)(?: (?:half|side|edge))?(?: of (?:the |my )?(?:screen|display))?$"), text) {
         return on(&format!("window.{}", g[1].to_lowercase()), &window_target(&g[0]));
@@ -371,14 +380,87 @@ fn typing_into(raw: &str) -> Option<A> {
 fn clearing(text: &str) -> Option<A> {
     let verb = r"(?:clear|remove|erase|hide|delete|wipe|get rid of|take away|take off)";
     let screen = r"(?: (?:on|from|off|in|of) (?:the |my |this )?screen(?: itself)?)";
-    let marks = r"(?:marks?|markings?|drawings?|annotations?|sketch(?:es)?|doodles?|arrows?|circles?|highlights?)";
+    let marks = r"(?:marks?|markings?|drawings?|annotations?|sketch(?:es)?|doodles?|arrows?|circles?|highlights?|outlines?|numbers?|numbering|labels?|rings?|boxes|borders?|lines)";
     if has(&format!(r"(?i)^{verb} (?:off )?(?:the |your |that |this |those |these |all |all the |all your )?{marks}{screen}?$"), text)
         || has(&format!(r"(?i)^{verb} (?:everything|all|whatever|what|the things?|it|that|anything)?(?: of it)?(?: that| what| which)? ?(?:you|jarvis)(?:['’]ve| have| has)? (?:just )?(?:draw|draws|drew|drawn|drawed|made|put|added|marked){screen}?$"), text) {
+        if has(r"(?i)\bnumber(?:s|ing)?\b", text) { return on("mark.clear", "numbers"); }
+        if has(r"(?i)\b(?:outline|ring|circle|arrow|highlight|label|box|boxe|border)s?\b", text) { return on("mark.clear", "pointers"); }
         return command("mark.clear");
     }
     let g = captures(&format!(r"^{verb} (.{{1,40}}?){screen}$"), text)?;
     let target = replace(r"(?i)^(?:the|that|this|your|my) ", &g[0], "");
     on("mark.clear", if has(r"(?i)^(?:everything|all|it|that|this|all of it|them)$", &target) { "" } else { &target })
+}
+
+const ENTRY: &str = r"videos|(?:search )?results|posts|articles|stories|thumbnails";
+/// "that are currently visible on my screen" adds nothing to "the videos".
+const SEEN: &str = r"(?: (?:that|which|what|is|are|i|you|we|can|could|see|have|visible|currently|right|now|here|there|shown|showing|displayed|on|in|at|the|my|this|your|screen|page|window|with|as|from|numbers?|one|two|three|1|2|3|123|only|just))*";
+const ORDINAL: &str = r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d{1,2}(?:st|nd|rd|th)";
+const CARDINAL: &str = r"one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2}";
+
+/// One means the first; minus one is the last.
+fn place_number(word: &str) -> i32 {
+    let word = word.to_lowercase();
+    let names = [("first", "one"), ("second", "two"), ("third", "three"), ("fourth", "four"), ("fifth", "five"), ("sixth", "six"),
+        ("seventh", "seven"), ("eighth", "eight"), ("ninth", "nine"), ("tenth", "ten")];
+    if word == "last" { return -1; }
+    names.iter().position(|n| n.0 == word || n.1 == word).map(|i| i as i32 + 1)
+        .unwrap_or_else(|| word.trim_end_matches(char::is_alphabetic).parse().unwrap_or(0))
+}
+
+/// The videos, results or posts on a page: number them, outline them, open one.
+fn entries(text: &str) -> Option<A> {
+    let start = r"^(?:(?:can|you|know|just|only|now|then|also|please) )*";
+    let which = r"(?:(?:on|out|only|just|all|of|the|these|those|my|me|up|every|each) )*";
+    let nouns = format!(r"({ENTRY}|(?<=every |each )(?:video|result|post|article|story))");
+    let numbering = r"(?:number|enumerate|(?:put|show|add|write|draw|give)(?: me)? (?:the )?numbers (?:on|for|to|beside|next to|over))";
+    if let Some(g) = captures(&format!(r"{start}{numbering} {which}{nouns}{SEEN}$"), text) { return on("mark.number", &g[0].to_lowercase()); }
+    // Speech often writes "them" as "than".
+    if has(&format!(r"(?i){start}{numbering} (?:all of |each of )?(?:them|than|then|these|those)(?: all)?{SEEN}$"), text) { return command("mark.number"); }
+    if let Some(g) = captures(&format!(r"{start}(?:outline|mark|circle|highlight) {which}{nouns}{SEEN}$"), text) { return on("mark.outline", &g[0].to_lowercase()); }
+    let verb = r"(?:open|play|click(?: on)?|tap(?: on)?|select|choose|watch|go to|start)";
+    if let Some(g) = captures(&format!(r"^{verb}(?: up)? (?:the |that |this )?({ORDINAL}) (?:visible )?(video|search result|post|article|story){SEEN}$"), text) {
+        return full("entry.open", &g[1].to_lowercase(), "", place_number(&g[0]));
+    }
+    if let Some(g) = captures(&format!(r"^(?:{verb} )?(?:the )?(video|post|article) (?:number|no\.?) ({CARDINAL})$"), text) {
+        return full("entry.open", &g[0].to_lowercase(), "", place_number(&g[1]));
+    }
+    None
+}
+
+/// "Type here" starts typing whatever is said until "stop typing".
+fn dictating(raw: &str) -> Option<A> {
+    let start = r"^(?:(?:(?:hey|ok|okay) )?jarvis[, ]+|please |now |(?:can|could|would|will) you )*";
+    let place = r"(?: (?:(?:in |over |down |right )?here|this|the following|what(?:ever)? i(?: am|'m)? say(?:ing)?|for me|something|(?:a|this|my) (?:long |longer |big |new )?(?:message|text|note|paragraph|sentence)|(?:in|into|inside) (?:this|the|that) (?:text |message |chat )?(?:box|field|area|chat)))";
+    if has(&format!(r"(?i){start}(?:(?:start|begin|keep|continue|resume) (?:typing|writing|dictating|dictation|to type)|(?:type|dictate)(?={place})|typing mode){place}*[.,:!]?$"), raw) { return command("type.start"); }
+    let g = captures(&format!(r"{start}(?:(?:(?:start|keep|continue|resume) (?:typing|writing|dictating)|type)(?: (?:in |over |down |right )?here| the following)(?: this| that)?|(?:keep|continue|resume) typing)[,:]? (.+)$"), raw)?;
+    // "Type here is the plan" is the text itself, and a second action needs a plan.
+    if has(r"(?i)^(?:is|are|we|it is|comes|goes)\b|\s(?:and|then)\s+(?:then\s+)?(?:press|hit|click|tap|save|scroll|open|close|send)\b", &g[0])
+        || has(r"(?i)\b(?:in|into|inside|on)\b.*\b(?:search|address|url|text|message|chat|input)[ -]?(?:box|bar|field|area)\b", &g[0]) { return None; }
+    on("type.start", &g[0])
+}
+
+/// "Close the Gmail tab", "close the tabs Gmail and New Tab".
+fn closing_tabs(text: &str) -> Option<A> {
+    let g = captures(r"^close (?:the |my |both )*(tabs?) (?:called |named |with |about |of |for )?(.{2,80})$", text).map(|g| [g[1].clone(), g[0].clone()])
+        .or_else(|| captures(r"^close (?:the |my |both )*(.{2,80}?) (tabs?)$", text).map(|g| [g[0].clone(), g[1].clone()]))?;
+    let names = replace(r"(?i)(?:,| and| &)+ (?:the )?", &g[0], "|");
+    let vague = r"(?i)^(?:this|that|these|those|it|here|current|other|others|all|every|everything|two|three|first|second|third|last|next|previous|new|open|and .*|\d+)\b(?! tab)|\b(?:except|other|others|all|first|second|third|last|to the (?:left|right))\b";
+    if names.split('|').any(|n| n.trim().len() < 2 || has(vague, n.trim())) { return None; }
+    // "The Research and Development tab" may be one title, which only the open tabs can tell.
+    on("tab.close_named", if g[1].to_lowercase() == "tabs" { &names } else { &g[0] })
+}
+
+/// "Close this settings page" is a part of the app in front, never the app.
+fn closing_panel(text: &str) -> Option<A> {
+    let part = r"(?:settings? |preferences? |pop[- ]?up |drop[- ]?down |context |side )?(?:page|panel|pane|dialogue|dialog|dialog(?:ue)? box|box|pop[- ]?up|popover|menu|drop[- ]?down|sheet|modal|overlay|screen|view|section|sidebar|list|options|preview|card|message|notification|banner|alert|image|picture|photo)";
+    let verb = r"(?:close|dismiss|exit|exit from|get out of|leave|get rid of|cancel)";
+    if has(r"(?i)^(?:close|dismiss|exit) (?:this|that|it)(?: (?:one|thing))?$", text) { return command("ui.close"); }
+    let g = captures(&format!(r"^{verb} (?:out of )?((?:the |this |that |my )*(?:[\w&' -]{{1,40}} )??{part})(?: (?:only|here|and not .*|not the .*))?$"), text)?;
+    let name = replace(r"(?i)^(?:(?:the|this|that|my) )+", &g[0], "");
+    // Whole screens, full screen and the assistant's own things have other meanings.
+    if has(r"(?i)\b(?:full ?screen|assistant|conversation|window|tab|app|application)\b|^(?:screen|home screen)$", &name) { return None; }
+    on("ui.close", &name)
 }
 
 /// "Go to the second tab" is a shortcut in every browser.
@@ -391,11 +473,12 @@ fn numbered_tab(text: &str) -> Option<A> {
 }
 
 fn screen(raw: &str, text: &str) -> Option<A> {
-    if let Some(action) = numbered_tab(text) { return Some(action); }
+    if let Some(action) = numbered_tab(text).or_else(|| entries(text)).or_else(|| closing_tabs(text)).or_else(|| closing_panel(text)).or_else(|| dictating(raw.trim())) { return Some(action); }
     if let Some(action) = typing_into(raw.trim()).or_else(|| clearing(text)) { return Some(action); }
     // Typed text is literal: keep its capitals and closing punctuation.
     if let Some(g) = captures(r"^(?:(?:(?:hey|ok|okay) )?jarvis[, ]+|please )*type(?: in| out)?:? (.+)$", raw.trim()) {
-        let words = replace(r#"^["“]|["”]$"#, g[0].trim(), "");
+        // "Type that I am late" asks for "I am late".
+        let words = replace(r"(?i)^that (?=\S+ \S+ \S+ \S+)", &replace(r#"^["“]|["”]$"#, g[0].trim(), ""), "");
         let compound = has(r"(?i)\s(?:and|then)\s+(?:then\s+)?(?:press|hit|click|tap|save|scroll|open|close)\b", &words);
         // "Type 2 diabetes" and "type A personality" are not commands.
         if has(r"(?i)^(?:\d|one|two|a|b|o|i{1,3}) [a-z]+(?: [a-z]+)?$", &words) { return None; }
@@ -406,6 +489,10 @@ fn screen(raw: &str, text: &str) -> Option<A> {
     if let Some(g) = captures(r"^(?:press|hit|push)(?: the)? (.+?)(?: (?:key|keys))?$", text) {
         if let Some(keys) = key_combo(&g[0]) { return on("key.press", &keys); }
     }
+    if let Some(g) = captures(r"^(?:go|going|get) (?:into|inside)(?: to)? (?:the |my )?(.{2,60}?)(?: (?:page|section|menu))?$", text) {
+        return known_folder(&g[0]).map(|folder| A::OpenFolder { path: folder.into() }).or_else(|| full("ui.click", &g[0], "", 0));
+    }
+    if let Some(g) = captures(r"^going to (?:the |my )?(about|settings|general|profile|account|history|insights|.{2,40}? (?:page|section|menu|settings))$", text) { return full("ui.click", &g[0], "", 0); }
     // "that" is whatever the user's own pointer is resting on.
     if has(&format!(r"(?i)^(?:click|tap|press)(?: on)? (?:that|this|it|here|there)(?: (?:{CONTROLS}))?(?: (?:over )?(?:there|here))?$|^click$"), text) {
         return command("ui.click_pointer");
@@ -643,6 +730,8 @@ fn everyday(text: &str) -> Option<A> {
 
 /// One spoken clause → one direct action.
 pub fn parse(raw: &str) -> Option<A> {
+    // "Can you click can you click on Save" was started twice.
+    let raw = &replace(r"(?i)^((?:can|could|would) you )?(\w+) (?:can|could|would) you (?:please )?\2\b", raw.trim(), "$2");
     let text = replace(r"(?i)\s+(?:for me|right now|now)$", &clean_search(raw), "");
     if text.is_empty() || text.len() > 600 { return None; }
     if let Some(command) = crate::app_commands::parse(raw) { return Some(A::App { command }); }
@@ -836,6 +925,38 @@ mod tests {
             ("open up the documents directory for me", "Open folder 'documents'"), ("stop the music", "Media: pause"),
             ("search for cats on youtube", "Search YouTube for 'cats'"), ("search amazon for headphones", "Search amazon for 'headphones'"),
         ] { assert_eq!(op(raw), expected, "{raw}"); }
+    }
+
+    #[test]
+    fn pages_tabs_and_typing_need_no_model() {
+        let command = |raw: &str| match parse(raw) {
+            Some(A::Desktop { command }) => format!("{} {}{}", command.op, command.value, command.target),
+            None => "none".into(),
+            other => format!("{other:?}"),
+        };
+        for (raw, expected) in [
+            ("can you outline all the videos that you can see", "mark.outline 0videos"), ("can you outline only the videos that are currently in my screen", "mark.outline 0videos"),
+            ("just number the videos which I can see", "mark.number 0videos"), ("number the search results", "mark.number 0search results"), ("number every video", "mark.number 0video"),
+            ("can just number than 123 that", "mark.number 0"), ("number them", "mark.number 0"), ("put numbers on the videos", "mark.number 0videos"),
+            ("open the fifth video", "entry.open 5video"), ("play the 2nd video that I can see", "entry.open 2video"), ("open the last search result", "entry.open -1search result"),
+            ("play video number 4", "entry.open 4video"),
+            ("type here", "type.start 0"), ("can you type here this", "type.start 0"), ("start typing", "type.start 0"), ("type a long message", "type.start 0"), ("continue typing here", "type.start 0"),
+            ("type whatever I say", "type.start 0"), ("Type here: Dear Sam, thanks", "type.start 0Dear Sam, thanks"), ("continue typing here whatever the plan is", "type.start 0whatever the plan is"),
+            ("type here is the plan", "type.text 0here is the plan"), ("type that currently this application has edges", "type.text 0currently this application has edges"),
+            ("type that is fine", "type.text 0that is fine"), ("type this is great", "type.text 0this is great"), ("type hello world", "type.text 0hello world"),
+            ("close the Gmail tab", "tab.close_named 0Gmail"), ("close the new tab and the HTTPS tabs", "tab.close_named 0new tab|HTTPS"), ("close the tabs Gmail and GitHub", "tab.close_named 0Gmail|GitHub"), ("close this tab", "tab.close 0"),
+            ("how many tabs are open", "info.tabs 0"), ("list my tabs", "info.tabs 0"), ("show me which all applications are running background", "info.apps 0"), ("which apps are open", "info.apps 0"),
+            ("can you move the window to the centre of my screen", "window.center 0"), ("put this window in the middle", "window.center 0"), ("move the window to the top right corner", "window.top_right 0"),
+            ("move this window to the top", "window.top 0"), ("take a screenshot of this", "screenshot.window 0"), ("take a screenshot", "screenshot.full 0"), ("take a screenshot of my screen", "screenshot.full 0"),
+            ("undo the pasting", "edit.undo 0"), ("can you clear the screen", "mark.clear 0"), ("remove the numbers", "mark.clear 0numbers"), ("clear the outlines from the screen", "mark.clear 0pointers"), ("remove the drawings", "mark.clear 0"),
+            ("close the Research and Development tab", "tab.close_named 0Research and Development"),
+            ("close this setting page", "ui.close 0setting page"), ("close the settings page", "ui.close 0settings page"), ("close the dropdown", "ui.close 0dropdown"), ("close this", "ui.close 0"), ("dismiss the dialog box", "ui.close 0dialog box"),
+            ("close this window", "window.close 0"), ("close Safari", "none"), ("pause listening", "agent.pause 0"),
+            ("go into insights", "ui.click 0insights"), ("going to about", "ui.click 0about"), ("going to lunch", "none"), ("can you click can you click on the take note", "ui.click 0take note"),
+        ] { assert_eq!(command(raw), expected, "{raw}"); }
+        for raw in ["close all other tabs", "close the first tab", "close the other tab", "outline the plan for the essay", "number the pages in the document", "mark the first video", "write here"] {
+            assert!(!matches!(parse(raw), Some(A::Desktop { command }) if ["tab.close_named", "mark.outline", "mark.number", "type.start"].contains(&command.op.as_str())), "{raw}");
+        }
     }
 
     #[test]

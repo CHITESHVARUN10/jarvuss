@@ -1,6 +1,6 @@
 """Run: python -m unittest discover -s backend/tests -v
 
-Uses real FastAPI/NumPy. No model downloads, Keychain writes or live Spotify calls.
+Uses real FastAPI/NumPy. No model downloads or live Spotify calls.
 """
 from __future__ import annotations
 
@@ -9,11 +9,7 @@ import json
 import os
 import sys
 import tempfile
-import threading
 import unittest
-import uuid
-import ctypes
-from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -21,7 +17,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
 import intent_router_model as intent
-from runtime_config import RuntimeConfig, SECRET_KEYS, read_env, Keychain
 
 # Loading a script by file path does not add its directory to sys.path.
 # Match `python training/post_train.py` so its sibling imports work in CI too.
@@ -29,119 +24,6 @@ sys.path.insert(0, str(ROOT / "training"))
 spec = importlib.util.spec_from_file_location("post_train_review_tests", ROOT / "training/post_train.py")
 training = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(training)
-
-
-class MemoryKeychain:
-    def __init__(self):
-        self.values = {}
-    def get(self, key):
-        return self.values.get(key)
-    def set(self, key, value):
-        self.values[key] = value
-
-
-@unittest.skipUnless(sys.platform == "darwin" and os.environ.get("JARVIS_RUN_KEYCHAIN_TESTS") == "1",
-                     "Native Keychain integration is opt-in; default tests use an in-memory store")
-class NativeKeychainTests(unittest.TestCase):
-    def test_native_roundtrip_and_update_with_temporary_entry(self):
-        keychain = Keychain()
-        account = "jarvis-test-" + uuid.uuid4().hex
-        try:
-            self.assertIsNone(keychain.get(account))
-            value = "test-only 'quotes' $() spaces\n café"
-            keychain.set(account, value)
-            self.assertEqual(keychain.get(account), value)
-            keychain.set(account, "updated test value")
-            self.assertEqual(keychain.get(account), "updated test value")
-        finally:
-            # Delete only this test's unique account, including after failure.
-            delete = keychain.sec.SecItemDelete
-            delete.argtypes, delete.restype = [ctypes.c_void_p], ctypes.c_int32
-            with ExitStack() as stack:
-                query, _ = keychain._query(stack, account)
-                status = delete(query)
-                self.assertIn(status, (0, -25300))
-
-
-class ConfigurationTests(unittest.TestCase):
-    def test_secrets_never_enter_settings_and_saved_edits_override_defaults(self):
-        with tempfile.TemporaryDirectory() as directory:
-            keychain = MemoryKeychain()
-            store = RuntimeConfig(Path(directory), keychain)
-            password = "spaces ' quotes $() ; \n and unicode café"
-            store.save({"PGHOST": "new-host", "PGPASSWORD": password,
-                        "SPOTIFY_REFRESH_TOKEN": "refresh-secret"})
-            saved = json.loads(store.path.read_text())
-            self.assertFalse(SECRET_KEYS.intersection(saved))
-            reloaded = RuntimeConfig(Path(directory), keychain)
-            values = reloaded.load({"PGHOST": "old-host", "PGPASSWORD": "old-password"})
-            self.assertEqual(values["PGHOST"], "new-host")
-            self.assertEqual(values["PGPASSWORD"], password)
-            self.assertNotIn("SPOTIFY_REFRESH_TOKEN", values)
-            self.assertIsNone(keychain.get("SPOTIFY_REFRESH_TOKEN"))
-
-    def test_running_backend_reads_secrets_changed_by_swift_setup(self):
-        with tempfile.TemporaryDirectory() as directory:
-            keychain = MemoryKeychain()
-            store = RuntimeConfig(Path(directory), keychain)
-            store.save({"PGPASSWORD": "old"})
-            self.assertEqual(store.load({})["PGPASSWORD"], "old")
-            # Swift saves Keychain and atomically replaces the shared settings
-            # file. A second store reproduces that cross-process edit.
-            RuntimeConfig(Path(directory), keychain).save({"PGPASSWORD": "updated-by-setup"})
-            self.assertEqual(store.load({})["PGPASSWORD"], "updated-by-setup")
-
-    def test_repeated_loads_cache_only_the_requested_credentials(self):
-        with tempfile.TemporaryDirectory() as directory:
-            keychain = MemoryKeychain()
-            keychain.get = Mock(wraps=keychain.get)
-            store = RuntimeConfig(Path(directory), keychain)
-            for _ in range(8):
-                store.load({}, secret_keys={"PGPASSWORD"})
-            self.assertEqual(keychain.get.call_count, 1)
-            self.assertEqual(keychain.get.call_args_list, [unittest.mock.call("PGPASSWORD")])
-
-    def test_token_updates_are_cached_and_never_written_to_json(self):
-        with tempfile.TemporaryDirectory() as directory:
-            keychain = MemoryKeychain()
-            keychain.get = Mock(wraps=keychain.get)
-            store = RuntimeConfig(Path(directory), keychain)
-            store.load({})
-            before = keychain.get.call_count
-            store.save({"PGPASSWORD": "fresh", "PGPORT": "5432"})
-            self.assertEqual(store.load({})["PGPASSWORD"], "fresh")
-            self.assertEqual(keychain.get.call_count, before)
-            self.assertEqual(json.loads(store.path.read_text()), {"PGPORT": "5432"})
-
-    def test_env_is_read_as_literal_data(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / ".env"
-            path.write_text("PGPASSWORD=$(touch /this-must-never-run)\n")
-            self.assertEqual(read_env(path)["PGPASSWORD"], "$(touch /this-must-never-run)")
-
-    def test_quoted_export_values_preserve_spaces_without_shell_evaluation(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / ".env"
-            path.write_text("export PGPASSWORD='  literal $(command)  '\nTOKEN=\"quoted=value\"\n")
-            self.assertEqual(read_env(path), {"PGPASSWORD": "  literal $(command)  ", "TOKEN": "quoted=value"})
-
-    def test_concurrent_saves_preserve_independent_keys(self):
-        with tempfile.TemporaryDirectory() as directory:
-            store = RuntimeConfig(Path(directory), MemoryKeychain())
-            threads = [threading.Thread(target=store.save, args=({f"key{i}": str(i)},)) for i in range(12)]
-            for thread in threads: thread.start()
-            for thread in threads: thread.join()
-            self.assertEqual(len(json.loads(store.path.read_text())), 12)
-
-    def test_migration_preserves_saved_edits_and_ignores_unrelated_env_secrets(self):
-        with tempfile.TemporaryDirectory() as directory:
-            keychain = MemoryKeychain()
-            store = RuntimeConfig(Path(directory), keychain)
-            store.save({"PGHOST": "saved-host", "PGPASSWORD": "saved-password"})
-            store.import_defaults({"PGHOST": "old-host", "PGPASSWORD": "old-password",
-                                   "OTHER_SERVICE_API_KEY": "must-not-be-copied"})
-            self.assertEqual(json.loads(store.path.read_text()), {"PGHOST": "saved-host"})
-            self.assertEqual(keychain.get("PGPASSWORD"), "saved-password")
 
 
 class Tokenizer:

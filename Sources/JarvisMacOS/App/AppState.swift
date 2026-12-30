@@ -48,6 +48,8 @@ final class AppState: ObservableObject {
         "goodbye jarvis"
     ]
     @Published var micActive = false
+    /// Assistant mode is on with the microphone off, until the user goes on.
+    @Published private(set) var assistantPaused = false
     let audioTelemetry = AudioTelemetryStore()
     @Published var lastRecognizedSpeech = ""
     @Published var currentCommand = ""
@@ -106,27 +108,15 @@ final class AppState: ObservableObject {
     @Published var spotifyNativeAvailable: Bool = false
     @Published var spotifyLinked: Bool = false
     @Published var spotifyStatusText: String = "Not connected"
-    // MARK: - Connectors (PostgreSQL)
-    /// True once GET /postgres/status reports a configured backend PG.
-    @Published var postgresConfigured: Bool = false
-    @Published var postgresStatusText: String = "Not configured"
-    @Published var postgresMissingKeys: [String] = []
     /// Local Ollama server reachability (GET /api/tags probe).
     @Published var ollamaReachable: Bool = false
     @Published var ollamaModelInstalled: Bool = false
     @Published var ollamaStatusText: String = "qwen2.5 · 1.5b instruct"
-    /// Reads the backend's configured values (never the password) for
-    /// prefilling the Connections pane form.
-    @Published var postgresForm = PostgresForm()
-    /// Event-logging switch (UserDefaults-backed) — gates all PG writes.
+    /// Keeps spoken commands and their results in the local database.
     @Published var eventLoggingEnabled: Bool = UserDefaults.standard.object(forKey: "jarvis.eventLogging.enabled") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(eventLoggingEnabled, forKey: "jarvis.eventLogging.enabled")
             dbManager.loggingEnabled = eventLoggingEnabled
-            if eventLoggingEnabled {
-                dbManager.setup()
-                statsRecorder.requestFlush()
-            }
         }
     }
     /// Recent commands ring (last 5) for the Assistant pane.
@@ -147,7 +137,6 @@ final class AppState: ObservableObject {
     let dbManager: DBManager
     let actionExecutor: PlanExecuting
     private let automationStore = AutomationStore()
-    let postgresClient = PostgresClient()
     let actionPlanner: ActionPlanning
     let statsRecorder: StatsRecorder
     let intentLog: IntentRouterLog
@@ -185,7 +174,7 @@ final class AppState: ObservableObject {
     /// Counts exit phrases, so a command still finishing cannot reopen the window.
     private var sessionExits = 0
     private var spokenApps = SpokenAppMatcher(names: [])
-    private var liveListenerPreparing = false
+    private var liveListenerPreparing: UUID?
     private var interruptionResumes: [Date] = []
     private var interruptionToken: UUID?
     private let smoothingFactor: Float = 0.35
@@ -312,8 +301,7 @@ final class AppState: ObservableObject {
         dbManager.loggingEnabled = eventLoggingEnabled
         refreshBrightness()
         refreshContrast()
-        // Usage stats: Postgres primary, local JSON buffer when PG is off.
-        // Recorder always buffers; flush upserts deltas keyed by day.
+        // The recorder buffers usage in a file and moves it to the database.
         statsRecorder.onFlush = { [dbManager] batch in
             await dbManager.upsertDailyStats(batch)
         }
@@ -449,12 +437,12 @@ final class AppState: ObservableObject {
                 self?.appendLog(message)
             }
         }
-        setupTablesIfConfigured()
+        // Move usage left over from the last session at once.
+        statsRecorder.requestFlush()
 
         await applyBackendModeAtLaunch(BackendServiceManager.mode)
 
         await refreshOllamaStatus()
-        reflectPostgresConfigWithoutBackend()
 
         // Listening is MANUAL by design: the mic stays cold until the user
         // taps the orb or presses a hotkey. Wake word, VAD and dictation all
@@ -510,22 +498,6 @@ final class AppState: ObservableObject {
                 appendLog("[Backend] Mode set to Automatic — backend will start on demand.")
             }
         }
-    }
-
-    /// Table creation + the Rails-style status that needs no backend: the
-    /// merged RuntimeConfiguration IS the configuration truth on this Mac.
-    private func setupTablesIfConfigured() {
-        dbManager.setup()
-        if dbManager.isConfigured {
-            appendLog("PostgreSQL logging is enabled.")
-        } else {
-            appendLog("PostgreSQL logging disabled (optional). To enable: export PGHOST=127.0.0.1 PGPORT=5432 PGDATABASE=jarvis_db PGUSER=jarvis_user — missing: \(DBManager.missingEnvKeys.joined(separator: ","))")
-        }
-    }
-
-    private func reflectPostgresConfigWithoutBackend() {
-        postgresConfigured = dbManager.isConfigured
-        postgresStatusText = postgresConfigured ? "Configured" : "Not configured"
     }
 
     func shutdown() {
@@ -643,17 +615,18 @@ final class AppState: ObservableObject {
     }
 
     private func startLiveListener() async {
-        guard presentsUI, !liveListenerPreparing else { return }
-        liveListenerPreparing = true
-        defer { liveListenerPreparing = false }
+        // A new microphone session does not wait for the one it replaced.
+        guard presentsUI, let session = microphoneSessionID, liveListenerPreparing != session else { return }
+        liveListenerPreparing = session
+        defer { if liveListenerPreparing == session { liveListenerPreparing = nil } }
         spokenApps = await Task.detached { SpokenAppMatcher.installed() }.value
-        guard isLiveListening else { return }
+        guard isLiveListening, microphoneSessionID == session else { return }
         do {
             try await LiveCommandListener.shared.start()
-            if !isLiveListening { LiveCommandListener.shared.stop() }
+            if !isLiveListening, liveListenerPreparing == session { LiveCommandListener.shared.stop() }
         } catch is CancellationError {
         } catch {
-            guard isLiveListening else { return }
+            guard isLiveListening, microphoneSessionID == session else { return }
             stopMicrophone(cancelPill: false)
             appendLog("[Speech][live] \(error.localizedDescription)")
             microphoneError = error.localizedDescription
@@ -947,6 +920,13 @@ final class AppState: ObservableObject {
         }()
         let transcriptForCommand = repairedTranscript
 
+        // While Jarvis types along, a message may contain any of the words below.
+        if !isTTSSpeaking, LiveTyping.shared.mode != nil, LiveTyping.shared.take(transcript) {
+            assistantLastUsed = Date()
+            appendLog("[Typing] \(LiveEndpoint.words(transcript).count) words.")
+            return
+        }
+
         // ── Explicit exit phrases check (Requirement 6) ───────────────
         let lowerTranscript = transcript.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         if Self.sessionExitPhrases.contains(where: { lowerTranscript.contains($0) }) {
@@ -1132,6 +1112,7 @@ final class AppState: ObservableObject {
         assistantLastUsed = Date()
         transitionToSessionState(.idle, reason: "assistant mode")
         agent.isEnabled = true
+        assistantPaused = false
         appendLog("[Assistant] Mode on (\(agent.kind.name)).")
         noteManualMicStart()
         await startMicrophone()
@@ -1142,8 +1123,32 @@ final class AppState: ObservableObject {
         return ControllerResult(message: "Assistant mode is on. Just talk.", success: true, verification: .verified)
     }
 
+    /// The button at the top only stops the microphone. The conversation, the
+    /// marks and the mode itself stay, and one click goes on.
+    func pauseAssistant() {
+        guard LiveAgent.shared.isEnabled, !assistantPaused else { return }
+        assistantPaused = true
+        LiveTyping.shared.stop(quietly: true)
+        AutoScroller.shared.stop()
+        stopMicrophone(cancelPill: false)
+        appendLog("[Assistant] Paused.")
+    }
+
+    func resumeAssistant() async {
+        guard LiveAgent.shared.isEnabled, assistantPaused else { return }
+        assistantLastUsed = Date()
+        noteManualMicStart()
+        await startMicrophone()
+        guard LiveAgent.shared.isEnabled else { return }
+        if isLiveListening, LiveCommandListener.shared.isRunning { assistantPaused = false; appendLog("[Assistant] Listening again.") }
+        else if microphoneStartPending || liveListenerPreparing != nil { return }
+        else { AgentBadge.shared.say(microphoneError ?? "Jarvis can’t use the microphone.", good: false) }
+    }
+
     func endAssistantMode(_ message: String? = nil) {
         guard LiveAgent.shared.isEnabled else { return }
+        assistantPaused = false
+        LiveTyping.shared.stop(quietly: true)
         LiveAgent.shared.isEnabled = false
         AutoScroller.shared.stop()
         ScreenMarks.shared.clear()
@@ -1154,6 +1159,10 @@ final class AppState: ObservableObject {
 
     private func checkAssistantMode() {
         guard LiveAgent.shared.isEnabled else { return }
+        if assistantPaused {
+            if isLiveListening, LiveCommandListener.shared.isRunning { assistantPaused = false; assistantLastUsed = Date() }
+            return
+        }
         if commandQueue.isExecuting || !livePartial.isEmpty { assistantLastUsed = Date() }
         if Date().timeIntervalSince(assistantLastUsed) > Double(assistantWindowMinutes * 60) {
             endAssistantMode("Assistant mode turned off after \(assistantWindowMinutes) quiet minute\(assistantWindowMinutes == 1 ? "" : "s").")
@@ -1165,8 +1174,10 @@ final class AppState: ObservableObject {
 
     private func handleAssistantSpeech(_ transcript: String) {
         guard !TranscriptSanitizer.isHallucinatedSingleton(transcript) else { return }
-        let named = TranscriptSanitizer.containsWakeWord(transcript)
-        let spoken = named ? Self.commandsAddressedToJarvis(transcript, isActionable: isActionable).joined(separator: " ") : transcript
+        var named = TranscriptSanitizer.containsWakeWord(transcript)
+        var spoken = named ? Self.commandsAddressedToJarvis(transcript, isActionable: isActionable).joined(separator: " ") : transcript
+        // "… and I am testing Jarvis" only mentions the name.
+        if named, spoken.isEmpty, LiveEndpoint.words(transcript).count > 3 { (named, spoken) = (false, transcript) }
         let words = LiveEndpoint.words(spoken)
         if LiveAgent.shared.activity != .idle,
            ["stop", "cancel", "stop it", "stop that", "never mind", "nevermind", "wait"].contains(words.joined(separator: " ")) {
@@ -1209,7 +1220,9 @@ final class AppState: ObservableObject {
     private func sendToAssistant(_ request: String) {
         lastSpoken = (request, Date(), true)
         // The checks for short voice commands refuse longer sentences, which the assistant understands.
-        let command = TranscriptSanitizer.cleanVoiceSegment(request).map(repairSpokenCommand) ?? request
+        // Words to type are kept exactly, "like" and "you know" included.
+        let literal = request.range(of: #"(?i)^(?:(?:please|can you|could you|now) )*(?:type|dictate|(?:start|keep|continue|resume) (?:typing|writing|dictating))\b"#, options: .regularExpression) != nil
+        let command = literal ? request : TranscriptSanitizer.cleanVoiceSegment(request).map(repairSpokenCommand) ?? request
         assistantLastUsed = Date()
         let exits = sessionExits
         _ = commandQueue.enqueue(text: command, priority: .normal) { [weak self] in
@@ -1351,7 +1364,7 @@ final class AppState: ObservableObject {
         guard presentsUI else { return }
         if LiveAgent.shared.isEnabled {
             // The scrolling display already says this.
-            if text == AutoScroller.started { return }
+            if text == AutoScroller.started || text == LiveTyping.started || LiveTyping.shared.mode != nil && icon == "checkmark" { return }
             return AgentBadge.shared.say(text, good: icon == "checkmark", offersUndo: UndoJournal.shared.offersUndo)
         }
         FloatPanel.show(text: text, icon: icon, duration: 2, title: "Jarvis", meta: "Live listening")

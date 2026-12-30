@@ -37,7 +37,7 @@ final class MicrophoneLifecycleTests: XCTestCase {
         microphone = DeferredMicrophone()
         app = AppState(micManager: microphone,
             logger: Logger(logURL: directory.appendingPathComponent("commands.log")),
-            dbManager: DBManager(configuration: [:]),
+            dbManager: DBManager(file: nil),
             statsRecorder: StatsRecorder(buffer: StatsBufferStore(fileURL: directory.appendingPathComponent("stats.json")), retryInterval: 0),
             intentLog: IntentRouterLog(enabled: false), activateServices: false)
     }
@@ -117,7 +117,7 @@ final class MicrophoneLifecycleTests: XCTestCase {
         let flaky = FlakyMicrophone(failures: 2)
         app = AppState(micManager: flaky,
             logger: Logger(logURL: directory.appendingPathComponent("commands.log")),
-            dbManager: DBManager(configuration: [:]), intentLog: IntentRouterLog(enabled: false), activateServices: false)
+            dbManager: DBManager(file: nil), intentLog: IntentRouterLog(enabled: false), activateServices: false)
         app.resumeListeningAfterInterruption(retryDelays: [0.01, 0.01, 0.01, 0.01])
         for _ in 0..<200 where !app.micActive { try? await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(app.micActive)
@@ -129,7 +129,7 @@ final class MicrophoneLifecycleTests: XCTestCase {
         let flaky = FlakyMicrophone(failures: 100)
         app = AppState(micManager: flaky,
             logger: Logger(logURL: directory.appendingPathComponent("commands.log")),
-            dbManager: DBManager(configuration: [:]), intentLog: IntentRouterLog(enabled: false), activateServices: false)
+            dbManager: DBManager(file: nil), intentLog: IntentRouterLog(enabled: false), activateServices: false)
         app.resumeListeningAfterInterruption(retryDelays: [0.01, 0.3, 0.01])
         for _ in 0..<100 where flaky.starts == 0 { try? await Task.sleep(for: .milliseconds(5)) }
         app.stopMicrophone()

@@ -31,6 +31,7 @@ final class SpeechModels: ObservableObject {
         let source: String
         let detail: String
         let files: [Asset]
+        var bytes: Int { files.reduce(0) { $0 + $1.bytes } }
         var revision: String { String(files[0].sha256.prefix(16)) }
         var executable: String { id == "moonshine" ? "JarvisMoonshine" : "JarvisOfflineSpeech" }
     }
@@ -49,6 +50,7 @@ final class SpeechModels: ObservableObject {
         .appendingPathComponent(".build/speech-runtime")
 
     @Published private(set) var status: [String: String] = [:]
+    private var received: [String: Int] = [:]
     private var downloads: [String: Task<Void, Never>] = [:]
 
     private init() {
@@ -80,13 +82,16 @@ final class SpeechModels: ObservableObject {
         models.map { model in
             let available = executable(for: model) != nil
             let installed = installedDirectory(for: model) != nil
-            return ["id": model.id, "name": model.name, "detail": model.detail, "source": model.source,
+            let stage = Self.stagingDirectory(for: modelDirectory(model, under: local))
+            if !installed && received[model.id] == nil { received[model.id] = Self.savedBytes(model, in: stage) }
+            let saved = installed ? model.bytes : received[model.id] ?? 0
+            return ["bytes": model.bytes, "received": saved, "id": model.id, "name": model.name, "detail": model.detail, "source": model.source,
                     "available": available, "installed": installed && available, "busy": downloads[model.id] != nil,
                     "status": status[model.id] ?? (available ? (installed ? "Installed" : "") : "Runtime unavailable")]
         }
     }
 
-    func install(_ id: String) throws {
+    func install(_ id: String, select: Bool = false) throws {
         guard let model = models.first(where: { $0.id == id }), executable(for: model) != nil else {
             throw SpeechModelError(message: "This speech runtime is unavailable.")
         }
@@ -96,13 +101,19 @@ final class SpeechModels: ObservableObject {
         downloads[id] = Task { [weak self] in
             guard let self else { return }
             do {
-                try await Self.install(model, at: destination) { label in
-                    await MainActor.run { self.status[id] = label }
+                try await Self.install(model, at: destination) { count in
+                    Task { @MainActor in
+                        guard self.downloads[id] != nil else { return }
+                        self.received[id] = count
+                        self.status[id] = count == model.bytes ? "Checking files…" : "\(100 * count / model.bytes)%"
+                    }
                 }
+                if select { UserDefaults.standard.set(id, forKey: "jarvis.shortcutSpeech.engine") }
                 status[id] = "Installed"
             } catch {
-                status[id] = Task.isCancelled ? "Download cancelled." : error.localizedDescription
+                status[id] = Task.isCancelled ? "Download paused." : error.localizedDescription
             }
+            received[id] = nil
             downloads[id] = nil
         }
     }
@@ -128,37 +139,55 @@ final class SpeechModels: ObservableObject {
         }
     }
 
-    private nonisolated static func install(_ model: Model, at destination: URL,
-                                            progress: @escaping @Sendable (String) async -> Void) async throws {
-        let fm = FileManager.default
-        let parent = destination.deletingLastPathComponent()
-        try fm.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let stage = parent.appendingPathComponent(".download-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? fm.removeItem(at: stage) }
+    nonisolated static func stagingDirectory(for destination: URL) -> URL {
+        destination.deletingLastPathComponent().appendingPathComponent(".download-" + destination.lastPathComponent)
+    }
 
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForResource = 1800
-        let session = URLSession(configuration: config)
-        defer { session.finishTasksAndInvalidate() }
-        for (index, file) in model.files.enumerated() {
+    private nonisolated static func size(_ url: URL) -> Int {
+        // URL caches resource values, including the length before a resumed write.
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+    }
+
+    nonisolated static func savedBytes(_ model: Model, in stage: URL) -> Int {
+        model.files.reduce(0) { $0 + min($1.bytes, size(stage.appendingPathComponent($1.name))) }
+    }
+
+    nonisolated static func install(_ model: Model, at destination: URL,
+                                    configuration: URLSessionConfiguration = .ephemeral,
+                                    progress: @escaping @Sendable (Int) -> Void) async throws {
+        let fm = FileManager.default
+        let stage = stagingDirectory(for: destination)
+        try fm.createDirectory(at: stage, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var completed = 0
+        for file in model.files {
             try Task.checkCancellation()
             let target = stage.appendingPathComponent(file.name)
             let previous = destination.appendingPathComponent(file.name)
-            if fm.fileExists(atPath: previous.path), try checksum(previous) == file.sha256 {
+            if size(target) >= file.bytes {
+                if size(target) == file.bytes, try checksum(target) == file.sha256 {
+                    completed += file.bytes
+                    continue
+                }
+                try fm.removeItem(at: target)
+            }
+            if !fm.fileExists(atPath: target.path), size(previous) == file.bytes, try checksum(previous) == file.sha256 {
                 try fm.linkItem(at: previous, to: target)
-                continue
+            } else {
+                let base = completed
+                let transfer = try SpeechAssetDownload(file, to: target) { written in
+                    progress(base + written)
+                }
+                try await transfer.run(configuration: configuration)
+                guard size(target) == file.bytes else {
+                    throw SpeechModelError(message: "Download interrupted. Resume to finish this file.")
+                }
+                guard try checksum(target) == file.sha256 else {
+                    try fm.removeItem(at: target)
+                    throw SpeechModelError(message: "Couldn’t verify \(file.name). Try again.")
+                }
             }
-            await progress("Downloading file \(index + 1) of \(model.files.count)…")
-            let (url, response) = try await session.download(from: file.url)
-            defer { try? fm.removeItem(at: url) }
-            guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
-                throw SpeechModelError(message: "Download failed for \(file.name). Try again.")
-            }
-            guard try checksum(url) == file.sha256 else {
-                throw SpeechModelError(message: "Integrity check failed for \(file.name). Try again.")
-            }
-            try fm.moveItem(at: url, to: target)
+            completed += file.bytes
+            progress(completed)
         }
         try Task.checkCancellation()
         if fm.fileExists(atPath: destination.path) {

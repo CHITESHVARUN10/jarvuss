@@ -15,7 +15,7 @@ else
       ditto "$PREVIOUS_TOOLS" "$TOOLS_DIR"
     else
       PYTHON_BIN=""
-      for candidate in /opt/homebrew/bin/python3.11 /usr/local/bin/python3.11 /opt/homebrew/bin/python3 /usr/bin/python3; do
+      for candidate in "${JARVIS_SETUP_PYTHON:-}" /opt/homebrew/bin/python3.11 /usr/local/bin/python3.11 /opt/homebrew/bin/python3 /usr/bin/python3; do
         if [[ -x "$candidate" ]] && "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
           PYTHON_BIN="$candidate"
           break

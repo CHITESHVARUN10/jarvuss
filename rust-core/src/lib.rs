@@ -17,8 +17,6 @@ pub mod intent_mapper;
 pub mod intent_router;
 pub mod native_intent;
 pub mod intent_store;
-pub mod backend_config;
-pub mod backend_services;
 pub mod ollama;
 pub mod planner;
 pub mod queue;
@@ -40,10 +38,6 @@ pub mod dictation;
 mod punctuation;
 pub mod text_distance;
 pub mod open_target;
-pub mod env_policy;
-pub mod postgres;
-mod stats;
-mod postgres_sql;
 pub mod project_policy;
 
 #[uniffi::export]

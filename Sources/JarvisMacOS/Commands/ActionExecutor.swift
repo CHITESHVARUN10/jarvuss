@@ -139,7 +139,7 @@ final class ActionExecutor {
         case .openApp: message.hasPrefix("I couldn’t find an app")
         case .app(let command): command.op == "tabs.find" && (message.hasPrefix("I couldn’t find a match") || message.hasPrefix("Open Safari"))
         case .desktop(let command) where command.op == .openChat: message == "I couldn’t confirm the chat search." || message.hasPrefix("No matching chat")
-        case .desktop(let command): [.click, .point, .clickPointer, .typeText, .clearMarks].contains(command.op) && (message.hasPrefix("I can’t find ") || message.contains(" controls named "))
+        case .desktop(let command): [.click, .point, .clickPointer, .typeText, .clearMarks, .markNumber, .markOutline, .openEntry, .closePanel, .closeNamedTab].contains(command.op) && (message.hasPrefix("I can’t find ") || message.contains(" controls named "))
         default: false
         }
     }

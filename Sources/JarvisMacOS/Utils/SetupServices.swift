@@ -124,17 +124,8 @@ enum OllamaSetup {
     }
 }
 
-// MARK: - Homebrew actions (Postgres)
-
-enum HomebrewActions {
-    static func brewPath() -> String? {
-        for candidate in ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"] {
-            if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
-        }
-        return nil
-    }
-
-    static func prepareBackend(onLine: @escaping (String) -> Void) async -> String {
+enum HelperSetup {
+    static func prepare(onLine: @escaping (String) -> Void) async -> String {
         guard BackendServiceManager.mode != .off else {
             return "Turn the backend to Automatic or Always running in Assistant before preparing it."
         }
@@ -142,46 +133,5 @@ enum HomebrewActions {
         let ready = await BackendServiceManager.ensureRunningForFeature()
         onLine(ready ? "The helper is ready." : "Preparation failed. See Jarvis/logs/backend.log in Application Support.")
         return ready ? "Local helper is ready." : "Could not prepare the helper. Check the backend logs and retry."
-    }
-
-    /// brew install postgresql@18 (when missing) + brew services start.
-    static func installAndStartPostgres(onLine: @escaping (String) -> Void) async -> String? {
-        guard let brew = brewPath() else {
-            if let url = URL(string: "https://brew.sh") {
-                _ = await MainActor.run { NSWorkspace.shared.open(url) }
-            }
-            return "Homebrew not found — install it from brew.sh, then retry."
-        }
-        let formula = "postgresql@18"
-
-        let listed = try? await Process()
-            .executable(cmd: brew, args: ["list", "--formula", formula])
-            .runCapturingOutputAsync(timeout: 60)
-        if listed?.status != 0 {
-            onLine("brew install \(formula) …")
-            let install = try? await Process()
-                .executable(cmd: brew, args: ["install", formula])
-                .runCapturingOutputAsync(timeout: 1800)
-            guard let install, install.status == 0 else {
-                return "brew install \(formula) failed: \(install?.stderr ?? "timed out or unknown error")"
-            }
-        }
-
-        onLine("brew services start \(formula) …")
-        let start = try? await Process()
-            .executable(cmd: brew, args: ["services", "start", formula])
-            .runCapturingOutputAsync(timeout: 120)
-        guard let start, start.status == 0 else {
-            return "brew services start failed: \(start?.stderr ?? "unknown error")"
-        }
-        return nil
-    }
-}
-
-private extension Process {
-    func executable(cmd: String, args: [String]) -> Process {
-        executableURL = URL(fileURLWithPath: cmd)
-        arguments = args
-        return self
     }
 }

@@ -1,12 +1,34 @@
 import AppKit
 
 /// Rings, arrows, notes and drawings over other apps. They never take a click.
-/// Pointers go away with the next request; drawings stay until they are cleared.
+/// A free drawing stays until it is cleared. Whatever points at something in an
+/// app belongs to that spot, and goes when the page scrolls or another app, tab
+/// or window comes to the front.
 @MainActor
 final class ScreenMarks {
     static let shared = ScreenMarks()
     enum Shape: Equatable { case ring, arrow, note, highlight, underline }
-    private struct Group { var name: String, layers: [CALayer], isDrawing: Bool }
+    /// A pointer also goes with the next request or after a minute.
+    enum Life { case drawing, marking, pointer }
+    private struct Group { let id = UUID(); var name: String, layers: [CALayer], life: Life, hold: Hold?, numbers: [ScreenElement] = [] }
+    /// The place in an app that marks belong to.
+    private struct Hold: @unchecked Sendable {
+        let app: NSRunningApplication
+        /// Nil for the menu bar, which has no window.
+        let window: AXUIElement?
+        let frame: CGRect
+        var title: String
+        var anchors: [ScreenElement]
+        /// Where a click means that the marks did their work.
+        var areas: [CGRect] = []
+        /// The browser tab in front when it was drawn. Two tabs may have the same name and layout.
+        var tab: AXUIElement?, knowsTab = false
+        let since = ProcessInfo.processInfo.systemUptime
+    }
+    /// What the lines being drawn right now belong to.
+    private var holding: Hold?
+    private var windowHold: Hold?
+    private var watcher: Task<Void, Never>?
     private var groups: [Group] = []
     private var panels: [NSPanel] = []
     private(set) var request = ""
@@ -19,16 +41,22 @@ final class ScreenMarks {
 
     var isEmpty: Bool { groups.isEmpty }
     /// A ring or arrow is showing, so "click that" means what it points at.
-    var isPointing: Bool { groups.contains { !$0.isDrawing } }
+    var isPointing: Bool { groups.contains { $0.life == .pointer } }
+    /// The numbered things on screen, in order, while their numbers show.
+    var numbers: [ScreenElement] { groups.last { !$0.numbers.isEmpty }?.numbers ?? [] }
     /// What was asked for, so the assistant knows what "the cat" is.
-    var drawings: [String] { groups.filter(\.isDrawing).map(\.name) }
+    var drawings: [String] { groups.filter { $0.life != .pointer }.map(\.name) }
 
     /// A new request starts a new drawing and takes away old pointers.
     func begin(_ request: String) {
         self.request = String(request.prefix(80))
         (spot, size, window) = (CGPoint(x: 0.5, y: 0.5), 0.55, nil)
-        remove { !$0.isDrawing }
+        windowHold = nil
+        remove { $0.life == .pointer }
     }
+
+    /// Something is about to move under the marks.
+    func pageMoved() { remove { $0.hold != nil } }
 
     /// "center 55" or "top left 30". False when the place is unknown.
     func place(_ text: String) -> Bool {
@@ -45,7 +73,12 @@ final class ScreenMarks {
     }
 
     /// The next lines are drawn on top of this window, in the units of the screen list.
-    func place(on window: WindowScale) { self.window = window }
+    func place(on window: WindowScale, in app: NSRunningApplication? = nil, near items: [ScreenElement] = []) {
+        self.window = window
+        let middle = CGPoint(x: window.frame.midX, y: window.frame.midY)
+        func distance(_ item: ScreenElement) -> CGFloat { hypot(item.frame.midX - middle.x, item.frame.midY - middle.y) }
+        windowHold = app.flatMap { Self.hold($0, items.filter { $0.role != "AXMenuBarItem" }.sorted { distance($0) < distance($1) }.prefix(3).map { $0 }) }
+    }
 
     func sketch(_ line: String) -> Sketch? {
         guard let window else { return Sketch(line) }
@@ -60,11 +93,13 @@ final class ScreenMarks {
 
     func draw(_ sketch: Sketch) {
         if let window {
-            draw(sketch, on: Self.screen(at: CGPoint(x: window.frame.midX, y: window.frame.midY)), isDrawing: true) { screen in
+            holding = windowHold
+            defer { holding = nil }
+            draw(sketch, on: Self.screen(at: CGPoint(x: window.frame.midX, y: window.frame.midY)), life: windowHold == nil ? .drawing : .marking) { screen in
                 Self.flip(screen).translatedBy(x: window.frame.minX, y: window.frame.minY).scaledBy(x: 1 / window.ratio, y: 1 / window.ratio)
             }
         } else {
-            draw(sketch, on: NSScreen.main ?? NSScreen.screens.first, isDrawing: true) { [spot, size] screen in
+            draw(sketch, on: NSScreen.main ?? NSScreen.screens.first, life: .drawing) { [spot, size] screen in
                 let area = screen.frame.size, side = min(area.width, area.height) * size, half = side / 2 + 12
                 let left = min(max(area.width * spot.x, half), area.width - half) - side / 2
                 let top = min(max(area.height * spot.y, half), area.height - half) + side / 2
@@ -73,10 +108,10 @@ final class ScreenMarks {
         }
     }
 
-    private func draw(_ sketch: Sketch, on screen: NSScreen?, isDrawing: Bool, place: (NSScreen) -> CGAffineTransform) {
+    private func draw(_ sketch: Sketch, on screen: NSScreen?, life: Life, place: (NSScreen) -> CGAffineTransform) {
         guard let screen, let root = canvas(for: screen) else { return }
         let map = place(screen), animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        add(sketch.layer(transform: map, visible: CGRect(origin: .zero, size: screen.visibleArea), scale: screen.backingScaleFactor, animated: animated), to: root, isDrawing: isDrawing)
+        add(sketch.layer(transform: map, visible: CGRect(origin: .zero, size: screen.visibleArea), scale: screen.backingScaleFactor, animated: animated), to: root, life: life)
         nextStart = .now + .seconds(animated ? sketch.duration(transform: map) * 0.7 : 0)
     }
 
@@ -92,6 +127,9 @@ final class ScreenMarks {
 
     /// Clears the drawings whose request mentions the name. False when there is none.
     func clear(named name: String) -> Bool {
+        // Whole kinds of marks, so that taking away the numbers leaves the cat.
+        if name == "numbers", groups.contains(where: { !$0.numbers.isEmpty }) { remove { !$0.numbers.isEmpty }; return true }
+        if name == "pointers" { if groups.contains(where: { $0.life != .drawing }) { remove { $0.life != .drawing } } else { clear() }; return true }
         let filler: Set<String> = ["the", "a", "an", "that", "this", "my", "your", "drawing", "drawings", "picture", "sketch", "of"]
         func words(_ text: String) -> Set<String> { Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)).subtracting(filler) }
         let wanted = words(name)
@@ -111,17 +149,110 @@ final class ScreenMarks {
         return true
     }
 
-    private func add(_ layer: CALayer, to root: CALayer, isDrawing: Bool) {
+    private func add(_ layer: CALayer, to root: CALayer, life: Life) {
         root.addSublayer(layer)
-        if !isDrawing {
+        if life == .pointer {
             expiry?.cancel()
             expiry = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(60))
-                if !Task.isCancelled { self?.remove { !$0.isDrawing } }
+                if !Task.isCancelled { self?.remove { $0.life == .pointer } }
             }
         }
-        if let last = groups.indices.last, groups[last].name == request, groups[last].isDrawing == isDrawing { groups[last].layers.append(layer) }
-        else { groups.append(Group(name: request, layers: [layer], isDrawing: isDrawing)) }
+        if let last = groups.indices.last, groups[last].name == request, groups[last].life == life {
+            groups[last].layers.append(layer)
+            if let more = holding?.anchors { groups[last].hold?.anchors += more }
+            if groups[last].hold == nil { groups[last].hold = holding }
+        } else { groups.append(Group(name: request, layers: [layer], life: life, hold: holding)) }
+        watch()
+    }
+
+    // MARK: - Letting go
+
+    private static func hold(_ app: NSRunningApplication, _ items: [ScreenElement]) -> Hold? {
+        guard !items.isEmpty else { return nil }
+        if items.allSatisfy({ $0.role == "AXMenuBarItem" }) { return Hold(app: app, window: nil, frame: .zero, title: "", anchors: items) }
+        guard let window = front(app.processIdentifier), let frame = AX.frame(window) else { return nil }
+        return Hold(app: app, window: window, frame: frame, title: AX.string(window, kAXTitleAttribute) ?? "", anchors: items)
+    }
+
+    nonisolated private static func front(_ pid: pid_t) -> AXUIElement? {
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, 0.3)
+        return AX.element(root, kAXFocusedWindowAttribute) ?? AX.element(root, kAXMainWindowAttribute)
+    }
+
+    /// Looks ten times a second whether each mark still sits on what it was drawn for.
+    private func watch() {
+        guard watcher == nil, groups.contains(where: { $0.hold != nil }) else { return }
+        watcher = Task { [weak self] in
+            var misses: [UUID: Int] = [:], turn = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let self else { return }
+                let held = groups.compactMap { group in group.hold.map { (group.id, $0) } }
+                guard !held.isEmpty else { watcher = nil; return }
+                turn += 1
+                for (id, held) in held {
+                    var hold = held
+                    if FrontApp.shared.target != hold.app || touched(hold) { remove { $0.id == id }; continue }
+                    if !hold.knowsTab {
+                        if hold.window != nil, DesktopController.browsers.contains(hold.app.bundleIdentifier ?? "") { hold.tab = await UndoJournal.tabs(hold.app).selected }
+                        guard let index = groups.firstIndex(where: { $0.id == id }) else { continue }
+                        groups[index].hold?.tab = hold.tab
+                        groups[index].hold?.knowsTab = true
+                    }
+                    let state = await Self.look(hold, turn: turn)
+                    guard !Task.isCancelled else { return }
+                    switch state {
+                    case .same: misses[id] = 0
+                    case .renamed(let title):
+                        misses[id] = 0
+                        if let index = groups.firstIndex(where: { $0.id == id }) { groups[index].hold?.title = title }
+                    case .moved: remove { $0.id == id }
+                    case .silent:
+                        // A busy app may miss one question.
+                        misses[id, default: 0] += 1
+                        if misses[id]! >= 3 { remove { $0.id == id } }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The user scrolled over the window or clicked the marked thing itself.
+    private func touched(_ hold: Hold) -> Bool {
+        let age = ProcessInfo.processInfo.systemUptime - hold.since, mouse = NSEvent.mouseLocation
+        let point = CGPoint(x: mouse.x, y: (NSScreen.screens.first?.frame.height ?? 0) - mouse.y)
+        func recent(_ type: CGEventType) -> Bool { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: type) < min(0.25, age) }
+        if hold.window != nil, hold.frame.contains(point), recent(.scrollWheel) { return true }
+        return recent(.leftMouseDown) && (hold.anchors.map(\.frame) + hold.areas).contains { $0.insetBy(dx: -8, dy: -8).contains(point) }
+    }
+
+    private enum Look: Sendable { case same, moved, silent, renamed(String) }
+
+    nonisolated private static func look(_ hold: Hold, turn: Int) async -> Look {
+        await Task.detached(priority: .userInitiated) { () -> Look in
+            if let window = hold.window {
+                guard let now = front(hold.app.processIdentifier) else { return .silent }
+                guard CFEqual(now, window), AX.frame(window) == hold.frame else { return .moved }
+            }
+            if let tab = hold.tab {
+                AXUIElementSetMessagingTimeout(tab, 0.2)
+                if AX.value(tab, kAXValueAttribute) as? Int == 0 { return .moved }
+            }
+            // A few each time, so a long list costs no more than a short one.
+            let some = (0..<min(3, hold.anchors.count)).map { hold.anchors[(turn * 3 + $0) % hold.anchors.count] }
+            for item in some {
+                AXUIElementSetMessagingTimeout(item.element, 0.2)
+                guard let frame = AX.frame(item.element) else { return .silent }
+                if abs(frame.minX - item.frame.minX) > 3 || abs(frame.minY - item.frame.minY) > 3 { return .moved }
+            }
+            // A page in another tab keeps its places, so a new title means looking closer.
+            guard let window = hold.window, let title = AX.string(window, kAXTitleAttribute), title != hold.title else { return .same }
+            let root = AXUIElementCreateApplication(hold.app.processIdentifier)
+            AXUIElementSetMessagingTimeout(root, 0.3)
+            return some.allSatisfy { !ScreenReader.isOnTop($0, in: root) } ? .moved : .renamed(title)
+        }.value
     }
 
     private func remove(_ goes: (Group) -> Bool) {
@@ -145,14 +276,80 @@ final class ScreenMarks {
         }
     }
 
+    /// Numbers or outlines several things at once. Each frame is the whole card
+    /// of a video or result, or the control itself.
+    func mark(_ items: [(item: ScreenElement, frame: CGRect)], numbered: Bool, in app: NSRunningApplication) {
+        guard let first = items.first, var hold = Self.hold(app, items.map(\.item)) else { return }
+        hold.areas = items.map(\.frame)
+        holding = hold
+        defer { holding = nil }
+        let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        for (index, entry) in items.enumerated() {
+            guard let screen = Self.screen(at: CGPoint(x: entry.frame.midX, y: entry.frame.midY)) ?? Self.screen(at: first.frame.origin), let root = canvas(for: screen) else { continue }
+            let box = entry.frame.applying(Self.flip(screen))
+            let layer = numbered ? Self.badge(index + 1, on: box, scale: screen.backingScaleFactor) : Self.outline(box, scale: screen.backingScaleFactor)
+            if animated {
+                let pop = CABasicAnimation(keyPath: "opacity")
+                pop.fromValue = 0
+                pop.toValue = 1
+                pop.duration = 0.18
+                pop.beginTime = CACurrentMediaTime() + Double(index) * 0.03
+                pop.fillMode = .backwards
+                layer.add(pop, forKey: "in")
+            }
+            add(layer, to: root, life: .pointer)
+        }
+        if numbered, let last = groups.indices.last { groups[last].numbers = items.map(\.item) }
+    }
+
+    private static func badge(_ number: Int, on box: CGRect, scale: CGFloat) -> CALayer {
+        let text = NSAttributedString(string: "\(number)", attributes: [.font: NSFont.systemFont(ofSize: 18, weight: .bold), .foregroundColor: NSColor.white])
+        let size = text.size(), side: CGFloat = 32, width = max(side, ceil(size.width) + 18)
+        let layer = CALayer(), label = CATextLayer()
+        // Inside the corner of a large card, and beside the start of a small control.
+        let inside = box.width > 90 && box.height > 60
+        layer.frame = CGRect(x: inside ? box.minX + 8 : max(4, box.minX - width - 6), y: inside ? box.maxY - side - 8 : box.midY - side / 2, width: width, height: side)
+        layer.cornerRadius = side / 2
+        layer.backgroundColor = CGColor(srgbRed: 0.2, green: 0.36, blue: 0.95, alpha: 1)
+        layer.borderColor = .white
+        layer.borderWidth = 2
+        layer.shadowColor = .black
+        layer.shadowOpacity = 0.45
+        layer.shadowRadius = 5
+        layer.shadowOffset = .zero
+        label.string = text
+        label.contentsScale = scale
+        label.alignmentMode = .center
+        label.frame = CGRect(x: 0, y: (side - size.height) / 2, width: width, height: size.height)
+        layer.addSublayer(label)
+        return layer
+    }
+
+    private static func outline(_ box: CGRect, scale: CGFloat) -> CALayer {
+        let layer = CAShapeLayer(), box = box.insetBy(dx: -4, dy: -4)
+        layer.path = CGPath(roundedRect: box, cornerWidth: min(12, box.height / 2), cornerHeight: min(12, box.height / 2), transform: nil)
+        layer.fillColor = nil
+        layer.strokeColor = CGColor(srgbRed: 0.1, green: 0.78, blue: 0.7, alpha: 1)
+        layer.lineWidth = 3.5
+        layer.contentsScale = scale
+        layer.shadowColor = .black
+        layer.shadowOpacity = 0.5
+        layer.shadowRadius = 2
+        layer.shadowOffset = .zero
+        return layer
+    }
+
     /// The frame uses Accessibility coordinates. Nil means the middle of the main screen.
-    func draw(_ shape: Shape, around frame: CGRect?, note: String = "") {
+    /// The item is what the mark belongs to.
+    func draw(_ shape: Shape, around frame: CGRect?, note: String = "", on item: ScreenElement? = nil, in app: NSRunningApplication? = nil) {
+        holding = app.flatMap { app in item.flatMap { Self.hold(app, [$0]) } }
+        defer { holding = nil }
         guard let screen = frame.map({ Self.screen(at: CGPoint(x: $0.midX, y: $0.midY)) }) ?? NSScreen.main else { return }
         let area = CGRect(origin: .zero, size: screen.frame.size).applying(Self.flip(screen).inverted())
         // Marks on words stay like a drawing; pointers leave with the next request.
         func put(_ line: String) {
             guard let sketch = Sketch(line, bounds: area.insetBy(dx: -200, dy: -200)) else { return }
-            draw(sketch, on: screen, isDrawing: [.highlight, .underline].contains(shape)) { Self.flip($0) }
+            draw(sketch, on: screen, life: [.highlight, .underline].contains(shape) ? .marking : .pointer) { Self.flip($0) }
         }
         func say(beside target: CGRect, tail: CGPoint?) {
             guard !note.isEmpty else { return }

@@ -47,6 +47,7 @@ final class DesktopSession {
     private let sound = SystemSoundModel()
     private let recovery = DisplayRecovery.shared
     private let setupActions: SetupActions
+    private var guide = CommandLine.arguments.contains("--test-mode") ? SetupGuide(isOpen: false) : SetupGuide(defaults: .standard)
     private var subscriptions: Set<AnyCancellable> = []
     private var ready = false
     private var visible = false
@@ -227,7 +228,8 @@ final class DesktopSession {
             "busy": model.isBusy, "downloading": model.isDownloading,
             "update": model.updateAvailable, "progress": Int(model.progress * 100)
         ]
-        let microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        let microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        let microphone = microphoneStatus == .authorized
         let accessibility = AXIsProcessTrusted()
         let alternativeModels = speechModels.values
         let shortcut = ShortcutSpeechModel.selected
@@ -235,13 +237,17 @@ final class DesktopSession {
             $0["id"] as? String == shortcut.rawValue && $0["installed"] as? Bool == true
         }
         let setup: [String: Any] = [
+            "guide": ["open": guide.isOpen, "step": guide.step.rawValue,
+                      "canContinue": guide.canContinue(microphone: microphone, model: shortcutReady)],
+            "microphoneAsked": microphoneStatus != .notDetermined,
+            "screen": guide.isOpen && guide.step == .access && ScreenPicture.isAllowed,
+            "recordingCommand": dictation.mode == .action && dictation.phase == .Recording,
             "microphone": microphone ? "Ready" : "Set up",
             "accessibility": accessibility ? "Ready" : "Set up",
             "helper": app.backendStatus,
-            "postgres": app.postgresStatusText,
             "spotify": app.spotifyNativeAvailable ? "Available" : "Optional",
             "ollama": app.ollamaReachable && app.ollamaModelInstalled ? "Ready" : "Set up",
-            "essentials": [microphone, accessibility, shortcutReady].filter { $0 }.count,
+            "essentials": [microphone, shortcutReady].filter { $0 }.count,
             "speechModels": alternativeModels,
             "details": setupActions.values
         ]
@@ -416,7 +422,8 @@ final class DesktopSession {
             return true
         case "checkModel": model.checkForUpdates()
         case "installModel": model.installLatest()
-        case "installSpeechModel": try speechModels.install(args["id"] as? String ?? "")
+        case "installSpeechModel":
+            try speechModels.install(args["id"] as? String ?? "", select: args["select"] as? Bool == true)
         case "cancelSpeechModel": speechModels.cancel(args["id"] as? String ?? "")
         case "cancelModel": model.cancel()
         case "chooseFolder":
@@ -447,6 +454,14 @@ final class DesktopSession {
             if let result = sound.lastResult, !result.success { view?.deliver("toast", result.message) }
         case "soundSettings": _ = SystemSettingsPane.sound.open()
         case "restoreDisplay": recovery.restore()
+        case "checkSetup": break // Push a fresh snapshot while System Settings is open.
+        case "guide":
+            let action = args["move"] as? String ?? ""
+            let wasDone = guide.step == .done
+            guide.move(action, microphone: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+                       model: (try? speechModels.runtime(ShortcutSpeechModel.selected.rawValue)) != nil)
+            guide.save(to: .standard)
+            if wasDone && action == "next" && !guide.isOpen { app.setupCompleted = true }
         case "setupOpened": await setupActions.prepare(args["topic"] as? String ?? "")
         case "setupAction":
             let fields = (args["fields"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
@@ -469,7 +484,8 @@ final class DesktopSession {
     private func agentValues(_ kind: AgentKind) -> [String: Any] {
         let agent = LiveAgent.shared
         return ["id": kind.rawValue, "name": kind.name, "recipient": kind.recipient, "installed": kind.executable != nil,
-                "chosen": agent.kind == kind, "loading": agent.loading.contains(kind), "problem": agent.problems[kind] ?? "",
+                "signedIn": agent.signInStatus[kind] as Any? ?? NSNull(), "chosen": agent.kind == kind,
+                "loading": agent.loading.contains(kind), "problem": agent.problems[kind] ?? "",
                 "models": (agent.catalog[kind] ?? []).map { ["id": $0.id, "name": $0.name] },
                 "model": agent.model(for: kind), "efforts": agent.efforts(for: kind), "effort": agent.effort(for: kind)]
     }
@@ -515,7 +531,7 @@ final class DesktopSession {
         case "helperMode": if let mode = BackendMode(rawValue: text) { app.backendMode = mode }
         case "memoryLimit": if let limit = Int(text), [0, 2, 4, 6, 8].contains(limit) { app.memoryLimitGB = limit }
         case "shortcutEngine":
-            if let engine = ShortcutSpeechModel(rawValue: text),
+            if ShortcutSpeechModel(rawValue: text) != nil,
                (try? speechModels.runtime(text)) != nil {
                 UserDefaults.standard.set(text, forKey: "jarvis.shortcutSpeech.engine")
             }

@@ -143,7 +143,7 @@ final class DesktopInterfaceTests: XCTestCase {
     }
 
     @MainActor
-    func testEverySetupTopicOpensInTheDesktopThemeAndKeepsTypedText() async throws {
+    func testEverySetupTopicOpensInTheDesktopThemeAndShowsProgress() async throws {
         let session = DesktopSession(app: AppState(activateServices: false))
         let web = session.makeView()
         defer { withExtendedLifetime(session) {} }
@@ -157,22 +157,23 @@ final class DesktopInterfaceTests: XCTestCase {
                 titles.push(document.getElementById('sheetTitle').textContent + (document.querySelector('.setup-state b').textContent ? '' : ' (empty)'));
                 document.querySelector('#sheet [data-close]').click();
             }
-            document.querySelector('#setupList [data-setup="postgres"]').click();
-            document.querySelector('[data-mode="existing"]').click();
-            const host = document.querySelector('#pgExisting [name="host"]');
-            host.value = 'db.example';
-            const details = {...state.setup.details, busy: 'postgres', progress: 'Working on it'};
+            document.querySelector('#setupList [data-setup="ollama"]').click();
+            const details = {...state.setup.details, busy: 'ollama', progress: 'Working on it'};
             window.jarvisUI.state({...state, setup: {...state.setup, details}});
-            const busy = {typed: host.isConnected && host.value, note: document.querySelector('.setup-note').textContent.trim(),
-                disabled: document.querySelector('#pgExisting [data-setup-submit]').disabled, leftover: document.querySelectorAll('[data-action="setupDetails"], [data-action="settingsDetails"]').length};
+            const busy = {note: document.querySelector('.setup-note').textContent.trim(),
+                leftover: document.querySelectorAll('[data-action="setupDetails"], [data-action="settingsDetails"]').length};
             window.jarvisUI.state(state);
+            document.querySelector('#sheet [data-close]').click();
+            document.querySelector('[data-sub="services"]').click();
+            busy.services = [...document.querySelectorAll('#subContent h3')].map(title => title.textContent);
+            busy.history = !!document.querySelector('#subContent [data-toggle="eventLog"], #subContent [data-switch="eventLog"], #subContent [data-pref="eventLog"]');
             return {titles, ...busy};
             """, arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
         XCTAssertEqual(result?["titles"] as? [String], ["Microphone", "Accessibility", "Intent command model", "Ollama and AI model",
-                                                       "PostgreSQL", "Local helper", "Spotify"])
-        XCTAssertEqual(result?["typed"] as? String, "db.example")
+                                                       "Local helper", "Spotify"])
         XCTAssertEqual(result?["note"] as? String, "Working on it")
-        XCTAssertEqual(result?["disabled"] as? Bool, true)
+        XCTAssertEqual(result?["services"] as? [String], ["Local services", "History", "Spotify"])
+        XCTAssertEqual(result?["history"] as? Bool, true)
         XCTAssertEqual(result?["leftover"] as? Int, 0)
     }
 
