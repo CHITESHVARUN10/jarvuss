@@ -155,14 +155,13 @@ final class CommandTestHarness: ObservableObject {
         var result = run
         if run.mode == "dictation" {
             let rules = TranscriptFormatter.format(run.command)
-            let directive = TranscriptFormatter.listDirective(for: run.command)
-            if DictationController.shared.aiFormattingEnabled && TranscriptFormatter.shouldUseLLM(rules, directive: directive) {
-                let polished = await DictationPolisher.polish(rulesOutput: rules, directive: directive)
-                result.output = polished.text
-                result.events.append(CommandTestEvent(stage: "polish", message: polished.outcome.rawValue))
+            if DictationController.shared.aiFormattingEnabled {
+                let formatted = await DictationFormatter.format(rules)
+                result.output = formatted.text
+                result.events.append(CommandTestEvent(stage: "format", message: formatted.outcome.rawValue))
             } else {
                 result.output = rules.text
-                result.events.append(CommandTestEvent(stage: "format", message: "Rules only; no model needed"))
+                result.events.append(CommandTestEvent(stage: "format", message: "Rules only"))
             }
             result.outcome = "formatted"
             return result

@@ -12,6 +12,61 @@ pub fn has_voiced_frames(samples: &[f32]) -> bool {
     samples.chunks(FRAME).filter(|frame| voiced(frame)).take(6).count() == 6
 }
 
+/// The level that separates a pause from speech in this room. Steady noise can sit above
+/// `FLOOR`, which hides every pause. A level relative to the speech keeps soft words audible.
+fn pause_floor(samples: &[f32], above_noise: f32, below_speech: f32) -> f32 {
+    let mut levels: Vec<f32> = samples[samples.len().saturating_sub(500 * FRAME)..].chunks_exact(FRAME)
+        .map(|frame| (frame.iter().map(|s| s * s).sum::<f32>() / FRAME as f32).sqrt()).collect();
+    if levels.len() < 50 { return FLOOR; }
+    levels.sort_by(f32::total_cmp);
+    let at = |part: usize| levels[(levels.len() - 1) * part / 10];
+    (at(1) * above_noise).min(at(9) * below_speech).max(FLOOR)
+}
+
+/// True when nothing was said from `start` on, so words decoded up to there are complete.
+/// Stricter than finding a pause: a wrong answer here would drop speech.
+pub fn quiet_since(samples: &[f32], start: usize) -> bool {
+    let floor = pause_floor(samples, 1.6, 0.1);
+    samples[start.min(samples.len())..].chunks(FRAME)
+        .filter(|frame| {
+            let power: f32 = frame.iter().map(|s| s * s).sum();
+            !power.is_finite() || power >= floor * floor * frame.len() as f32
+        })
+        .take(6).count() < 6
+}
+
+/// Finds the moments worth decoding ahead: speech followed by a short pause.
+#[derive(Default)]
+pub struct PauseDetector {
+    cursor: usize,
+    scanned: usize,
+    voiced: usize,
+    quiet: usize,
+    decoded: usize,
+}
+
+impl PauseDetector {
+    /// The end of the audio to decode now, at most once for each stretch of speech after `cursor`.
+    pub fn scan(&mut self, samples: &[f32], cursor: usize) -> Option<usize> {
+        if self.cursor != cursor { *self = Self { cursor, scanned: cursor, ..Self::default() }; }
+        if self.scanned + FRAME > samples.len() { return None; }
+        let floor = pause_floor(samples, 2.0, 0.2);
+        while self.scanned + FRAME <= samples.len() {
+            let frame = &samples[self.scanned..self.scanned + FRAME];
+            if frame.iter().map(|s| s * s).sum::<f32>() >= floor * floor * FRAME as f32 {
+                self.voiced += 1;
+                self.quiet = 0;
+            } else {
+                self.quiet += 1;
+            }
+            self.scanned += FRAME;
+        }
+        if self.quiet < 10 || self.voiced < 6 || self.voiced == self.decoded { return None; }
+        self.decoded = self.voiced;
+        Some(self.scanned)
+    }
+}
+
 #[derive(Default)]
 pub struct ChunkBoundary {
     scanned: usize,
@@ -20,7 +75,8 @@ pub struct ChunkBoundary {
 }
 
 impl ChunkBoundary {
-    pub fn scan(&mut self, samples: &[f32], cursor: usize, ceiling: usize) -> Option<usize> {
+    /// Ends a chunk at a breath once `enough` samples were voiced, or at the ceiling.
+    pub fn scan(&mut self, samples: &[f32], cursor: usize, enough: usize, ceiling: usize) -> Option<usize> {
         let end = cursor + ceiling;
         while self.scanned + FRAME <= samples.len().min(end) {
             if voiced(&samples[self.scanned..self.scanned + FRAME]) {
@@ -30,7 +86,7 @@ impl ChunkBoundary {
                 self.quiet += FRAME;
             }
             self.scanned += FRAME;
-            if self.voiced >= 28_800 && self.quiet >= 4_000 {
+            if self.voiced >= enough && self.quiet >= 4_000 {
                 let boundary = self.scanned;
                 *self = Self { scanned: boundary, ..Self::default() };
                 return Some(boundary);
@@ -116,6 +172,38 @@ pub fn remove_sound_captions(text: &str) -> String {
 mod tests {
     use super::*;
 
+    fn room(len: usize, level: f32) -> Vec<f32> {
+        (0..len).map(|i| if i % 2 == 0 { level } else { -level }).collect()
+    }
+
+    #[test]
+    fn pauses_are_found_above_steady_room_noise() {
+        let mut samples = room(16_000, 0.1);
+        samples.extend(room(1600, 0.008));
+        let mut pause = PauseDetector::default();
+        assert_eq!(pause.scan(&samples, 0), None, "too short to be a pause");
+        samples.extend(room(1600, 0.008));
+        assert_eq!(pause.scan(&samples, 0), Some(19_200));
+        assert!(quiet_since(&samples, 16_000));
+        samples.extend(room(16_000, 0.008));
+        assert_eq!(pause.scan(&samples, 0), None, "the same words are decoded once");
+        samples.extend(room(8000, 0.1));
+        samples.extend(room(4000, 0.008));
+        assert!(pause.scan(&samples, 0).is_some());
+        assert_eq!(pause.scan(&samples, 45_200), None, "nothing was said in the new window");
+    }
+
+    #[test]
+    fn soft_words_after_a_pause_are_never_called_quiet() {
+        let mut samples = room(32_000, 0.1);
+        samples.extend(room(8000, 0.003));
+        let pause = samples.len();
+        assert!(quiet_since(&samples, pause));
+        samples.extend(room(3200, 0.012));
+        assert!(!quiet_since(&samples, pause), "speech 18 dB softer still counts");
+        assert!(!quiet_since(&[room(32_000, 0.1), vec![f32::NAN; 3200]].concat(), 32_000));
+        assert!(!quiet_since(&room(64_000, 0.05), 48_000), "constant sound is never a pause");
+    }
 
     #[test]
     fn micro_chunks_wait_for_a_breath_or_reach_the_ceiling() {
@@ -123,9 +211,10 @@ mod tests {
         samples.extend([0.0; 4160]);
         samples.extend([0.03; 64_000]);
         let mut boundary = ChunkBoundary::default();
-        assert_eq!(boundary.scan(&samples[..35_999], 0, 64_000), None);
-        assert_eq!(boundary.scan(&samples, 0, 64_000), Some(36_160));
-        assert_eq!(boundary.scan(&samples, 36_160, 64_000), Some(100_160));
+        assert_eq!(boundary.scan(&samples[..35_999], 0, 28_800, 64_000), None);
+        assert_eq!(boundary.scan(&samples, 0, 28_800, 64_000), Some(36_160));
+        assert_eq!(boundary.scan(&samples, 36_160, 28_800, 64_000), Some(100_160));
+        assert_eq!(ChunkBoundary::default().scan(&samples, 0, 48_000, 64_000), Some(64_000), "a short phrase is not cut off");
     }
 
     #[test]

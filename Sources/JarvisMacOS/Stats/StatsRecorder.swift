@@ -159,8 +159,6 @@ final class StatsRecorder: @unchecked Sendable {
         retryTimer?.cancel()
     }
 
-    static func tokens(forChars chars: Int) -> Int { max(0, (chars + 3) / 4) }
-
     static func timeSavedForDictation(chars: Int, speechSecs: Double) -> Double {
         max(0, Double(chars) / 5.0 / 40.0 * 60.0 - speechSecs)
     }
@@ -179,13 +177,6 @@ final class StatsRecorder: @unchecked Sendable {
     func recordCopy(chars: Int) {
         var delta = DayBucket(day: DayBucket.dayString(now()))
         delta.copies = 1
-        record(delta)
-    }
-
-    func recordLLM(promptChars: Int, responseChars: Int) {
-        var delta = DayBucket(day: DayBucket.dayString(now()))
-        delta.tokensPromptEst = Self.tokens(forChars: promptChars)
-        delta.tokensCompletionEst = Self.tokens(forChars: responseChars)
         record(delta)
     }
 

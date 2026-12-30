@@ -3,7 +3,7 @@ import XCTest
 
 final class SpotifyShuffleTests: XCTestCase {
     func testNamedPlaylistRetainsTheRequestedTitleWithoutModelRewriting() async {
-        let planner = ActionPlanner(ollamaClient: NoShuffleLLM(), intentModelRouter: NoShuffleModel(), intentLog: IntentRouterLog(enabled: false))
+        let planner = ActionPlanner(intentModelRouter: NoShuffleModel(), intentLog: IntentRouterLog(enabled: false))
         for (command, name) in [("play Today's Top Hits playlist", "Today's Top Hits"),
                                 ("play playlist called Botanical Hours", "Botanical Hours"),
                                 ("play my Rock and Roll playlist", "Rock and Roll")] {
@@ -53,7 +53,7 @@ final class SpotifyShuffleTests: XCTestCase {
         defer { if let original { setenv("JARVIS_RUST_PIPELINE", original, 1) } else { unsetenv("JARVIS_RUST_PIPELINE") } }
         for flag in ["0", "1"] {
             setenv("JARVIS_RUST_PIPELINE", flag, 1)
-            let planner = ActionPlanner(ollamaClient: NoShuffleLLM(), intentModelRouter: NoShuffleModel(), intentLog: IntentRouterLog(enabled: false))
+            let planner = ActionPlanner(intentModelRouter: NoShuffleModel(), intentLog: IntentRouterLog(enabled: false))
             for text in ["play a song from my light songs shuffle it", "shuffle my gym playlist", "turn shuffle off"] {
                 let plan = await planner.plan(from: text)
                 XCTAssertEqual(plan, [.mediaControl(SpotifyShuffleParser.parse(text)!)])
@@ -62,9 +62,6 @@ final class SpotifyShuffleTests: XCTestCase {
     }
 }
 
-private struct NoShuffleLLM: LLMGenerating {
-    func generate(prompt: String) async -> String { XCTFail("Shuffle must route locally"); return "" }
-}
 private struct NoShuffleModel: IntentRouting {
     func route(_ text: String, requestID: UUID) async -> [PlannedAction]? { XCTFail("Shuffle must not wait for learned routing"); return nil }
 }

@@ -30,7 +30,7 @@ commands, enable listening first. **⌘⇧R** requests emergency display recover
 | Display | “set brightness to 60” | Hardware support determines availability |
 | Info | “what time is it” | Local answer |
 | Routines | Your saved keyword | Runs the workflow you created |
-| AI questions | “explain recursion” | Requires local Ollama |
+| AI questions | “explain recursion” | Requires assistant mode |
 
 Use your own document and playlist names. Missing permissions, unindexed files,
 unsupported devices and unavailable services are reported rather than assumed
@@ -202,7 +202,7 @@ rewrite a query. Result actions require an existing results session.
 ## 9. AI fallback
 
 - `aiQuery(text)` — genuinely complex / general-knowledge input only
-  (Qwen 1.5B; simple commands must never reach it)
+  (assistant mode; simple commands must never reach it)
 
 ## Multi-step (compound commands)
 
@@ -219,7 +219,7 @@ rewrite a query. Result actions require an existing results session.
   brave and claude code" opens both in Brave. Each emitted `url.open_in`
   carries the effective browser explicitly.
 - If the model does not return a complete chain, the planner falls back to
-  rules/Qwen. Recognition and service failures can still prevent execution;
+  rules. Recognition and service failures can still prevent execution;
   inspect the reported per-step outcome rather than assuming every step ran.
 
 ### Routing order (as built)
@@ -229,21 +229,21 @@ rewrite a query. Result actions require an existing results session.
 2. Resolve local state queries and apply the full-input safety pre-check.
 3. Native shuffle and remaining unambiguous fast paths run without model admission.
 4. The learned router handles ambiguous/compound commands when available.
-5. Swift/Rust rules and then Qwen provide fallback; general questions become
-   `ai.query`. Execution checks safety again and reports per-step results.
+5. Swift/Rust rules provide fallback; general questions become `ai.query`, which
+   needs assistant mode. Execution checks safety again and reports per-step results.
 
 ## Other user-facing capabilities
 
-- Setup separates required speech/permission setup from optional Ollama
-  and Spotify setup. Typed native commands do not need microphone
+- Setup separates required speech/permission setup from optional
+  Spotify setup. Typed native commands do not need microphone
   enrollment; verification is a separate gate for voice commands.
 - Setup also offers independent intent-model downloads and update checks from
   the public Hugging Face repository. Releases are pinned and checksum-verified;
   failed downloads retain the installed model. The intent model is optional for
-  dictation and native commands and is separate from Whisper and Ollama.
+  dictation and native commands and is separate from Whisper.
 - Dictation supports auto-paste, copy/original/undo, 1–60-minute recording limits
   (default 5) and a 1–10-second result-card duration. Only the latest original
-  and polished dictation pair is kept. Long transcripts skip optional LLM polish.
+  and polished dictation pair is kept.
 - Voice manages enrollment and verification; Routines manages saved workflows;
   Connections manages Spotify; Insights shows local usage;
   About exposes version, diagnostics and the Rust pipeline option.

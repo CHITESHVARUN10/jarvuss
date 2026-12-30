@@ -7,7 +7,7 @@ final class FileSearchReliabilityTests: XCTestCase {
         defer { if let previous { setenv("JARVIS_RUST_PIPELINE", previous, 1) } else { unsetenv("JARVIS_RUST_PIPELINE") } }
         for flag in ["0", "1"] {
             setenv("JARVIS_RUST_PIPELINE", flag, 1)
-            let planner = ActionPlanner(ollamaClient: ReliabilityNoLLM(), intentModelRouter: ReliabilityNoIntent(), intentLog: IntentRouterLog(enabled: false))
+            let planner = ActionPlanner(intentModelRouter: ReliabilityNoIntent(), intentLog: IntentRouterLog(enabled: false))
             for name in ["Jarvis-release-notes.json", "Jarvis_ recording card.html", "Report Format (2).docx", "delete report.pdf", "okay now.pdf"] {
                 let command = "find files named \"\(name)\" in Downloads"
                 let validated = try XCTUnwrap(CommandValidator.validate(command))
@@ -90,9 +90,6 @@ final class FileSearchReliabilityTests: XCTestCase {
     }
 }
 
-private struct ReliabilityNoLLM: LLMGenerating {
-    func generate(prompt: String) async -> String { XCTFail("Native file search must not reach the LLM"); return "" }
-}
 private struct ReliabilityNoIntent: IntentRouting {
     func route(_ text: String, requestID: UUID) async -> [PlannedAction]? { XCTFail("Native file search must not reach the model"); return nil }
 }

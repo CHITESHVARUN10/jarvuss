@@ -20,21 +20,18 @@ extension ActionPlanner {
     }
 }
 
-/// Rule-based intent parser.  Ollama is called ONLY when the input
-/// cannot be parsed by any rule and is also not a known single command.
+/// Turns spoken words into actions: rules first, then the assistant when its mode
+/// is on, or the small intent model when it is off.
 final class ActionPlanner {
 
-    private let ollamaClient: LLMGenerating
     private let intentModelRouter: IntentRouting
     private let intentLog: IntentRouterLog
     private let assistantReady: @MainActor () -> Bool
 
-    init(ollamaClient: LLMGenerating = OllamaClient(),
-         intentModelRouter: IntentRouting = IntentModelRouter(),
+    init(intentModelRouter: IntentRouting = IntentModelRouter(),
          intentLog: IntentRouterLog = .shared,
          assistantReady: @escaping @MainActor () -> Bool = { LiveAgent.shared.isReady }) {
         self.assistantReady = assistantReady
-        self.ollamaClient = ollamaClient
         self.intentModelRouter = intentModelRouter
         self.intentLog = intentLog
     }
@@ -78,7 +75,7 @@ final class ActionPlanner {
             return actions
         }
 
-        // The local model guesses. In assistant mode the assistant can do better.
+        // The intent model guesses. In assistant mode the assistant can do better.
         if assisted {
             let actions = [PlannedAction.aiQuery(cleaned)]
             logPlanEvent(branch: "assistant", text: cleaned, requestID: requestID, actions: actions)
@@ -90,7 +87,7 @@ final class ActionPlanner {
         // and ordered multi-step plans the regexes cannot. On ANY miss
         // (disabled, backend down, low confidence, unmappable JSON) it logs
         // to intent_router.jsonl for RL and returns nil — the regex pipeline
-        // below (FastPathRouter → rules → Qwen) stays as the safety net.
+        // below (FastPathRouter → rules) stays as the safety net.
         if let learned = await intentModelRouter.route(cleaned, requestID: requestID) {
             guard !Task.isCancelled else { return [] }
             // Truncation guard: a compound utterance with N action verbs must
@@ -136,12 +133,6 @@ final class ActionPlanner {
         guard !Task.isCancelled else { return [] }
 
         let decision = corePlanAfterModel(cleaned: cleaned)
-        if decision.needsOllama {
-            let actions = await ollamaFallback(cleaned)
-            guard !Task.isCancelled else { return [] }
-            logPlanEvent(branch: "qwen", text: cleaned, requestID: requestID, actions: actions)
-            return actions
-        }
         let actions = RustPipeline.map(decision.actions)
         logPlanEvent(branch: decision.branch, text: cleaned, requestID: requestID, actions: actions)
         return actions
@@ -250,7 +241,7 @@ final class ActionPlanner {
         let why = switch branch {
         case "assistant": "no direct command fits, so the assistant gets it"
         case "model": "guessed by the local intent model"
-        case "qwen": "guessed by the local language model"
+        case "ai": "nothing on this Mac understands it, and assistant mode is off"
         case "blocked", "install": "stopped by the safety check"
         default: "direct command (\(branch))"
         }
@@ -263,27 +254,5 @@ final class ActionPlanner {
             "text": text,
             "actions": actions.map(\.description),
         ])
-    }
-
-    // MARK: - Rule-based planner
-
-    // MARK: - Ollama fallback (complex / unrecognised input only)
-
-    private func ollamaFallback(_ cleaned: String) async -> [PlannedAction] {
-        // X (user words) + the tools prompt in, Y (executor JSON) out. The
-        // input continues the prompt's own few-shot pattern.
-        let prompt = JarvisToolsPrompt.text + "\nCommand: \(cleaned)\n"
-        let response = await ollamaClient.generate(prompt: prompt)
-        guard !Task.isCancelled else { return [] }
-
-        if let actions = parseOllamaActions(response) {
-            return actions
-        }
-
-        return [.aiQuery(cleaned)]
-    }
-
-    private func parseOllamaActions(_ raw: String) -> [PlannedAction]? {
-        coreParseToolActions(raw: raw).map(RustPipeline.map)
     }
 }

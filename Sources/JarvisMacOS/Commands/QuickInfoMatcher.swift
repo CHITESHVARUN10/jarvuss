@@ -12,7 +12,7 @@ enum QuickInfoKind {
 /// Single pattern table for instant local answers (time/date/day/month/year).
 ///
 /// Three layers used to carry their own copies of these patterns and could
-/// disagree (`FastPathRouter` sent "what time is it" to Ollama while AppState
+/// disagree (`FastPathRouter` sent "what time is it" to a model while AppState
 /// answered it locally): AppState (presentation fast-path), FastPathRouter
 /// (routing) and `ActionPlanner.parseInfoCommand` (systemInfo mapping) all
 /// match through here now.

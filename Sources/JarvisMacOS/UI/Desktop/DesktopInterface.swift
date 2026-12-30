@@ -248,7 +248,6 @@ final class DesktopSession {
             "accessibility": accessibility ? "Ready" : "Set up",
             "helper": app.backendStatus,
             "spotify": app.spotifyNativeAvailable ? "Available" : "Optional",
-            "ollama": app.ollamaReachable && app.ollamaModelInstalled ? "Ready" : "Set up",
             "essentials": [microphone, shortcutReady].filter { $0 }.count,
             "speechModels": alternativeModels,
             "details": setupActions.values
@@ -350,11 +349,7 @@ final class DesktopSession {
                 throw DesktopUIError("Enter text to format, up to 4,096 bytes.")
             }
             let rules = TranscriptFormatter.format(text)
-            let directive = TranscriptFormatter.listDirective(for: text)
-            if dictation.aiFormattingEnabled, TranscriptFormatter.shouldUseLLM(rules, directive: directive) {
-                return await DictationPolisher.polish(rulesOutput: rules, directive: directive).text
-            }
-            return rules.text
+            return dictation.aiFormattingEnabled ? await DictationFormatter.format(rules).text : rules.text
         case "newSession":
             sessionResults.removeAll()
             app.resetDesktopSession()
@@ -661,8 +656,8 @@ final class DesktopSession {
             "kpiTime": duration(summary.talkSecs), "kpiSessions": summary.sessions.formatted(),
             "kpiCommands": commands.formatted(), "kpiSuccess": commands == 0 ? "—" : "\(Int(summary.successPct.rounded()))%",
             "statWords": (summary.chars / 5).formatted(), "statCopies": summary.copies.formatted(),
-            "statFailed": summary.commandsFailed.formatted(), "statPromptTokens": summary.tokensPrompt.formatted(),
-            "statCompletionTokens": summary.tokensCompletion.formatted(), "statSaved": duration(summary.timeSavedSecs)
+            "statFailed": summary.commandsFailed.formatted(),
+            "statSaved": duration(summary.timeSavedSecs)
         ]
         let bars: [[String: Any]] = chartBuckets(buckets, range: selected)
         return ["values": values, "bars": bars]

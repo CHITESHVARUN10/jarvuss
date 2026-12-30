@@ -738,7 +738,7 @@ async function renderActivity() {
       <div class="bar-info">${monthly ? 'Hours spoken per month' : 'Minutes spoken per day'}</div>
     </div>
     <dl class="group counts">
-      ${metric('Words dictated (est.)', 'statWords')}${metric('Time saved', 'statSaved')}${metric('Copies', 'statCopies')}${metric('Failed commands', 'statFailed')}${metric('Prompt tokens (est.)', 'statPromptTokens')}${metric('Reply tokens (est.)', 'statCompletionTokens')}
+      ${metric('Words dictated (est.)', 'statWords')}${metric('Time saved', 'statSaved')}${metric('Copies', 'statCopies')}${metric('Failed commands', 'statFailed')}
     </dl><p class="note">Time saved compares speaking with typing at 40 words per minute.</p>`;
   const detail = $('.bar-info', target), caption = detail.textContent;
   $$('.bar', target).forEach(bar => {
@@ -807,7 +807,6 @@ function renderSub() {
       + folderSection('Named projects', 'alias', 'The name is what you say to open the project.', 'Add project', 'alias')
       + folderSection('Search locations', 'search', 'Extra folders for file search.', 'Add search folder', 'search'),
     services: () => section('Local services', [
-      line('Ollama', setup.ollama, setupButton('ollama')),
       line('Local helper', setup.helper, setupButton('helper'))
     ]) + section('History', [
       line('Save what Jarvis hears', 'Keeps spoken requests and their results in a file on this Mac. Usage totals are always kept.', switchFor('eventLog', 'Save what Jarvis hears'))
@@ -852,7 +851,6 @@ const SETUP_TOPICS = [
   ['microphone', 'Microphone', 'For dictation and voice commands.', 'mic', 'violet'],
   ['accessibility', 'Accessibility', 'For inserting text at your cursor and controlling apps.', 'app', ''],
   ['intentModel', 'Intent command model', 'On-device command understanding.', 'cpu', 'teal'],
-  ['ollama', 'Ollama and AI model', 'For answers and multi-step planning.', 'server', 'grey'],
   ['helper', 'Local helper', 'Shares the command model with developer tools.', 'key', 'orange'],
   ['spotify', 'Spotify', 'For voice-controlled music.', 'music', 'pink']
 ];
@@ -924,11 +922,6 @@ const SETUP = {
       : (model.installed && !model.update ? '' : nativeButton(model.installed ? 'Install update' : 'Download model', 'installModel', {}, 'cta'))
         + nativeButton('Check for updates', 'checkModel') + (model.installed ? setupAction('intentModel', setupStep('Reinstall', 'reinstall')) : '')
   }),
-  ollama: ({setup: {details: d}}) => !d.ollamaInstalled && !d.ollamaRunning
-    ? {title: 'Ollama is not installed', detail: 'It answers questions and plans longer requests on this Mac.', steps: [setupStep('Install Ollama', 'install', 'cta')]}
-    : !d.ollamaRunning ? {title: 'Ollama is not running', detail: 'Start it to use answers and longer plans.', steps: [setupStep('Start Ollama', 'start', 'cta')]}
-    : !d.ollamaModel ? {title: 'The AI model is missing', detail: `Ollama is running. Download ${d.ollamaModelName} to finish.`, steps: [setupStep('Download model', 'pull', 'cta')]}
-    : {ok: true, title: 'Ollama is ready', detail: `${d.ollamaModelName} is installed.`, steps: []},
   helper: ({setup}) => setup.helper === 'Backend running'
     ? {ok: true, title: 'The helper is running', detail: 'It shares the command model with developer tools on this Mac.', steps: [setupStep('Restart helper', 'start')]}
     : {title: setup.helper === 'Backend off' ? 'The helper is off' : setup.helper, detail: 'Optional. It shares the command model with developer tools on this Mac.', steps: [setupStep('Start helper', 'start', 'cta')]},

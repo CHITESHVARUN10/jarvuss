@@ -137,21 +137,18 @@ final class DictationController: ObservableObject {
 
     private var insertLatencyStart: Date?
     private var hardCapDismiss: DispatchWorkItem?
-    private let formattingTask = LatestResultTask<DictationPolisher.PolishResult>()
+    private let formattingTask = LatestResultTask<DictationFormatter.Result>()
     private let insertionTask = LatestResultTask<DictationInsertion.Outcome>()
     private let insert: (String) async -> DictationInsertion.Outcome
     private let punctuationTask = LatestResultTask<DictationPunctuation.PreparedPrefix?>()
     private var preparedPrefix: DictationPunctuation.PreparedPrefix?
     private var requestedPrefix: String?
-    private var warmupTask: Task<Void, Never>?
 
     private func invalidateFormatting() {
         formattingTask.invalidate()
         punctuationTask.invalidate()
         preparedPrefix = nil
         requestedPrefix = nil
-        warmupTask?.cancel()
-        warmupTask = nil
         insertionTask.invalidate()
         hardCapDismiss?.cancel()
     }
@@ -159,11 +156,6 @@ final class DictationController: ObservableObject {
     private func prepareDictationFormatting(_ partial: String) {
         guard presentsUI, STTRouter.shared.owner == .pill, aiFormattingEnabled, !partial.isEmpty else { return }
         let rules = TranscriptFormatter.format(partial)
-        let directive = TranscriptFormatter.listDirective(for: partial)
-        if DictationPolisher.needsSemanticPolish(rules, directive: directive) {
-            if warmupTask == nil { warmupTask = DictationPolisher.warmUp() }
-            return
-        }
         guard let prefix = DictationPunctuation.completedPrefix(in: rules.text),
               prefix.split(separator: " ").count >= 12, prefix != requestedPrefix else { return }
         requestedPrefix = prefix
@@ -189,7 +181,6 @@ final class DictationController: ObservableObject {
     private struct DevTimeline {
         let raw: String
         let rulesText: String
-        let directive: String
         let wallMs: Int
         let speechMs: Int
         let sttMs: Int?
@@ -780,7 +771,6 @@ final class DictationController: ObservableObject {
         let rules = TranscriptFormatter.format(raw)
         let rulesMs = Int(Date().timeIntervalSince(rulesStart) * 1000)
         pipelineTrace?.event("rules_formatted", fields: ["duration_ms": String(rulesMs)])
-        let listDirective = TranscriptFormatter.listDirective(for: raw)
         transcript = rules.text
         transcriptIsFormatted = true
 
@@ -792,7 +782,6 @@ final class DictationController: ObservableObject {
             devTimeline = DevTimeline(
                 raw: raw,
                 rulesText: rules.text,
-                directive: listDirective?.rawValue ?? "none",
                 wallMs: Int(now.timeIntervalSince(lastFinalAt ?? recordingStartedAt ?? now) * 1000),
                 speechMs: Int(speechSeconds * 1000),
                 sttMs: stopRequestedAt.map { Int(now.timeIntervalSince($0) * 1000) },
@@ -820,7 +809,9 @@ final class DictationController: ObservableObject {
         partialTranscript = ""
         phase = .TranscriptReady
 
-        if aiFormattingEnabled && TranscriptFormatter.shouldUseLLM(rules, directive: listDirective) {
+        if aiFormattingEnabled, let list = TranscriptFormatter.list(in: rules.text) {
+            finishDictation(list, polishMs: 0, outcome: DictationFormatter.Outcome.list.rawValue)
+        } else if aiFormattingEnabled && DictationFormatter.needsModel(rules) {
             formattingInProgress = true
             resizePanelForCurrentState()
             positionPanelForCurrentState()
@@ -831,8 +822,7 @@ final class DictationController: ObservableObject {
             // through objc_msgSend on a nil on a bare thread).
             let sessionID = diagnosticSessionID
             formattingTask.start(operation: {
-                await DictationPolisher.polish(rulesOutput: rules, directive: listDirective,
-                                              sessionID: sessionID, preparedPrefix: reusePrefix)
+                await DictationFormatter.format(rules, sessionID: sessionID, prepared: reusePrefix)
             }, completion: { [weak self] result in
                 guard let self, STTRouter.shared.owner == .pill else { return }
                 self.formattingInProgress = false
@@ -914,7 +904,6 @@ final class DictationController: ObservableObject {
             "raw": timeline.raw,
             "rules": timeline.rulesText,
             "final": finalText,
-            "directive": timeline.directive,
             "chars": finalText.count,
             "words": finalText.split(whereSeparator: \.isWhitespace).count,
             "wall_ms": timeline.wallMs,

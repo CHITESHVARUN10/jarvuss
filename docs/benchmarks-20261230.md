@@ -85,6 +85,29 @@ These clean voices are easier than a person in a room, so read the error rate as
 Peak includes the small test worker. The speech helper quits after each recording, and all of its memory returns.
 Resident memory also counts model files that macOS can drop when it needs the space.
 
+### After the Fluid changes
+
+Fluid Speech Pro now computes in int8, and decodes ahead when the speaker pauses for 0.2 seconds. The words are
+often ready when the recording stops. The noisy clips add steady room noise and 0.4 seconds of quiet before stopping.
+
+| Clip | Wait after stopping | Word errors | Peak footprint |
+| --- | ---: | ---: | ---: |
+| 2 s | 35 ms | 0.0% | 732 MB |
+| 15 s | 500 ms | 0.0% | 920 MB |
+| 2 s, noisy | 29 ms | 0.0% | 736 MB |
+| 15 s, noisy | 22 ms | 0.0% | 938 MB |
+
+Peak footprint grew because the faster weights are private memory instead of a mapped file. Peak resident memory
+grew by about 8-11% on the 15 s clips and 3% on the short ones, and all of it still returns after each recording.
+Moonshine is unchanged.
+
+A faster-than-real-time replay of 78 LibriSpeech dev-clean recordings (26 people, 2,016 words) gave:
+
+| Room | Median wait | Word errors |
+| --- | ---: | ---: |
+| Noisy | 683 → 40 ms | 2.33 → 2.23% |
+| Silent | 317 → 89 ms | 3.47 → 2.23% |
+
 ## Not measured
 
 Live listening's recognition delay, real microphones, battery use, and memory while assistant mode is running.
@@ -99,4 +122,4 @@ JARVIS_BENCH_ACTIONS=$PWD/logs/actions.json swift test --build-system native --f
 ```
 
 The last one opens Chrome and takes over the screen for about a minute. The speech run needs both speech
-models in the installed app.
+models in the installed app. Add `--app PATH` to test another copy.

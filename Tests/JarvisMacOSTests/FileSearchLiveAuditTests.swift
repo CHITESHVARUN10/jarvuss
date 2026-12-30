@@ -34,8 +34,8 @@ final class FileSearchLiveAuditTests: XCTestCase {
             opened.append(url.path)
             return manifest.actualOpenPaths.contains(url.path) ? NSWorkspace.shared.open(url) : true
         })
-        let executor = ActionExecutor(ollamaClient: AuditNoLLM(), fileSearchController: controller)
-        let planner = ActionPlanner(ollamaClient: AuditNoLLM(), intentModelRouter: AuditNoIntent(), intentLog: IntentRouterLog(enabled: false))
+        let executor = ActionExecutor(fileSearchController: controller)
+        let planner = ActionPlanner(intentModelRouter: AuditNoIntent(), intentLog: IntentRouterLog(enabled: false))
         let previous = ProcessInfo.processInfo.environment["JARVIS_RUST_PIPELINE"]
         setenv("JARVIS_RUST_PIPELINE", "1", 1)
         defer {
@@ -90,9 +90,6 @@ final class FileSearchLiveAuditTests: XCTestCase {
     }
 }
 
-private struct AuditNoLLM: LLMGenerating {
-    func generate(prompt: String) async -> String { XCTFail("File search unexpectedly reached the LLM"); return "" }
-}
 private struct AuditNoIntent: IntentRouting {
     func route(_ text: String, requestID: UUID) async -> [PlannedAction]? { XCTFail("File search unexpectedly reached the model"); return nil }
 }

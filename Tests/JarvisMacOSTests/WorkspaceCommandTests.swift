@@ -39,7 +39,7 @@ final class WorkspaceCommandTests: XCTestCase {
         defer { if let previous { setenv("JARVIS_RUST_PIPELINE", previous, 1) } else { unsetenv("JARVIS_RUST_PIPELINE") } }
         for mode in ["0", "1"] {
             setenv("JARVIS_RUST_PIPELINE", mode, 1)
-            let planner = ActionPlanner(ollamaClient: WorkspaceNoLLM(), intentModelRouter: WorkspaceNoModel(), intentLog: IntentRouterLog(enabled: false))
+            let planner = ActionPlanner(intentModelRouter: WorkspaceNoModel(), intentLog: IntentRouterLog(enabled: false))
             for text in ["open my portfolio project in VS Code", "open a new tab in Brave", "open a new window in Chrome and open a new tab in VS Code"] {
                 let actions = await planner.plan(from: text)
                 XCTAssertEqual(actions, WorkspaceCommandParser.plan(text), text)
@@ -68,9 +68,6 @@ final class WorkspaceCommandTests: XCTestCase {
         do { _ = try await controller.perform(.init(operation: .newTab, app: .chrome)); XCTFail("Must fail") }
         catch { XCTAssertTrue(error.localizedDescription.contains("Automation")) }
     }
-}
-private struct WorkspaceNoLLM: LLMGenerating {
-    func generate(prompt: String) async -> String { XCTFail("Native workspace command called LLM"); return "" }
 }
 private struct WorkspaceNoModel: IntentRouting {
     func route(_ text: String, requestID: UUID) async -> [PlannedAction]? { XCTFail("Native workspace command called model"); return nil }

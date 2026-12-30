@@ -2,12 +2,6 @@
 //!
 //! Priority router (identical to Swift):
 //! SYSTEM -> INFO -> DISPLAY -> VOLUME -> MEDIA -> SEARCH -> CONJUNCTION -> SINGLE.
-//!
-//! NOTE on the Ollama fallback: the Swift pipeline performs the HTTP call to
-//! `127.0.0.1:11434` and JSON-parses the plan. This port returns
-//! `AiQuery { query }` for genuinely-unknown input (and `[]` for dropped
-//! system-like misfires), so Swift keeps its existing `ollamaFallback` until
-//! the `reqwest` async client lands in Phase 1.1.
 
 use crate::actions::{DisplayAction, MediaAction, PlannedAction, SystemInfoAction, VolumeAction};
 use crate::alias;
@@ -16,16 +10,6 @@ use regex::Regex;
 use std::sync::OnceLock;
 
 // ── Public entry point ──────────────────────────────────────────────
-
-/// Outcome of the post-model planning flow (fast path → rules → guards).
-pub enum PlanStep {
-    /// A branch decided the result. Branch names mirror the Swift
-    /// `logPlanEvent` vocabulary: "local", "blocked", "install",
-    /// "fastpath", "rule", "drop", "ai".
-    Actions(&'static str, Vec<PlannedAction>),
-    /// Nothing local decides it — the caller runs the Ollama fallback.
-    NeedsOllama(String),
-}
 
 /// Plan a raw (possibly wake-word-prefixed) command string.
 pub fn plan(raw: &str) -> Vec<PlannedAction> {
@@ -57,47 +41,20 @@ pub fn plan(raw: &str) -> Vec<PlannedAction> {
         safety::SafetyVerdict::Allowed => {}
     }
 
-    match plan_after_safety(&cleaned, &lower) {
-        PlanStep::Actions(_, actions) => actions,
-        // Phase 1.1 (reqwest) will perform the Ollama call in Rust; until then
-        // the caller owns the HTTP fallback, so surface the query as-is.
-        PlanStep::NeedsOllama(query) => vec![PlannedAction::AiQuery { query }],
-    }
+    plan_after_safety(&cleaned, &lower).1
 }
 
-/// The post-model flow, shared by [`plan`] and the Swift cut-over API.
-/// Mirrors Swift `ActionPlanner.plan` from step 2b onward:
-/// fast-path router → strict priority rules → misfire drop → short-AI → Ollama.
-pub fn plan_after_safety(cleaned: &str, lower: &str) -> PlanStep {
-    // 2b. Fast-path router — simple intents with zero model involvement.
-    // (Swift runs the learned intent model before this gate; parity target is
-    // `FastPathRouter.route` in ActionPlanner.swift.)
+/// The post-model flow, shared by [`plan`] and the Swift API: fast path, then
+/// strict priority rules. Returns the branch that decided, and its actions.
+pub fn plan_after_safety(cleaned: &str, lower: &str) -> (&'static str, Vec<PlannedAction>) {
     if let Some(actions) = fast_path_route(cleaned) {
-        let branch = if actions.is_empty() { "drop" } else { "fastpath" };
-        return PlanStep::Actions(branch, actions);
+        return (if actions.is_empty() { "drop" } else { "fastpath" }, actions);
     }
-
     if let Some(actions) = rule_based_plan(cleaned, lower) {
-        return PlanStep::Actions("rule", actions);
+        return ("rule", actions);
     }
-
-    // Unmatched system-looking commands used to be DROPPED here, which is what
-    // produced a silent "Invalid command skipped" for compound speech the rules
-    // could not parse. They now escalate to Ollama like any other unknown
-    // input; the caller's fallback degrades to a spoken AiQuery answer, so the
-    // chain can never terminate in silence (Swift parity).
-    let tokens: Vec<&str> = lower.split_whitespace().collect();
-    // Short unknown input → direct AI query without an Ollama planning call.
-    if tokens.len() < 4 {
-        return PlanStep::Actions(
-            "ai",
-            vec![PlannedAction::AiQuery {
-                query: cleaned.to_string(),
-            }],
-        );
-    }
-    // Complex/unrecognised → Ollama fallback.
-    PlanStep::NeedsOllama(cleaned.to_string())
+    // Never end in silence: the assistant answers, or Jarvis says it cannot.
+    ("ai", vec![PlannedAction::AiQuery { query: cleaned.to_string() }])
 }
 
 // ── Local state reads ───────────────────────────────────────────────
@@ -1468,7 +1425,7 @@ fn parse_single_phrase(lower: &str, original_raw: &str) -> Vec<PlannedAction> {
     if has_conjunction && !has_ai_prefix {
         return vec![];
     }
-    // Genuine AI question (or unmatched → AI query, Swift calls Ollama).
+    // Genuine AI question (or unmatched → AI query).
     vec![PlannedAction::AiQuery {
         query: original_raw.to_string(),
     }]

@@ -97,7 +97,7 @@ func on_transcript_ready(text: RustString, session_id: UInt64) {
                     STTRouter.shared.onActionTranscript?(pillText)
                 }
             } else {
-                // ⌘⇧D dictate: format (rules, plus the LLM pass when messy)
+                // ⌘⇧D dictate: format (rules, then lists or the punctuation model)
                 // then insert at the cursor. The card always shows what was
                 // inserted so text and card can never diverge. Ownership copy
                 // of the transcript is intact here (`dismiss_transcript()`

@@ -6,8 +6,7 @@
 //! - [`validator`] mirrors `CommandValidator`.
 //! - [`alias`] mirrors `AppAliasResolver`.
 //!
-//! Hardware execution (volume/display/app/file) and the Ollama HTTP fallback
-//! stay in Swift for Phase 1; this crate guarantees intent parity via tests.
+//! Hardware execution (volume/display/app/file) stays in Swift; this crate guarantees intent parity via tests.
 
 pub mod actions;
 pub mod command_policy;
@@ -17,7 +16,6 @@ pub mod intent_mapper;
 pub mod intent_router;
 pub mod native_intent;
 pub mod intent_store;
-pub mod ollama;
 pub mod planner;
 pub mod queue;
 pub mod quick_info;
@@ -132,29 +130,13 @@ pub struct PlanResult {
     pub actions: Vec<PlannedAction>,
     /// Which branch decided this: "fastpath", "rule", "drop", "ai".
     pub branch: String,
-    /// True when nothing local decided it and the caller must run the
-    /// Ollama fallback (the query is returned in `actions` for now).
-    pub needs_ollama: bool,
 }
 
-/// Fast-path + strict rules + guards — mirrors the Swift post-model flow
-/// (`FastPathRouter.route` → `ruleBasedPlan` → misfire drop → short-AI).
-/// The learned intent model runs in Swift BEFORE this call.
+/// Fast path, then strict rules. The learned intent model runs in Swift BEFORE this call.
 #[uniffi::export]
 pub fn plan_after_model(cleaned: String) -> PlanResult {
-    let lower = cleaned.to_lowercase();
-    match planner::plan_after_safety(&cleaned, &lower) {
-        planner::PlanStep::Actions(branch, actions) => PlanResult {
-            actions,
-            branch: branch.to_string(),
-            needs_ollama: false,
-        },
-        planner::PlanStep::NeedsOllama(query) => PlanResult {
-            actions: vec![PlannedAction::AiQuery { query }],
-            branch: "ollama".to_string(),
-            needs_ollama: true,
-        },
-    }
+    let (branch, actions) = planner::plan_after_safety(&cleaned, &cleaned.to_lowercase());
+    PlanResult { actions, branch: branch.to_string() }
 }
 
 // ── Phase 2: queue priority, wake word, intent router, RL log, automations ──
@@ -221,27 +203,6 @@ pub fn write_automations_json(
 #[uniffi::export]
 pub fn rl_append(event_json: String) -> bool {
     rl_log::append(&event_json)
-}
-
-// ── Phase 1.1: Ollama fallback (client + tools-prompt parsing) ──────
-
-/// Raw `/api/generate` call (free-form answers, e.g. `aiQuery` responses).
-#[uniffi::export]
-pub fn ollama_generate(prompt: String) -> ollama::OllamaGenerateOutcome {
-    ollama::generate(&prompt)
-}
-
-/// Planner fallback: tools prompt + "Command: …" → ordered actions
-/// (falls back to a single `AiQuery(cleaned)` when the output is unparseable).
-#[uniffi::export]
-pub fn ollama_plan(cleaned: String) -> ollama::OllamaPlanResult {
-    ollama::plan(&cleaned)
-}
-
-/// Normalizer fallback: same tools prompt → structured command.
-#[uniffi::export]
-pub fn ollama_normalize(cleaned: String) -> ollama::NormalizedCommand {
-    ollama::normalize(&cleaned)
 }
 
 /// Per-request cancellation, checked before and between native decoding steps.

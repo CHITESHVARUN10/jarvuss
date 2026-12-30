@@ -45,20 +45,6 @@ final class PipelineInfrastructureTests: XCTestCase {
         await budget.release(next)
     }
 
-    func testOptionalInferenceRefusedDuringSpeechAndPressure() async throws {
-        let budget = InferenceBudget()
-        await budget.setSpeechActive(true)
-        do { _ = try await budget.acquire(.optional); XCTFail("Formatting admitted during speech") } catch {}
-        let interactive = try await budget.acquire(.interactive)
-        await budget.release(interactive)
-        await budget.setSpeechActive(false)
-        await budget.setPressure(true)
-        do { _ = try await budget.acquire(.optional); XCTFail("Formatting admitted under memory pressure") } catch {}
-        await budget.setPressure(false)
-        let optional = try await budget.acquire(.optional)
-        await budget.release(optional)
-    }
-
     func testDiagnosticRotationAndPrivatePermissions() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

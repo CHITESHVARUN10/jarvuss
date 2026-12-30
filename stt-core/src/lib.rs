@@ -46,6 +46,8 @@ enum InferenceJob {
     PrepareWhisper { session_id: u64 },
     PrepareAlternative { session_id: u64, decoder: alternative::Decoder },
     TranscribeAlternative { samples: Vec<f32>, session_id: u64, decoder: alternative::Decoder, window: Option<std::ops::Range<usize>> },
+    /// Everything not committed yet, decoded during a pause in case the speaker stops there.
+    TranscribeAhead { samples: Vec<f32>, session_id: u64, decoder: alternative::Decoder, window: std::ops::Range<usize> },
     ResetSession { session_id: u64 },
     IdlePolicyChanged,
     Unload { memory_pressure: bool },
@@ -61,6 +63,8 @@ static DECODED_CHUNK_END: AtomicU64 = AtomicU64::new(0);
 static CHUNKS_SENT: AtomicU64 = AtomicU64::new(0);
 /// Set when any chunk job failed — triggers whole-buffer re-transcribe at stop.
 static CHUNK_FAILED: AtomicBool = AtomicBool::new(false);
+/// A decode-ahead is queued or running, so the decoder is not free.
+static AHEAD_PENDING: AtomicBool = AtomicBool::new(false);
 /// Buffer length (samples) at the last chunk send — the final chunk starts here.
 static LAST_CHUNK_END: AtomicU64 = AtomicU64::new(0);
 /// Samples-per-second (16 kHz) — used by the chunker to size windows.
@@ -509,6 +513,7 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
     let mut session_text = String::new();
     let mut last_tail: Option<String> = None;
     let mut alternative_session = None;
+    let mut ahead: Option<(std::ops::Range<usize>, String)> = None;
 
     while let Some(job) = next_inference_job(&rx) {
         match job {
@@ -518,6 +523,7 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
                 session_text.clear();
                 last_tail = None;
                 alternative_session = None;
+                ahead = None;
             }
             InferenceJob::PrepareWhisper { session_id } => {
                 if is_model_loaded() || !with_app(|app| {
@@ -536,12 +542,35 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
                     Err(error) => tracing::warn!(%error, "Could not preload speech model"),
                 }
             }
+            InferenceJob::TranscribeAhead { samples, session_id, decoder, window } => {
+                if !SESSION_EPOCH.is_current(session_id) { continue; }
+                ahead = match decode_alternative(&decoder, &mut alternative_session, samples, session_id) {
+                    Ok(text) => {
+                        let mut preview = session_text.clone();
+                        let mut tail = last_tail.clone().filter(|_| window.start < DECODED_CHUNK_END.load(Ordering::SeqCst) as usize);
+                        append_alternative(&mut preview, &mut tail, &text);
+                        publish_alternative_partial(&preview, session_id);
+                        Some((window, text))
+                    }
+                    Err(error) => {
+                        // Nothing depends on this result. The recording is decoded normally.
+                        tracing::warn!(%error, "Decoding ahead failed");
+                        alternative_session = None;
+                        None
+                    }
+                };
+                with_app(|_| if SESSION_EPOCH.is_current(session_id) { AHEAD_PENDING.store(false, Ordering::SeqCst); });
+            }
             InferenceJob::TranscribeAlternative { samples, session_id, decoder, window } => {
                 if !SESSION_EPOCH.is_current(session_id) { continue; }
                 if let Some(window) = window {
                     if window.start >= DECODED_CHUNK_END.load(Ordering::SeqCst) as usize { last_tail = None; }
                     if !CHUNK_FAILED.load(Ordering::SeqCst) {
-                        match decode_alternative(&decoder, &mut alternative_session, samples, session_id) {
+                        let result = match take_ahead(&mut ahead, &window, &samples, window.start) {
+                            Some(text) => Ok(text),
+                            None => decode_alternative(&decoder, &mut alternative_session, samples, session_id),
+                        };
+                        match result {
                             Ok(text) => {
                                 append_alternative(&mut session_text, &mut last_tail, &text);
                                 publish_alternative_partial(&session_text, session_id);
@@ -569,11 +598,14 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
                 }
                 let result = (|| {
                     while let Some(range) = alternative::range(cursor, samples.len()) {
-                        let fresh = &samples[cursor..range.end];
-                        cursor = range.end;
+                        let fresh_start = std::mem::replace(&mut cursor, range.end);
+                        if let Some(text) = take_ahead(&mut ahead, &range, &samples[..range.end], 0) {
+                            append_alternative(&mut session_text, &mut last_tail, &text);
+                            continue;
+                        }
                         // If a completed partial already covers this overlap,
                         // the final quiet tail must not re-decode old words.
-                        if range.start > 0 && !inference::speech_filter::has_voiced_frames(fresh) {
+                        if range.start > 0 && inference::speech_filter::quiet_since(&samples[..range.end], fresh_start) {
                             last_tail = None;
                             continue;
                         }
@@ -588,6 +620,7 @@ fn inference_worker(rx: mpsc::Receiver<InferenceJob>) {
                 })();
                 alternative_session = None;
                 last_tail = None;
+                ahead = None;
                 if !SESSION_EPOCH.is_current(session_id) { continue; }
                 match result {
                     Ok(text) if !text.is_empty() => {
@@ -776,6 +809,15 @@ fn decode_alternative(decoder: &alternative::Decoder, session: &mut Option<alter
     if !SESSION_EPOCH.is_current(session_id) { anyhow::bail!("Speech recognition cancelled"); }
     if session.is_none() { *session = Some(decoder.start()?); }
     session.as_mut().unwrap().transcribe(samples, || SESSION_EPOCH.is_current(session_id))
+}
+
+/// The text decoded ahead for `window`, if the rest of the window stayed quiet.
+/// `samples` starts at `offset` in the recording and ends where the window does.
+fn take_ahead(ahead: &mut Option<(std::ops::Range<usize>, String)>, window: &std::ops::Range<usize>,
+              samples: &[f32], offset: usize) -> Option<String> {
+    let (decoded, text) = ahead.take()?;
+    (decoded.start == window.start && decoded.end <= window.end && !text.is_empty()
+        && inference::speech_filter::quiet_since(samples, decoded.end - offset)).then_some(text)
 }
 
 fn append_alternative(transcript: &mut String, tail: &mut Option<String>, text: &str) {
@@ -1106,6 +1148,24 @@ mod tests {
     }
 
     #[test]
+    fn text_decoded_ahead_is_used_only_when_nothing_was_said_after_it() {
+        let speech = |len| speech_like(len).iter().map(|s| s * 3.0).collect::<Vec<_>>();
+        let quiet = |len| speech_like(len).iter().map(|s| s * 0.2).collect::<Vec<_>>();
+        let stopped = [speech(32_000), quiet(16_000)].concat();
+        let ready = |window| Some((window, "open Safari".to_string()));
+        assert_eq!(take_ahead(&mut ready(0..34_000), &(0..48_000), &stopped, 0).as_deref(), Some("open Safari"));
+        // The same audio as a later window of a longer recording.
+        assert_eq!(take_ahead(&mut ready(50_000..84_000), &(50_000..98_000), &stopped, 50_000).as_deref(), Some("open Safari"));
+        let resumed = [stopped.clone(), speech(8000)].concat();
+        assert_eq!(take_ahead(&mut ready(0..34_000), &(0..56_000), &resumed, 0), None);
+        assert_eq!(take_ahead(&mut ready(0..34_000), &(16_000..48_000), &stopped, 0), None, "another window");
+        assert_eq!(take_ahead(&mut Some((0..34_000, String::new())), &(0..48_000), &stopped, 0), None);
+        let mut once = ready(0..34_000);
+        take_ahead(&mut once, &(0..48_000), &stopped, 0);
+        assert!(once.is_none());
+    }
+
+    #[test]
     fn last_words_keeps_n() {
         assert_eq!(last_words("a b c d e", 3), "c d e");
         assert_eq!(last_words("a b", 3), "a b");
@@ -1188,13 +1248,22 @@ fn chunker_thread(stop: mpsc::Receiver<()>, whisper_chunk: u64, whisper_overlap:
     } else { ceiling };
     if ceiling == 0 { return; }
 
+    // Fluid decodes fast enough to keep whole sentences together. Cutting at every breath cost it words.
+    let fluid = decoder.as_ref().filter(|decoder| decoder.model == "fluid");
+    let enough = if fluid.is_some() { 10 * rate } else { 28_800 };
     let mut cursor = 0;
     let mut detector = inference::speech_filter::ChunkBoundary::default();
+    let mut pause = inference::speech_filter::PauseDetector::default();
     while let Err(mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(Duration::from_millis(50)) {
         if !SESSION_EPOCH.is_current(session_id) || CHUNK_FAILED.load(Ordering::SeqCst) { return; }
-        if DECODED_CHUNK_END.load(Ordering::SeqCst) < LAST_CHUNK_END.load(Ordering::SeqCst) { continue; }
-        let Some(end) = audio::read_active(|samples| detector.scan(samples, cursor, ceiling)).flatten()
-        else { continue; };
+        if DECODED_CHUNK_END.load(Ordering::SeqCst) < LAST_CHUNK_END.load(Ordering::SeqCst)
+            || AHEAD_PENDING.load(Ordering::SeqCst) { continue; }
+        let Some(end) = audio::read_active(|samples| detector.scan(samples, cursor, enough, ceiling)).flatten()
+        else {
+            // Moonshine decodes too slowly for this: it would cost three times the CPU for little gain.
+            if let Some(decoder) = fluid { decode_ahead(&mut pause, cursor, session_id, decoder); }
+            continue;
+        };
         let fresh_count = end - cursor;
         let window = cursor.saturating_sub(overlap)..end;
         let Some(samples) = audio::window_active(window.clone()) else { return; };
@@ -1217,6 +1286,20 @@ fn chunker_thread(stop: mpsc::Receiver<()>, whisper_chunk: u64, whisper_overlap:
             }
         });
     }
+}
+
+/// Decodes the uncommitted audio when the speaker pauses. If they stop there, the text is ready.
+fn decode_ahead(pause: &mut inference::speech_filter::PauseDetector, cursor: usize, session_id: u64,
+                decoder: &alternative::Decoder) {
+    let Some(end) = audio::read_active(|samples| pause.scan(samples, cursor)).flatten() else { return; };
+    let window = cursor.saturating_sub(alternative::OVERLAP)..end;
+    let Some(samples) = audio::window_active(window.clone()) else { return; };
+    if inference::speech_filter::speech_window(&samples).is_none() { return; }
+    with_app(|app| {
+        if !SESSION_EPOCH.is_current(session_id) || app.phase != SessionPhase::Recording { return; }
+        let job = InferenceJob::TranscribeAhead { samples, session_id, decoder: decoder.clone(), window };
+        if INFERENCE_TX.get().is_some_and(|tx| tx.send(job).is_ok()) { AHEAD_PENDING.store(true, Ordering::SeqCst); }
+    });
 }
 
 fn next_inference_job(rx: &mpsc::Receiver<InferenceJob>) -> Option<InferenceJob> {
@@ -1299,6 +1382,7 @@ fn begin_capture(decoder: Option<alternative::Decoder>) -> bool {
     CHUNK_FAILED.store(false, Ordering::SeqCst);
     LAST_CHUNK_END.store(0, Ordering::SeqCst);
     DECODED_CHUNK_END.store(0, Ordering::SeqCst);
+    AHEAD_PENDING.store(false, Ordering::SeqCst);
     if capture_sender().send(CaptureJob::Start { session_id, seconds: max_seconds }).is_err() {
         capture_failed(session_id, "Audio capture worker is unavailable. Restart Jarvis.".into());
         return false;
@@ -1392,6 +1476,7 @@ fn cancel_recording() {
     CHUNK_FAILED.store(false, Ordering::SeqCst);
     LAST_CHUNK_END.store(0, Ordering::SeqCst);
     DECODED_CHUNK_END.store(0, Ordering::SeqCst);
+    AHEAD_PENDING.store(false, Ordering::SeqCst);
 
     // 4. Back to Ready (works from Recording AND Processing/Error —
     //    dismiss() unconditionally transitions to Ready).

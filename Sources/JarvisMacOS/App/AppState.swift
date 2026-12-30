@@ -108,10 +108,6 @@ final class AppState: ObservableObject {
     @Published var spotifyNativeAvailable: Bool = false
     @Published var spotifyLinked: Bool = false
     @Published var spotifyStatusText: String = "Not connected"
-    /// Local Ollama server reachability (GET /api/tags probe).
-    @Published var ollamaReachable: Bool = false
-    @Published var ollamaModelInstalled: Bool = false
-    @Published var ollamaStatusText: String = "qwen2.5 · 1.5b instruct"
     /// Keeps spoken commands and their results in the local database.
     @Published var eventLoggingEnabled: Bool = UserDefaults.standard.object(forKey: "jarvis.eventLogging.enabled") as? Bool ?? true {
         didSet {
@@ -450,8 +446,6 @@ final class AppState: ObservableObject {
         statsRecorder.requestFlush()
 
         await applyBackendModeAtLaunch(BackendServiceManager.mode)
-
-        await refreshOllamaStatus()
 
         // Listening is MANUAL by design: the mic stays cold until the user
         // taps the orb or presses a hotkey. Wake word, VAD and dictation all
@@ -997,7 +991,7 @@ final class AppState: ObservableObject {
         // ── Whisper hallucination filter ──────────────────────────
         // "Thank you." on silence is the classic whisper hallucination —
         // never a command. Drop singleton fillers without a wake word before
-        // they can reach Ollama or the queue.
+        // they can reach the queue.
         if !hasWakeWord, TranscriptSanitizer.isHallucinatedSingleton(transcriptForCommand) {
             appendLog("[Voice] dropped: hallucination filter ('\(transcriptForCommand)' without wake word).")
             return

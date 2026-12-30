@@ -11,8 +11,6 @@ struct StatsSummary {
     var talkSecs: Double = 0
     var sessions: Int = 0
     var chars: Int = 0
-    var tokensPrompt: Int = 0
-    var tokensCompletion: Int = 0
     var copies: Int = 0
     var commandsRun: Int = 0
     var commandsFailed: Int = 0
@@ -24,8 +22,6 @@ struct StatsSummary {
             s.talkSecs += b.talkSecs
             s.sessions += b.sessions
             s.chars += b.charsDictated
-            s.tokensPrompt += b.tokensPromptEst
-            s.tokensCompletion += b.tokensCompletionEst
             s.copies += b.copies
             s.commandsRun += b.commandsRun
             s.commandsFailed += b.commandsFailed
@@ -77,7 +73,7 @@ struct StatsProvider {
         let live = StatsRecorder.shared.snapshot()
         if live.day >= todayMinus(days: sinceDays, from: today) {
             if merged[live.day] == nil
-                && (live.sessions > 0 || live.copies > 0 || live.commandsRun > 0 || live.tokensPromptEst > 0)
+                && (live.sessions > 0 || live.copies > 0 || live.commandsRun > 0)
             {
                 merged[live.day] = live
             }

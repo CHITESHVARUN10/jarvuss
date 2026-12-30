@@ -8,7 +8,7 @@ speech  the production speech worker replaying synthetic voices
 app     fresh launches in test mode: startup, memory by phase, model latency
 logs    timings of past spoken commands on this Mac; prints numbers, never words
 """
-import argparse, collections, json, math, os, re, statistics, subprocess, tempfile, time
+import argparse, array, collections, json, math, os, random, re, statistics, subprocess, tempfile, time, wave
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,6 +81,17 @@ def routes():
     return result
 
 
+def add_room(path):
+    """Steady noise like a desk microphone's, and 0.4 s before the speaker presses stop."""
+    with wave.open(str(path)) as clip:
+        settings, voice = clip.getparams(), array.array('h', clip.readframes(clip.getnframes()))
+    noise = random.Random(7)
+    heard = array.array('h', (max(-32768, min(32767, round(v + noise.gauss(0, 210)))) for v in [*voice, *[0] * 6400]))
+    with wave.open(str(path), 'wb') as clip:
+        clip.setparams(settings)
+        clip.writeframes(heard.tobytes())
+
+
 def speech():
     from benchmark_speech_pipeline import run
     lines = subprocess.run(['cargo', 'test', '--release', '--offline', '--locked', '--no-run'], cwd=ROOT / 'stt-core', capture_output=True, text=True, check=True).stderr
@@ -90,27 +101,29 @@ def speech():
             'and the test results will arrive tomorrow morning. If the numbers look good, we can share the build with everyone before the weekend.')
     rows = []
     with tempfile.TemporaryDirectory() as folder:
-        for voice in ['Samantha', 'Daniel', 'Rishi']:
-            place = Path(folder) / voice
+        for voice, room in [(v, r) for v in ['Samantha', 'Daniel', 'Rishi'] for r in ['silent', 'noisy']]:
+            place = Path(folder) / (voice + room)
             place.mkdir()
             for name, text in [('short', short), ('reference', long)]:
                 (place / f'{name}.txt').write_text(text)
                 subprocess.run(['say', '-v', voice, '-o', place / f'{name}.aiff', text], check=True)
                 subprocess.run(['afconvert', '-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1', place / f'{name}.aiff', place / f'{name}.wav'], check=True)
+                if room == 'noisy':
+                    add_room(place / f'{name}.wav')
             for model in ['fluid', 'moonshine']:
                 row = run(argparse.Namespace(worker=worker, app=APP, whisper='', fixtures=place), model)
-                rows.append(dict(voice=voice, **row))
-                print(voice, model, 'done', flush=True)
+                rows.append(dict(voice=voice, room=room, **row))
+                print(voice, room, model, 'done', flush=True)
     summary = {}
-    for model in ['fluid', 'moonshine']:
+    for model, room in [(m, r) for m in ['fluid', 'moonshine'] for r in ['silent', 'noisy']]:
         for clip in ['short', 'long']:
-            runs = [r['results'][clip] for r in rows if r['model'] == model]
-            summary[f'{model}_{clip}'] = {key: spread([r[key] for r in runs], 3) for key in ['audio_s', 'first_partial_ms', 'stop_ms', 'wer', 'peak_mib', 'idle_mib', 'mean_cpu_percent']}
+            runs = [r['results'][clip] for r in rows if r['model'] == model and r['room'] == room]
+            summary[f'{model}_{clip}' + ('_noisy' if room == 'noisy' else '')] = {key: spread([r[key] for r in runs], 3) for key in ['audio_s', 'first_partial_ms', 'stop_ms', 'wer', 'peak_mib', 'idle_mib', 'mean_cpu_percent']}
     return dict(summary=summary, runs=rows)
 
 
 def app():
-    from benchmark_release_comparison import Sample
+    from process_usage import Sample
     from benchmark_runtime import INTENT_COMMANDS, Runner
     rounds = []
     for number in range(3):
@@ -206,7 +219,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('parts', nargs='+', choices=['routes', 'speech', 'app', 'logs'])
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--app', type=Path, default=APP, help='the copy to test, installed one by default')
     args = parser.parse_args()
+    globals()['APP'] = args.app.resolve()
     result = json.loads(args.output.read_text()) if args.output.exists() else {}
     for part in args.parts:
         result[part] = globals()[part]()

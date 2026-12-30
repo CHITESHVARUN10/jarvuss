@@ -12,8 +12,9 @@ Apple speech asset installation and service startup.
 
 `ActionPlanner` coordinates asynchronous model calls. One Rust call prepares
 each plan by applying safety policy, preserving literal arguments and routing
-explicit commands. Rust also selects post-model fallbacks and parses Ollama
-plans. Swift adapts the generated actions and rejects a plan if any step
+explicit commands. When no rule fits, the request goes to the assistant if assistant
+mode is on, or to the small intent model if it is off. Jarvis has no general language
+model of its own. Swift adapts the generated actions and rejects a plan if any step
 cannot be adapted.
 
 Native parsing precedes model admission for explicit commands. The learned
@@ -27,17 +28,11 @@ understanding or a newly trained classifier.
 `CommandQueueManager` owns bounded admission, delivery-ID deduplication,
 preemption and a watchdog. Native decoding has per-request cancellation checks
 between inference steps; an individual running native kernel cannot be
-interrupted by that flag. `InferenceBudget` limits concurrent intent, voice and
-LLM jobs, prioritizes interactive waiting jobs, and refuses optional formatting
-during speech or memory pressure. Ollama retains its cancellable single-flight
-gate and request deadline. A refused interactive loopback connection can
-launch the installed Ollama desktop app and retry within that deadline.
-These bounds do not measure or cap an OS speech service's or Ollama process's
-total memory.
+interrupted by that flag. `InferenceBudget` limits concurrent intent jobs. It does not
+measure or cap an OS speech service’s memory.
 
 `MemoryGuard` observes both app footprint and system memory-pressure signals.
-Before its existing hard backstop, it suppresses optional work and requests
-unloading idle intent, Whisper and punctuation contexts. Active inference
+Before its existing hard backstop, it requests unloading idle intent, Whisper and punctuation contexts. Active inference
 continues. Voice inference runs in a bounded, separate Rust helper.
 
 ### Direct commands and Live control
@@ -95,14 +90,12 @@ generation and stops the external decoder. The final transcript still enters
 the existing `STTRouter` path for formatting or command execution. Setup downloads and verifies model files locally. Installers can
 also include the same pinned weights.
 
-Rules formatting is the dictation default. Optional AI formatting uses the
-bundled English punctuation model for prose, and Qwen for lists and
-self-corrections. Rust loads the punctuation model on demand and makes it
-eligible for release after 60 seconds idle or under memory pressure. Rust
-applies the model's edits to the original words. Qwen warm-up and formatting
-share a stable Ollama chat system message. Jarvis can reuse a completed
-sentence if the final transcript agrees with
-the earlier text. The insertion adapter checks editable focus, posts Paste
+Rules formatting is the dictation default. With AI formatting on, Rust typesets speech
+numbered aloud (“first… second… third…”, “point one… point two”) as a list, and the
+bundled English punctuation model marks up dictations longer than 25 words. Rust loads
+that model on demand, makes it eligible for release after 60 seconds idle or under
+memory pressure, and applies its marks to the original words. Jarvis can reuse a
+completed sentence if the final transcript agrees with the earlier text. The insertion adapter checks editable focus, posts Paste
 to the target process, and checks the updated field text before dismissing the
 pill. A copy card stays available when Jarvis cannot confirm the paste.
 Dismissing a session invalidates pending formatting and insertion.

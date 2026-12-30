@@ -7,7 +7,7 @@ final class SpotifyPlaybackRecoveryTests: XCTestCase {
         defer { if let previous { setenv("JARVIS_RUST_PIPELINE", previous, 1) } else { unsetenv("JARVIS_RUST_PIPELINE") } }
         for mode in ["0", "1"] {
             setenv("JARVIS_RUST_PIPELINE", mode, 1)
-            let planner = ActionPlanner(ollamaClient: NoPlaybackLLM(), intentModelRouter: NoPlaybackModel(), intentLog: IntentRouterLog(enabled: false))
+            let planner = ActionPlanner(intentModelRouter: NoPlaybackModel(), intentLog: IntentRouterLog(enabled: false))
             for command in ["play song", "play song in spotify", "play music on Spotify", "play a song for me"] {
                 let plan = await planner.plan(from: command)
                 XCTAssertEqual(plan, [.mediaControl(.play)], command)
@@ -31,9 +31,6 @@ final class SpotifyPlaybackRecoveryTests: XCTestCase {
     }
 }
 
-private struct NoPlaybackLLM: LLMGenerating {
-    func generate(prompt: String) async -> String { XCTFail("Generic playback must not call the LLM"); return "" }
-}
 private struct NoPlaybackModel: IntentRouting {
     func route(_ text: String, requestID: UUID) async -> [PlannedAction]? { XCTFail("Generic playback must not call the model"); return nil }
 }

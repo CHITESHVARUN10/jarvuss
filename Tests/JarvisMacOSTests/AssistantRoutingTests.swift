@@ -2,8 +2,7 @@ import AppKit
 import XCTest
 @testable import JarvisMacOS
 
-private struct NeverAsked: LLMGenerating, IntentRouting {
-    func generate(prompt: String) async -> String { XCTFail("The local model was asked"); return "" }
+private struct NeverAsked: IntentRouting {
     func route(_ text: String, requestID: UUID) async -> [PlannedAction]? { XCTFail("The local intent model guessed at ‘\(text)’"); return nil }
 }
 
@@ -11,7 +10,7 @@ private struct NeverAsked: LLMGenerating, IntentRouting {
 final class AssistantRoutingTests: XCTestCase {
     /// Phrases from a real session, most of which went to the wrong place.
     func testSpokenRequestsReachTheRightPlace() async {
-        let planner = ActionPlanner(ollamaClient: NeverAsked(), intentModelRouter: NeverAsked(), intentLog: IntentRouterLog(enabled: false), assistantReady: { true })
+        let planner = ActionPlanner(intentModelRouter: NeverAsked(), intentLog: IntentRouterLog(enabled: false), assistantReady: { true })
         let direct = [
             "Open chrome": "Open 'Google Chrome'", "Open settings": "Open 'System Settings'", "open Wi-Fi settings": "Settings: wifi",
         ]
@@ -162,7 +161,7 @@ final class AssistantRoutingTests: XCTestCase {
     }
 
     func testRemovingThingsOnScreenIsNotBlocked() async {
-        let planner = ActionPlanner(ollamaClient: NeverAsked(), intentModelRouter: NeverAsked(), intentLog: IntentRouterLog(enabled: false), assistantReady: { true })
+        let planner = ActionPlanner(intentModelRouter: NeverAsked(), intentLog: IntentRouterLog(enabled: false), assistantReady: { true })
         for phrase in ["remove the cat from the screen", "remove what you draw"] {
             guard case .desktop(let command)? = await planner.plan(from: phrase).first else { XCTFail(phrase); continue }
             XCTAssertEqual(command.op, .clearMarks)

@@ -53,8 +53,7 @@ Setup never creates a certificate for you.
 5. Press **⇧⌘A**, say “What time is it?”, then press **⇧⌘A** again.
 
 You can skip the guide or quit midway. Reopen it in **Settings → Setup**.
-**Extras** there includes Ollama for local answers and complex formatting, and
-Spotify for music controls.
+**Extras** there includes Spotify for music controls.
 
 ### Troubleshooting
 
@@ -76,8 +75,7 @@ Spotify for music controls.
   dictation pill. If Jarvis cannot insert or confirm the text, a copy card keeps
   the result available.
 - Enable optional AI formatting for local English punctuation and casing.
-  Jarvis reuses the bundled punctuation model across dictations. Qwen handles
-  list and self-correction formatting.
+  Say “first… second… third…” for a numbered list.
 - Control apps, browser tabs, files, projects, Spotify, volume, and displays.
 - Find and open files through Finder, scroll, and control browser videos by voice,
   without a model.

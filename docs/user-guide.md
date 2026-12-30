@@ -28,7 +28,7 @@ Launching the app with `--test-mode` also enables the local API without opening 
 The four modes are **Execute** (the normal typed-command queue and real actions),
 **Plan** (routing without execution), **Intent** (the learned model directly),
 and **Dictation** (format/polish text without pasting). Intent requires the installed
-router model; polishing may require the configured local LLM.
+router model.
 These tests bypass speech recognition. They do not test microphone access or
 recording shortcuts.
 
@@ -62,7 +62,7 @@ before sharing. Stopping/cancelling cannot undo completed actions.
 **Voice & dictation**
 - **Manual-start listening**: nothing is captured at launch. Tap the orb — or just press ⌘⇧D / ⌘⇧A; a hotkey press is itself the manual start. Shortcut recordings use their own native capture without starting the continuous VAD/wake-word engine.
 - **One-shot microphone lifecycle**: the second shortcut press ends recording and releases its microphone before transcription/polish completes. Pressing the shortcut on a result card closes it; during processing it cancels. Closing a pill cancels pending model/permission starts and discards late results. Live listening remains on only when explicitly started with the orb.
-- ⌘⇧D dictation with WISPR-style formatting: deterministic rules (fillers, stutters, self-corrections, punctuation, casing, `25%`, `3pm`) with an optional small-model formatting pass (Voice & speech → Dictation → AI formatting, off by default).
+- ⌘⇧D dictation with WISPR-style formatting: deterministic rules (fillers, stutters, self-corrections, punctuation, casing, `25%`, `3pm`) with an optional punctuation model and spoken lists (Voice & speech → Dictation → AI formatting, off by default).
 - **Insert at cursor**: Jarvis checks for an editable field before sending Paste and reads it back when the app exposes its text. A confirmed paste closes the pill immediately. If insertion is disabled, no editable field is focused, Accessibility is missing, or Jarvis can’t confirm the result, the copy card shows the final text. **View original** exposes the raw transcript when enabled. Set **Copy card duration** to 1–10 seconds in **Voice & Speech → Dictation**. You can undo a confirmed paste with **⌘Z** in the destination app.
 - **Last dictation is kept across restarts**: Voice & speech → Dictation shows the latest formatted transcript with the original available on demand — and only that pair. A new dictation immediately and unrecoverably replaces the previous one (no history by design).
 - **Dictation diagnostics (dev)**: Settings → General → Advanced & safeguards → *Dictation diagnostics* writes one JSONL line per dictation — raw input, rules and final text, and the timing breakdown (wall, speech, STT, rules, polish, insert) to `~/Library/Application Support/Jarvis/logs/dictation_dev.jsonl`.
@@ -274,10 +274,10 @@ before sharing. Stopping/cancelling cannot undo completed actions.
 - **SafetyGuard**: blocks sudo, destructive operations, protected paths, and installs before anything runs.
 
 **The rest**
-- **First-run guide and Setup**: the guide walks a new user through the microphone, permissions, a speech model and an optional AI assistant. **Settings → Setup** shows the same items afterwards, with Ollama and Spotify under **Extras**.
-- **Recording duration**: Voice & speech → Dictation → *Maximum recording time* accepts 1–60 minutes (default 5). It applies to the next ⌘⇧D or ⌘⇧A recording; the floating panel shows elapsed audio time and the active limit. Capture stops and transcribes automatically at that limit, preserving the beginning and end. The bundled English punctuation model can format long prose. The Qwen pass for lists and self-corrections retains the full rules-formatted text if it reaches its length or time limit.
+- **First-run guide and Setup**: the guide walks a new user through the microphone, permissions, a speech model and an optional AI assistant. **Settings → Setup** shows the same items afterwards, with Spotify under **Extras**.
+- **Recording duration**: Voice & speech → Dictation → *Maximum recording time* accepts 1–60 minutes (default 5). It applies to the next ⌘⇧D or ⌘⇧A recording; the floating panel shows elapsed audio time and the active limit. Capture stops and transcribes automatically at that limit, preserving the beginning and end. The bundled English punctuation model can format long prose.
 - **On-demand local helper (default: Automatic)**: the bundled native helper shares the command model with developer tools on this Mac. Jarvis itself does not need it. It idles out after 2 minutes. Learned intent inference runs inside Jarvis without starting a helper. Settings → General → Local services → Local helper → *When to run* offers Automatic / Always running / Off; Off also disables learned parsing. Python is used only by development/training tools. See [native runtime migration and benchmarks](native-runtime-migration.md).
-- **Insights**: local stats on dictation, commands, success rates, LLM usage.
+- **Insights**: local stats on dictation, commands and success rates.
 - **History**: usage totals and spoken requests are kept in one SQLite file, `~/Library/Application Support/Jarvis/jarvis.sqlite`. Turn off **Settings → General → Local services → Save what Jarvis hears** to stop saving spoken requests there. No database server is needed.
 - **Connections**: Spotify (native macOS controls).
 - **rail + panes shell**: Setup, Assistant, Voice, Routines, Connections, Insights, System, About.
@@ -323,7 +323,7 @@ unknown or ambiguous names require choosing a location instead of guessing.
 Simple singular/plural names such as “PDF” and “PDFs” resolve to the same saved
 location when unambiguous. Spoken “Module one” can match “Module 1”.
 
-Search works without the learned model or Ollama, in either routing mode.
+Search works without the learned model, in either routing mode.
 Document content search sees only text that macOS indexes and permits access to;
 Spotlight exclusions, disconnected drives, unindexed content, and private
 Mail/Apple Notes stores can prevent matches. It does not crawl those databases
@@ -361,7 +361,7 @@ activation; a failed update preserves the working model. Managed releases live
 in `~/Library/Application Support/Jarvis/models/intent` and survive app updates.
 The local helper reloads an accepted release when it next handles an intent.
 Offline use keeps the installed or bundled model. This model is optional for
-dictation and native commands and is separate from Whisper and Ollama.
+dictation and native commands and is separate from Whisper.
 Existing app installations need one rebuild to gain these update controls;
 subsequent compatible intent releases can be installed from Setup.
 
@@ -418,7 +418,7 @@ excluded from training. Evaluate a candidate before activating or publishing it.
   execution pairs. New native search/selection labels must also match an
   authored correction; successful file opening alone is not proof of intent.
 - Reward: +0.5 valid JSON plan of known intents, +0.4 matches the recorded gold
-  plan, +0.1 arg-level exactness. `model_miss` → Qwen fallback cases are the
+  plan, +0.1 arg-level exactness. `model_miss` cases are the
   training signal for the next round.
 - Misses identify candidates for authored corrections. Failed execution is
   never automatically relabeled as a successful training example.
@@ -428,15 +428,9 @@ excluded from training. Evaluate a candidate before activating or publishing it.
   **266** authored native examples and their exact resolved fields. Model
   metadata records all 69 source shards and the training/evaluation provenance.
 
-The general-purpose planner behind it is local Ollama
-(`qwen2.5:1.5b-instruct`). Why instruct and not a base model? Every caller —
-the planner, the normalizer, the polish pass — asks the model to **obey**
-("convert this to that JSON", "clean this up, change nothing else"). A base
-model isn't tuned for instruction-following; it continues text in the style of
-its corpus (prose around the JSON, dropped fields), while an instruct model was
-post-trained on instruction→answer pairs and treats the prompt as a command.
-One 1.5B instruct model now serves the whole app, so only one model sits
-resident in memory instead of two.
+Jarvis has no general language model of its own. With assistant mode on, anything the
+rules do not cover goes to your assistant. With it off, the intent model tries, and
+Jarvis otherwise suggests turning assistant mode on.
 
 ---
 
@@ -466,8 +460,8 @@ What good looks like:
 | um so, basically, we should, you know, move the the standup to ten am | `So we should move the standup to 10am.` |
 | push the release friday, no wait monday | `Push the release Monday.` |
 | i, actually, like the slower version and the new theme is twenty five percent faster | `I like the slower version and the new theme is 25% faster.` |
-| also meet thursday no wait friday to review it | `Also meet Friday to review it.` — the correction is resolved by the polish pass |
-| first draft the email second book the room third send the invites | A numbered/bulleted list of the three items |
+| also meet thursday no wait friday to review it | `Also meet Friday to review it.` |
+| first draft the email second book the room third send the invites | A numbered list of the three items |
 
 (These exact examples are locked as unit tests — `TranscriptFormatterTests` —
 so the docs cannot drift from the behavior.)
@@ -476,18 +470,18 @@ Notes:
 - The card offers **Copy** (what lands), **Original** (raw text, settings-toggled), **Undo** after a paste, and **Close** — and it auto-closes after **10 s** in every path, so it can never linger on screen.
 - Dictation settings live in **Voice & speech → Dictation**: *Auto-paste at cursor* (default on) and *Copy original* (default on). The same pane shows the **last dictation pair** — original + polished — kept across app restarts; only the latest is ever stored.
 - Line 2 needs a small **pause after "Friday"** — that is the comma the
-  correction rules key on. Without it, the polish pass resolves it from context
-  instead (slightly slower, same result).
+  correction rules key on. Without it, only a day or month is replaced (line 4);
+  anything else stays as you said it.
+- A list needs three items numbered aloud (“first… second… third…”), or two with
+  “point one… point two…” or “bullet… bullet…”.
 - "like" is the formatter's hard case: it survives as a verb (`I like it.`) and
   as a noun, and is only dropped when comma-delimited ("so, like, go") — never
   when it carries meaning.
 - Short checks: `i like it` → `I like it.` · `um open chrome please` →
   `Open Chrome please.` (Chrome is a known proper noun) · `the the dog` →
   `The dog.`
-- The LLM pass is strictly guarded: if it drifts (rewrites rather than cleans,
-  answers instead of formatting), the deterministic rules output is used
-  instead and the rejection is logged to
-  `~/Library/Application Support/Jarvis/logs/dictation_polish.jsonl`.
+- The punctuation model can only add marks and capital letters. Jarvis checks every
+  word against what you said and otherwise keeps the rules text.
 
 For command types instead of dictation, press **⌘⇧A** and say things like
 "how many files are in my downloads folder", "open spotify and play a song",
@@ -519,7 +513,7 @@ one speech model are needed. You can skip it, quit midway, and open it again in
 - **Speech model** — Moonshine v2 Medium (English, 303 MB) or Fluid Speech Pro (25
   languages, 801 MB). A download can be paused and resumed, and is checked before use.
 - **AI assistant** — sign in through the program itself, then choose **Check again**.
-- **Extras** in Settings → Setup hold Ollama and Spotify.
+- **Extras** in Settings → Setup hold Spotify.
 
 ### 1) Prerequisites (macOS)
 
@@ -528,16 +522,10 @@ and the native speech dependencies all use a 26.0 deployment target.
 
 ```zsh
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-brew install cmake ffmpeg portaudio ollama rust
+brew install cmake ffmpeg portaudio rust
 ```
 
 ### 2) Local models
-
-```zsh
-ollama serve                         # if the desktop app or service is stopped
-# In a second terminal, once the server is ready
-ollama pull qwen2.5:1.5b-instruct
-```
 
 Live commands use Apple’s on-device `SpeechAnalyzer`/`DictationTranscriber`; macOS installs the selected language when listening starts. Voice & Speech → Recognition selects the live language and the shortcut engine. Shortcut speech defaults to Whisper (`large-v3-turbo`, via Rust `stt-core`). Setup can install Moonshine, SpeedASR, and Fluid Speech Pro as alternatives. Partial downloads survive restarts and are published only after size, header and SHA-256 verification against the [pinned upstream revision](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin).
 
@@ -606,8 +594,8 @@ xattr -dr com.apple.quarantine /Applications/Jarvis.app
 (Or: right-click the app → **Open** → **Open** again.)
 
 On their first launch, Jarvis opens on **Setup**, which handles the rest:
-microphone + Accessibility grants, the Whisper model download (~1.5 GB), Ollama
-(install / start / pull the model) and Spotify. Dictation works once the mic and
+microphone + Accessibility grants, the Whisper model download (~1.5 GB) and
+Spotify. Dictation works once the mic and
 selected speech model are ready.
 
 Their data (settings, history, logs, models) lives in **their**
@@ -622,7 +610,6 @@ bundle.** Replace the app and the friend's setup carries over:
 |:---|:---|:---|
 | Usage totals and history | `~/Library/Application Support/Jarvis/jarvis.sqlite` | Yes |
 | Whisper model | `~/Library/Application Support/Jarvis/models`, an existing AgentTalk model, or the folder picked in Setup | Yes |
-| Ollama + qwen model | `~/.ollama/models` | Yes |
 | Settings (toggles, backend mode, follow-up window, setup state) | `~/Library/Preferences/local.jarvis.macos.plist` | Yes (same bundle id) |
 | Microphone + Accessibility grants | macOS TCC, keyed to the signing identity | Yes — **sign every build with the same certificate**; an ad-hoc or different-cert build breaks the grants |
 | Downloaded intent model | `~/Library/Application Support/Jarvis/models/intent` | Yes; update independently in Setup |
@@ -713,8 +700,7 @@ it does not isolate the app from processes that can read files as the same user.
 
 ## 🔒 Security & privacy
 
-- Speech (Whisper), the intent router, and the planner LLM
-  all run **locally**. Spotify’s desktop app handles its own network connection.
+- Speech, punctuation and the intent router all run **locally**. Spotify’s desktop app handles its own network connection.
 - **SafetyGuard** screens every plan pre-execution and each action: sudo and
   destructive operations, protected paths (system dirs), and install commands
   are blocked or previewed, never run.

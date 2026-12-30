@@ -416,7 +416,6 @@ final class LiveCommandListener {
         phrase = nil
         finishing = false
         segments = SpeechSegments()
-        Task { await InferenceBudget.shared.setSpeechActive(false) }
     }
 
     private func receive(_ text: String, start: Double, end: Double, isFinal: Bool) {
@@ -434,7 +433,6 @@ final class LiveCommandListener {
             let trace = PipelineTrace(source: "live")
             trace.event("first_partial", fields: ["engine": "apple"])
             phrase = Phrase(startedAt: now, trace: trace, changedAt: now)
-            Task { await InferenceBudget.shared.setSpeechActive(true) }
         }
         guard phrase?.text != text else { return }
         phrase?.text = text
@@ -494,7 +492,6 @@ final class LiveCommandListener {
             self.deliveredThrough = max(self.deliveredThrough, settled.end)
             self.phrase = nil
             self.finishing = false
-            await InferenceBudget.shared.setSpeechActive(false)
             guard self.isRunning, self.session?.id == session.id else { return }
             phrase.trace.event("transcript_final", fields: ["characters": String(settled.text.count), "reason": reason], text: settled.text)
             if !settled.text.isEmpty { self.onFinal?(settled.text, phrase.trace) }

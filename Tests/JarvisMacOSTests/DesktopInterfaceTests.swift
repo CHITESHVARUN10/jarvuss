@@ -157,8 +157,8 @@ final class DesktopInterfaceTests: XCTestCase {
                 titles.push(document.getElementById('sheetTitle').textContent + (document.querySelector('.setup-state b').textContent ? '' : ' (empty)'));
                 document.querySelector('#sheet [data-close]').click();
             }
-            document.querySelector('#setupList [data-setup="ollama"]').click();
-            const details = {...state.setup.details, busy: 'ollama', progress: 'Working on it'};
+            document.querySelector('#setupList [data-setup="helper"]').click();
+            const details = {...state.setup.details, busy: 'helper', progress: 'Working on it'};
             window.jarvisUI.state({...state, setup: {...state.setup, details}});
             const busy = {note: document.querySelector('.setup-note').textContent.trim(),
                 leftover: document.querySelectorAll('[data-action="setupDetails"], [data-action="settingsDetails"]').length};
@@ -169,8 +169,7 @@ final class DesktopInterfaceTests: XCTestCase {
             busy.history = !!document.querySelector('#subContent [data-toggle="eventLog"], #subContent [data-switch="eventLog"], #subContent [data-pref="eventLog"]');
             return {titles, ...busy};
             """, arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
-        XCTAssertEqual(result?["titles"] as? [String], ["Microphone", "Accessibility", "Intent command model", "Ollama and AI model",
-                                                       "Local helper", "Spotify"])
+        XCTAssertEqual(result?["titles"] as? [String], ["Microphone", "Accessibility", "Intent command model", "Local helper", "Spotify"])
         XCTAssertEqual(result?["note"] as? String, "Working on it")
         XCTAssertEqual(result?["services"] as? [String], ["Local services", "History", "Spotify"])
         XCTAssertEqual(result?["history"] as? Bool, true)

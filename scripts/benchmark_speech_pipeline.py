@@ -13,7 +13,7 @@ import threading
 import time
 import wave
 
-from benchmark_release_comparison import lib, usage
+from process_usage import lib, usage
 
 lib.proc_listchildpids.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
 

@@ -1,8 +1,7 @@
 """Learned intent parser — fine-tuned t5-small (int8 ONNX) exposed as /parse_intent.
 
 The Swift app calls this before the regex FastPathRouter. On any failure the
-app logs the request and falls back to the existing rule router + Ollama
-pipeline, so this endpoint must never throw for "unparseable" input — it
+app logs the request and falls back to the existing rule router, so this endpoint must never throw for "unparseable" input — it
 returns parse_ok=false and the client decides.
 
 Inference is plain onnxruntime + sentencepiece (no optimum / transformers /

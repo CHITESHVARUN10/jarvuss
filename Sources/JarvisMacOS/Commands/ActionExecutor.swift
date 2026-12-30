@@ -36,7 +36,6 @@ final class ActionExecutor {
 
     private let appController    = AppController()
     private let fileManager      = JarvisFileManager()
-    private let ollamaClient: LLMGenerating
     private let actionRunner: ((PlannedAction) async -> ActionResult)?
     private let volumeController: VolumeController
     private let fileSearchController: FileSearchController?
@@ -49,11 +48,9 @@ final class ActionExecutor {
         }
     }
 
-    init(ollamaClient: LLMGenerating = OllamaClient(),
-         volumeController: VolumeController = .shared,
+    init(volumeController: VolumeController = .shared,
          fileSearchController: FileSearchController? = nil,
          actionRunner: ((PlannedAction) async -> ActionResult)? = nil) {
-        self.ollamaClient = ollamaClient
         self.volumeController = volumeController
         self.fileSearchController = fileSearchController
         self.actionRunner = actionRunner
@@ -238,20 +235,8 @@ final class ActionExecutor {
                 let result = await LiveAgent.shared.run(query)
                 return ActionResult(action: action, success: result.success, message: result.message, verification: result.verification, assistantActed: result.assistantActed)
             }
-            let response: String
-            if let client = ollamaClient as? OllamaClient {
-                response = await client.generateConversation(prompt: query)
-            } else {
-                response = await ollamaClient.generate(prompt: query)
-            }
-            guard !OllamaClient.isFailure(response) else {
-                // The transport diagnostic stays in the log; the card gets a
-                // sentence a person can act on (and never speaks reqwest text).
-                NSLog("[AI] Local model unavailable — %@", response)
-                return ActionResult(action: action, success: false,
-                                    message: OllamaClient.userMessage(for: response))
-            }
-            return ActionResult(action: action, success: true, message: response, verification: .verified)
+            return ActionResult(action: action, success: false,
+                                message: "I can’t do that on my own. Turn on assistant mode and ask again.")
 
         case .installPreview(let pkg, let source):
             return ActionResult(action: action, success: false,

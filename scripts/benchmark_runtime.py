@@ -9,7 +9,7 @@ synthetic TTS audio or the existing synthetic voice fixtures.
 
 Examples:
   scripts/benchmark_runtime.py --label baseline --output logs/bench-baseline.json
-  scripts/benchmark_runtime.py --label post --output logs/bench-post.json --whisper --ollama
+  scripts/benchmark_runtime.py --label post --output logs/bench-post.json --whisper
 """
 from __future__ import annotations
 
@@ -25,7 +25,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 import wave
 from pathlib import Path
 
@@ -327,89 +326,6 @@ def measure_whisper() -> dict:
     return result
 
 
-def ollama_loaded_models() -> list[str]:
-    try:
-        lines = subprocess.check_output(["ollama", "ps"], text=True).splitlines()
-    except subprocess.CalledProcessError:
-        return []
-    names = []
-    for line in lines[1:]:
-        fields = line.split()
-        if fields:
-            names.append(fields[0])
-    return names
-
-
-def ollama_processes() -> list[dict]:
-    result = []
-    try:
-        lines = subprocess.check_output(["ps", "-axo", "pid=,rss=,command="], text=True).splitlines()
-    except subprocess.CalledProcessError:
-        return result
-    for line in lines:
-        parts = line.strip().split(None, 2)
-        if len(parts) != 3:
-            continue
-        pid, rss, command = int(parts[0]), int(parts[1]) * 1024, parts[2]
-        if "llama-server" in command or "ollama serve" in command:
-            result.append({"pid": pid, "rss_bytes": rss, "command": command[:260]})
-    return result
-
-
-def ollama_generate(model: str, warmup: int, rounds: int) -> dict:
-    for loaded in ollama_loaded_models():
-        subprocess.run(["ollama", "stop", loaded], capture_output=True)
-    time.sleep(0.5)
-
-    def call():
-        payload = json.dumps({
-            "model": model,
-            "prompt": "Reply with exactly: ok",
-            "stream": False,
-            "keep_alive": "2m",
-            "options": {"num_predict": 8},
-        }).encode()
-        request = urllib.request.Request(
-            "http://127.0.0.1:11434/api/generate", data=payload,
-            headers={"Content-Type": "application/json"})
-        start = time.perf_counter()
-        with urllib.request.urlopen(request, timeout=180) as response:
-            body = json.load(response)
-        return (time.perf_counter() - start) * 1000, body
-
-    subprocess.run(["ollama", "stop", model], capture_output=True)
-    cold_ms, cold_body = call()
-    for _ in range(warmup):
-        call()
-    warm = []
-    for _ in range(rounds):
-        elapsed, _ = call()
-        warm.append(elapsed)
-    time.sleep(0.5)
-    runners = ollama_processes()
-    model_bytes = None
-    try:
-        for line in subprocess.check_output(["ollama", "list"], text=True).splitlines()[1:]:
-            fields = line.split()
-            if fields and fields[0] == model:
-                match = re.search(r"([\d.]+)\s*(KB|MB|GB|TB)", line)
-                if match:
-                    model_bytes = int(float(match.group(1)) *
-                                      {"KB": 1024, "MB": 1024 ** 2, "GB": 1024 ** 3,
-                                       "TB": 1024 ** 4}[match.group(2)])
-    except subprocess.CalledProcessError:
-        pass
-    return {
-        "model": model,
-        "model_bytes": model_bytes,
-        "cold_ms": round(cold_ms, 1),
-        "warm_median_ms": round(median(warm), 1) if warm else None,
-        "warm_samples_ms": [round(value, 1) for value in warm],
-        "cold_response": cold_body.get("response"),
-        "processes": runners,
-    }
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, default=APP)
@@ -419,8 +335,6 @@ def main() -> int:
     parser.add_argument("--launch-mode", choices=["direct", "open"], default="direct")
     parser.add_argument("--intent-cache", choices=["off", "on"], default="off")
     parser.add_argument("--whisper", action="store_true")
-    parser.add_argument("--ollama", action="store_true")
-    parser.add_argument("--ollama-models", default="qwen2.5:1.5b-instruct")
     parser.add_argument("--keep-data", action="store_true")
     args = parser.parse_args()
 
@@ -472,10 +386,6 @@ def main() -> int:
 
     if args.whisper:
         report["whisper"] = measure_whisper()
-    if args.ollama:
-        report["ollama"] = []
-        for model in [value.strip() for value in args.ollama_models.split(",") if value.strip()]:
-            report["ollama"].append(ollama_generate(model, warmup=2, rounds=5))
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n")

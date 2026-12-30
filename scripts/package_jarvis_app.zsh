@@ -107,6 +107,11 @@ if (( ${#SPEECH_MODELS} )); then
     fi
   done
 fi
+# The app cannot write into its signed bundle, so make the faster encoder graph here.
+for speech_model in "$APP_RESOURCES/speech-models/fluid/"*(/N); do
+  "$APP_CONTENTS/Frameworks/JarvisSpeech/JarvisOfflineSpeech" fluid "$speech_model" prepare \
+    || echo "[Package][WARN] Fluid Speech Pro will use its slower original graph"
+done
 mkdir -p "$APP_RESOURCES/native"
 # Older builds staged a speaker model under voice/. Leave it out and drop it from the bundle.
 rsync -a --delete --delete-excluded --exclude=/voice/ "$ROOT_DIR/.build/native-runtime/" "$APP_RESOURCES/native/"
@@ -145,6 +150,7 @@ cp "$ROOT_DIR/scripts/command-test-runner.html" "$APP_RESOURCES/command-test-run
 # Keep release symbols in the build products and dSYM, outside the shipped app.
 xcrun strip -x "$APP_MACOS/Jarvis" "$APP_MACOS/JarvisBackend"
 xcrun strip -x "$APP_CONTENTS/Frameworks/JarvisSpeech/"*.dylib "$APP_CONTENTS/Frameworks/JarvisSpeech/"Jarvis*
+xcrun strip -x "$APP_RESOURCES/native/"*.dylib
 
 # Re-sign AFTER all bundle contents are in place. macOS kills an app
 # whose bundle signature no longer matches its executable ("Killed: 9" at

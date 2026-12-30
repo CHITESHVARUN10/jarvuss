@@ -60,7 +60,7 @@ was sent; CLI acceptance alone does not prove workspace loading completed.
 
 Untitled editor creation checks the window title. The integrated-terminal action
 acknowledges the native menu click; terminal-shell readiness needs a manual check.
-These operations do not depend on Ollama, the Spotify helper, or a trained intent
+These operations do not depend on the Spotify helper or a trained intent
 model. Process calls have deadlines and accept cancellation; an already accepted
 native action cannot be undone by cancellation.
 

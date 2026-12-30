@@ -6,7 +6,7 @@
 import argparse, json, subprocess, time
 from pathlib import Path
 
-from benchmark_release_comparison import usage
+from process_usage import usage
 from benchmark_speech_pipeline import process_tree
 
 

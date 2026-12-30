@@ -241,8 +241,6 @@ pub fn parse_media_command(raw: String) -> Option<A> {
 pub fn rule_command(raw: String) -> Option<Vec<A>> { crate::planner::rule_based_plan(&raw, &raw.to_lowercase()) }
 #[uniffi::export]
 pub fn clean_command(raw: String) -> String { crate::planner::strip_wake_word(&crate::planner::strip_trailing_noise(&raw)) }
-#[uniffi::export]
-pub fn parse_tool_actions(raw: String) -> Option<Vec<A>> { crate::ollama::parse_tool_array(&raw) }
 
 #[cfg(test)]
 mod shared_policy_tests {

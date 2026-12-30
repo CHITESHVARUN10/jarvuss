@@ -10,20 +10,13 @@ private final class CountingIntentRouter: IntentRouting {
     }
 }
 
-private struct NoModel: LLMGenerating {
-    func generate(prompt: String) async -> String {
-        XCTFail("Unexpected model generation for a deterministic command")
-        return ""
-    }
-}
-
 final class PlannerRoutingTests: XCTestCase {
     override func setUp() { TestSupport.pinRustPipelineOff() }
     override func tearDown() { TestSupport.unpinRustPipeline() }
 
     func testSimpleCommandsSkipLearnedInference() async {
         let router = CountingIntentRouter()
-        let planner = ActionPlanner(ollamaClient: NoModel(), intentModelRouter: router, intentLog: IntentRouterLog(enabled: false))
+        let planner = ActionPlanner(intentModelRouter: router, intentLog: IntentRouterLog(enabled: false))
         let fixtures: [(String, [PlannedAction])] = [
             ("open spotify", [.openApp("Spotify")]),
             ("pause", [.mediaControl(.pause)]),
@@ -39,7 +32,7 @@ final class PlannerRoutingTests: XCTestCase {
 
     func testMisheardNamesRouteWithoutModel() async {
         let router = CountingIntentRouter()
-        let planner = ActionPlanner(ollamaClient: NoModel(), intentModelRouter: router, intentLog: IntentRouterLog(enabled: false))
+        let planner = ActionPlanner(intentModelRouter: router, intentLog: IntentRouterLog(enabled: false))
         let site = await planner.plan(from: "open chant GPT in breif")
         XCTAssertEqual(site, [.openURLInBrowser(url: "https://chatgpt.com", browser: "Brave Browser")])
         let tabs = await planner.plan(from: "open a new tab in brief")
@@ -50,7 +43,7 @@ final class PlannerRoutingTests: XCTestCase {
     func testCompoundCommandStillUsesLearnedRouterAndKeepsAllSteps() async {
         let router = CountingIntentRouter()
         router.answer = [.openApp("Spotify"), .openApp("Safari")]
-        let planner = ActionPlanner(ollamaClient: NoModel(), intentModelRouter: router, intentLog: IntentRouterLog(enabled: false))
+        let planner = ActionPlanner(intentModelRouter: router, intentLog: IntentRouterLog(enabled: false))
         let plan = await planner.plan(from: "open spotify and open safari")
         XCTAssertEqual(plan, router.answer)
         XCTAssertEqual(router.calls, 1)
@@ -58,7 +51,7 @@ final class PlannerRoutingTests: XCTestCase {
 
     func testCancelledPlanDoesNotStartInference() async {
         let router = CountingIntentRouter()
-        let planner = ActionPlanner(ollamaClient: NoModel(), intentModelRouter: router, intentLog: IntentRouterLog(enabled: false))
+        let planner = ActionPlanner(intentModelRouter: router, intentLog: IntentRouterLog(enabled: false))
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
             return await planner.plan(from: "open spotify and open safari")

@@ -144,7 +144,7 @@ final class LocalSearchParsingTests: XCTestCase {
         defer { if let original { setenv("JARVIS_RUST_PIPELINE", original, 1) } else { unsetenv("JARVIS_RUST_PIPELINE") } }
         for flag in ["0", "1"] {
             setenv("JARVIS_RUST_PIPELINE", flag, 1)
-            let planner = ActionPlanner(ollamaClient: SearchNoLLM(), intentModelRouter: SearchNoIntent(), intentLog: IntentRouterLog(enabled: false))
+            let planner = ActionPlanner(intentModelRouter: SearchNoIntent(), intentLog: IntentRouterLog(enabled: false))
             for text in ["open Bluetooth settings", "find PDFs from last week in downloads or documents", "open PDFs in Downloads", "preview the second one", "2"] {
                 XCTAssertNotNil(CommandValidator.validate(text), text)
                 let plan = await planner.plan(from: text)
@@ -154,9 +154,6 @@ final class LocalSearchParsingTests: XCTestCase {
     }
 }
 
-private struct SearchNoLLM: LLMGenerating {
-    func generate(prompt: String) async -> String { XCTFail("Native search must not wake the LLM"); return "" }
-}
 private struct SearchNoIntent: IntentRouting {
     func route(_ text: String, requestID: UUID) async -> [PlannedAction]? { XCTFail("Native search must not wait for the learned model"); return nil }
 }

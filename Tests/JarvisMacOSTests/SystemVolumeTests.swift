@@ -17,7 +17,7 @@ final class SystemVolumeTests: XCTestCase {
                     XCTAssertEqual(IntentActionMapper.map(intents, sourceText: text), expected, text)
                     for mode in ["0", "1"] {
                         setenv("JARVIS_RUST_PIPELINE", mode, 1)
-                        let planner = ActionPlanner(ollamaClient: NoVolumeLLM(), intentModelRouter: NoVolumeModel(), intentLog: IntentRouterLog(enabled: false))
+                        let planner = ActionPlanner(intentModelRouter: NoVolumeModel(), intentLog: IntentRouterLog(enabled: false))
                         let actual = await planner.plan(from: text)
                         XCTAssertEqual(actual, expected, text)
                         XCTAssertNotNil(CommandValidator.validate(text), text)
@@ -154,7 +154,7 @@ final class SystemVolumeTests: XCTestCase {
         defer { if let original { setenv("JARVIS_RUST_PIPELINE", original, 1) } else { unsetenv("JARVIS_RUST_PIPELINE") } }
         for mode in ["0", "1"] {
             setenv("JARVIS_RUST_PIPELINE", mode, 1)
-            let planner = ActionPlanner(ollamaClient: NoVolumeLLM(), intentModelRouter: NoVolumeModel(), intentLog: IntentRouterLog(enabled: false))
+            let planner = ActionPlanner(intentModelRouter: NoVolumeModel(), intentLog: IntentRouterLog(enabled: false))
             for text in ["increase the volume by twenty five percent", "volume up by 35", "mute system audio",
                          "set volume to forty two percent", "what is the current volume level"] {
                 let plan = await planner.plan(from: text)
@@ -450,9 +450,6 @@ private final class FakeSystemAudio: SystemAudioAccess {
     }
 }
 
-private struct NoVolumeLLM: LLMGenerating {
-    func generate(prompt: String) async -> String { XCTFail("Volume must route locally"); return "" }
-}
 private struct NoVolumeModel: IntentRouting {
     func route(_ text: String, requestID: UUID) async -> [PlannedAction]? { XCTFail("Volume must not wait for inference"); return nil }
 }

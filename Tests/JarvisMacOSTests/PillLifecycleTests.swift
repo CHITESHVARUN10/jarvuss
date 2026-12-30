@@ -79,7 +79,7 @@ final class PillLifecycleTests: XCTestCase {
         controller.aiFormattingEnabled = true
         controller.toggleDictation()
         controller.toggleDictation()
-        let raw = "meet Tuesday no wait Wednesday"
+        let raw = "please move the planning meeting to next week and tell everyone on the team that we still need the test results before the build goes out to them"
         controller.receiveDictationTranscript(raw, speechSeconds: 2)
         XCTAssertTrue(controller.formattingInProgress)
         controller.dismissTranscript()

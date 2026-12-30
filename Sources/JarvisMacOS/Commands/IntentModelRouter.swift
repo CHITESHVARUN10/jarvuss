@@ -7,7 +7,7 @@ import Foundation
 /// `model_hit`. On ANY failure — disabled, backend down, timeout, invalid
 /// JSON, unknown intent, or low confidence — it logs a `model_miss` with the
 /// reason and returns nil so the caller falls through to the existing
-/// FastPathRouter → rules → Ollama pipeline (the Qwen fallback).
+/// FastPathRouter → rules pipeline.
 final class IntentModelRouter {
 
     /// Minimum mean token-probability for a model answer to be trusted.

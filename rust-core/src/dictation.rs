@@ -1,34 +1,10 @@
-//! Deterministic dictation formatting and polish guard policy.
-//!
-//! Mirrors the Swift `TranscriptFormatter` rules pass and the
-//! `DictationPolisher` sanitizer. The model call, prompt, timeout budget and
-//! diagnostics delivery remain in Swift; this module owns only pure text
-//! decisions.
+//! Deterministic dictation formatting: the `TranscriptFormatter` rules, spoken
+//! lists, and applying the punctuation model's marks to the original words.
 
 use crate::text_policy::*;
-use crate::transcript::{collapse_repeated_phrases, repeated_phrase_loop};
+use crate::transcript::{collapse_repeated_phrases};
 use regex::escape;
 use unicode_normalization::UnicodeNormalization;
-
-/// Formatting may change punctuation/case, not the dictated words or their
-/// order. Length alone cannot detect a similarly sized invented sentence.
-#[uniffi::export]
-pub fn polish_preserves_content(reference: String, candidate: String, directive: Option<String>) -> bool {
-    fn tokens(text: &str) -> Vec<String> {
-        let normalized: String = text.to_lowercase().nfc().collect();
-        rx(r"[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*")
-            .find_iter(&normalized).flatten().map(|m| m.as_str().replace('’', "'")).collect()
-    }
-    let mut expected = reference;
-    // Explicit spoken punctuation is the sole word-to-symbol transformation.
-    expected = replace(r"(?i)\b(?:question mark|exclamation point|full stop|semicolon|comma|period|colon)\b", &expected, " ");
-    let mut actual = candidate;
-    if directive.is_some() {
-        expected = replace(r"(?i)\b(?:first(?:ly)?|second(?:ly)?|third(?:ly)?|finally|lastly)(?:\s+point(?:\s+is)?)?\b|\bpoint\s+(?:one|two|three|\d+)(?:\s+is)?\b", &expected, " ");
-        actual = replace(r"(?m)^\s*\d+\.\s+", &actual, "");
-    }
-    tokens(&expected) == tokens(&actual)
-}
 
 /// Apply only casing and punctuation changes to the original dictated words.
 #[uniffi::export]
@@ -73,15 +49,8 @@ pub struct FormattedTranscript {
     pub filler_removals: i32,
     pub correction_resolves: i32,
     pub unbounded_corrections: i32,
-    pub has_enumeration: bool,
     pub input_words: i32,
     pub output_words: i32,
-}
-
-#[derive(Clone, Debug, uniffi::Record)]
-pub struct SanitizeResult {
-    pub text: Option<String>,
-    pub reasons: Vec<String>,
 }
 
 fn trimmed(text: &str) -> &str {
@@ -166,12 +135,27 @@ fn retraction_match_at(tokens: &[String], index: usize) -> Option<usize> {
     None
 }
 
+/// Days and months only: other words cannot be swapped without guessing.
+fn calendar_kind(token: &str) -> Option<u8> {
+    match cleaned_word(token).as_str() {
+        "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday" | "today" | "tomorrow" | "tonight" => Some(0),
+        "january" | "february" | "march" | "april" | "may" | "june" | "july" | "august" | "september" | "october" | "november" | "december" => Some(1),
+        _ => None,
+    }
+}
+
 fn apply_one_self_correction(text: &str) -> Option<CorrectionPass> {
     let tokens = words(text);
     for index in 0..tokens.len() {
         let Some(marker_length) = retraction_match_at(&tokens, index) else {
             continue;
         };
+        // "Meet Thursday no wait Friday" replaces only the day.
+        let after = index + marker_length;
+        let kind = index.checked_sub(1).and_then(|before| calendar_kind(&tokens[before]));
+        if kind.is_some() && tokens.get(after).and_then(|token| calendar_kind(token)) == kind {
+            return Some(CorrectionPass::Resolved([&tokens[..index - 1], &tokens[after..]].concat().join(" ")));
+        }
         let mut comma_index = None;
         for j in (0..index).rev() {
             if tokens[j].ends_with(',') {
@@ -518,12 +502,6 @@ fn ensure_terminal_punctuation(text: &str) -> String {
     }
 }
 
-fn contains_enumeration(text: &str) -> bool {
-    let pattern =
-        r"(?i)\b(first(?:ly)?|second(?:ly)?|third(?:ly)?|numbered|bullet(?: point)?s?|list|finally|lastly)\b";
-    rx(pattern).find_iter(text).count() >= 2
-}
-
 #[uniffi::export]
 pub fn format_transcript(raw: String) -> FormattedTranscript {
     let input_words = word_count(&raw);
@@ -538,281 +516,80 @@ pub fn format_transcript(raw: String) -> FormattedTranscript {
     text = normalize_numbers(&text);
     text = capitalize(&text);
     text = ensure_terminal_punctuation(&text);
-    let has_enumeration = contains_enumeration(&text);
     let output_words = word_count(&text);
     FormattedTranscript {
         text,
         filler_removals: fillers + duplicates,
         correction_resolves: resolved,
         unbounded_corrections: pending,
-        has_enumeration,
         input_words,
         output_words,
     }
 }
 
+/// Typesets a list whose items were numbered aloud: "first milk second eggs third
+/// bread", "point one … point two" or a repeated "bullet". Only the spoken markers
+/// and joining words go. Returns None when the speech is not clearly a list.
 #[uniffi::export]
-pub fn transcript_should_use_llm(
-    has_enumeration: bool,
-    unbounded_corrections: i32,
-    output_words: i32,
-    filler_removals: i32,
-    correction_resolves: i32,
-    has_directive: bool,
-) -> bool {
-    has_directive
-        || has_enumeration
-        || unbounded_corrections > 0
-        || output_words > 25
-        || (filler_removals >= 2 && correction_resolves > 0)
-}
-
-#[uniffi::export]
-pub fn transcript_list_directive(raw: String) -> Option<String> {
-    let lower = raw.to_lowercase();
-    if lower.contains("bullet") {
-        return Some("bullets".into());
-    }
-    if lower.contains("numbered list") || lower.contains("number the list") {
-        return Some("numbered".into());
-    }
-    if lower.contains("paragraph") {
-        return None;
-    }
-    let markers = [
-        "first", "firstly", "second", "secondly", "third", "thirdly", "finally", "lastly",
-    ];
-    let distinct = markers
-        .iter()
-        .filter(|marker| has(&format!(r"\b{}\b", escape(marker)), &lower))
-        .count();
-    if distinct >= 2 {
-        return Some("numbered".into());
-    }
-    if (lower.contains("point one") && lower.contains("point two"))
-        || (lower.contains("point 1") && lower.contains("point 2"))
-    {
-        return Some("numbered".into());
-    }
-    None
-}
-
-#[uniffi::export]
-pub fn recapitalize(text: String) -> String {
-    ensure_terminal_punctuation(&capitalize(&text))
-}
-
-#[uniffi::export]
-pub fn allowed_drift(text: String, unbounded_corrections: i32, directive: Option<String>) -> f64 {
-    if unbounded_corrections > 0 || directive.is_some() {
-        return 0.35;
-    }
-    let lower = text.to_lowercase();
-    let cues = [
-        "comma",
-        "period",
-        "full stop",
-        "question mark",
-        "colon",
-        "semicolon",
-        "exclamation point",
-        "no wait",
-        "wait no",
-        "sorry",
-        "scratch that",
-        "or rather",
-    ];
-    if cues.iter().any(|cue| lower.contains(cue)) {
-        0.35
-    } else {
-        0.18
-    }
-}
-
-fn last_cleaned_block(text: &str) -> Option<String> {
-    let pattern = r"(?s)<cleaned>(.*?)</cleaned>";
-    let mut latest = None;
-    for captures in rx(pattern).captures_iter(text).flatten() {
-        if let Some(body) = captures.get(1) {
-            latest = Some(body.as_str().to_string());
+pub fn format_spoken_list(text: String) -> Option<String> {
+    const ORDER: [&str; 10] = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+    const COUNT: [&str; 10] = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+    if has(r"(?i)\bparagraph", &text) { return None; }
+    // "The first time" and "one second" are not markers.
+    let not_after = r"(?i)\b(?:the|an?|my|your|our|his|her|their|its|this|that|some|any|every|each|one|at|for|from|in|on|to|of|very|bullet)\s+$";
+    let markers = |pattern: &str, minimum: usize, number: &dyn Fn(&str, usize) -> Option<usize>| -> Option<Vec<(usize, usize)>> {
+        let mut found = Vec::new();
+        for captures in rx(pattern).captures_iter(&text).flatten() {
+            let whole = captures.get(0)?;
+            if has(not_after, &text[..whole.start()]) { continue; }
+            if number(&captures.get(1)?.as_str().to_lowercase(), found.len())? != found.len() { return None; }
+            found.push((whole.start(), whole.end()));
         }
-    }
-    latest
-}
+        (found.len() >= minimum).then_some(found)
+    };
+    let last_word = |word: &str, at: usize| matches!(word, "finally" | "lastly").then_some(at);
+    let numbered = markers(r"(?i)\bpoint (one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b(?! of\b)(?:\s+is\b)?[,:.]?", 2,
+        &|word, _| COUNT.iter().position(|n| *n == word).or_else(|| word.parse::<usize>().ok()?.checked_sub(1)))
+        .or_else(|| markers(r"(?i)\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|finally|lastly)(?:ly)?\b(?! (?:of|time|half|class|person|name|floor|place)\b)(?:\s+(?:point|item))?(?:\s+is\b)?[,:.]?", 3,
+            &|word, at| ORDER.iter().position(|n| *n == word).or_else(|| last_word(word, at))));
+    let bullets = numbered.is_none();
+    let found = numbered.or_else(|| markers(r"(?i)\b(bullet)(?: point)?\b[,:.]?", 2, &|_, at| Some(at)))?;
 
-fn strip_malformed_closer(mut body: String) -> String {
-    let patterns = [
-        r"(?m)\s*</?\s*cleaned\s*/?>\s*$",
-        r"(?m)\s*<\s*/\s*>\s*$",
-        r"(?m)\s*/\s*>\s*$",
-        r"(?m)\s*<\s*$",
-    ];
-    for pattern in patterns {
-        if rx(pattern).is_match(&body).unwrap_or(false) {
-            body = replace(pattern, &body, "");
-            break;
+    let joined = |part: &str| {
+        let part = part.trim_matches(|c: char| is_space(c) || ",;:-–—".contains(c));
+        replace(r"(?i)[,;]?\s+(?:and|then|and then)$", part, "").trim_end_matches(|c: char| is_space(c) || ",;".contains(c)).to_string()
+    };
+    let sentence = |part: &str| rx(r"[.!?]\s").find(part).ok().flatten().map(|m| m.start() + 1);
+    let mut items: Vec<String> = found.iter().enumerate()
+        .map(|(at, (_, end))| joined(&text[*end..found.get(at + 1).map_or(text.len(), |next| next.0)])).collect();
+    // One sentence for each item means that what follows the last one is not part of it.
+    let last = items.len() - 1;
+    let after = if items[..last].iter().all(|item| sentence(item).is_none()) { sentence(&items[last]) } else { None };
+    let rest = after.map(|at| items[last].split_off(at).trim().to_string());
+
+    let mut lines = Vec::new();
+    let intro = joined(&text[..found[0].0]);
+    if !intro.is_empty() {
+        lines.push(if intro.ends_with(['.', '!', '?']) { intro } else { intro + ":" });
+    }
+    for (at, item) in items.iter().enumerate() {
+        let item = if sentence(item).is_none() { item.trim_end_matches('.') } else { item };
+        if !item.chars().any(char::is_alphanumeric) { return None; }
+        let word = item.split_whitespace().next()?;
+        let mut item = item.to_string();
+        if word.trim_end_matches(',').chars().all(char::is_alphabetic) && !word.chars().any(char::is_uppercase) {
+            let first = item.remove(0);
+            item.insert_str(0, &first.to_uppercase().to_string());
         }
+        lines.push(if bullets { format!("- {item}") } else { format!("{}. {item}", at + 1) });
     }
-    body
-}
-
-#[uniffi::export]
-pub fn sanitize_polished(raw: String, reference: String, max_drift: f64) -> SanitizeResult {
-    let mut text = trimmed(&raw).to_string();
-    let mut reasons: Vec<String> = Vec::new();
-    if text.is_empty() {
-        return SanitizeResult {
-            text: None,
-            reasons: vec!["empty".into()],
-        };
-    }
-    if let Some(body) = last_cleaned_block(&text) {
-        text = trimmed(&body).to_string();
-    } else if let Some(open) = text.find("<cleaned>") {
-        let body = text[open + "<cleaned>".len()..].to_string();
-        text = strip_malformed_closer(trimmed(&body).to_string());
-        reasons.push("cleaned-malformed".into());
-    }
-    text = trimmed(&text).to_string();
-    if text.is_empty() {
-        return SanitizeResult {
-            text: None,
-            reasons: vec!["empty".into()],
-        };
-    }
-
-    let before_turn = text.clone();
-    if let Some(found) = rx(r"(?i)^A:\s*").find(&text).ok().flatten() {
-        text = text[found.end()..].to_string();
-    }
-    if let Some(found) = rx(r"(?i)^List:\s*(numbered|bullets)\s*\n")
-        .find(&text)
-        .ok()
-        .flatten()
-    {
-        text = text[found.end()..].to_string();
-    }
-    if let Some(found) = rx(r"(?i)\nU:\s").find(&text).ok().flatten() {
-        text.truncate(found.start());
-    }
-    text = trimmed(&text).to_string();
-    if text != before_turn {
-        reasons.push("turn-stripped".into());
-    }
-    if text.is_empty() {
-        return SanitizeResult {
-            text: None,
-            reasons: vec!["empty".into()],
-        };
-    }
-
-    let think = r"(?s)<think>.*?(?:</think>|$)";
-    if has(think, &text) {
-        text = replace(think, &text, "");
-        text = trimmed(&text).to_string();
-        if text.is_empty() {
-            return SanitizeResult {
-                text: None,
-                reasons: vec!["think-only".into()],
-            };
-        }
-        reasons.push("think-stripped".into());
-    }
-
-    if text.starts_with("```") {
-        let open = replace(r"(?m)^```\w*\s*", &text, "");
-        let stripped = replace(r"(?m)\s*```\s*$", &open, "");
-        text = trimmed(&stripped).to_string();
-        if text.is_empty() {
-            return SanitizeResult {
-                text: None,
-                reasons: vec!["fence-only".into()],
-            };
-        }
-        reasons.push("fence-stripped".into());
-    }
-
-    if let (Some(first), Some(last)) = (text.chars().next(), text.chars().last()) {
-        let quote = "\"'“‘".contains(first);
-        if quote && first == last && len(&text) > 4 {
-            let inner: String = text.chars().skip(1).take(text.chars().count() - 2).collect();
-            if !inner.contains(first) {
-                text = trimmed(&inner).to_string();
-                reasons.push("quote-unwrap".into());
-            }
-        }
-    }
-
-    let prefixes = [
-        "i'm sorry",
-        "i am sorry",
-        "sorry,",
-        "here is",
-        "here's",
-        "as an ai",
-        "sure,",
-        "certainly",
-        "cleaned text",
-        "cleaned:",
-        "note:",
-        "ollama",
-    ];
-    let lowered = text.to_lowercase();
-    if let Some(prefix) = prefixes.iter().find(|prefix| lowered.starts_with(**prefix)) {
-        reasons.push(format!("meta:{prefix}"));
-        return SanitizeResult {
-            text: None,
-            reasons,
-        };
-    }
-
-    if repeated_phrase_loop(text.clone()) {
-        reasons.push("repetition-loop".into());
-        return SanitizeResult {
-            text: None,
-            reasons,
-        };
-    }
-
-    let reference_length = len(&reference).max(1);
-    let actual = len(&text);
-    let drift = actual.abs_diff(reference_length) as f64 / reference_length as f64;
-    if drift > max_drift {
-        reasons.push(format!("length-drift {drift:.2}"));
-        return SanitizeResult {
-            text: None,
-            reasons,
-        };
-    }
-
-    SanitizeResult {
-        text: if text.is_empty() { None } else { Some(text) },
-        reasons,
-    }
+    lines.extend(rest);
+    Some(lines.join("\n"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn polish_cannot_rewrite_or_invent_content() {
-        let reference = "I hope you can read the last handoff document provided. It gives an overview of the changes and what is fixed or needs work.";
-        let rewritten = "I hope you can read the latest handoff document provided. It will give you a full overview of the changes. I'm eager for your feedback and assistance in correcting any issues found.";
-        assert!(!polish_preserves_content(reference.into(), rewritten.into(), None));
-        assert!(!polish_preserves_content("Do not delete my files".into(), "Do delete my files.".into(), None));
-        assert!(!polish_preserves_content("Meet at five".into(), "Meet at nine.".into(), None));
-        assert!(!polish_preserves_content("open brave then chrome".into(), "Open Chrome, then Brave.".into(), None));
-    }
-
-    #[test]
-    fn polish_can_format_words_without_changing_them() {
-        assert!(polish_preserves_content("hello john how are you".into(), "Hello John, how are you?".into(), None));
-        assert!(polish_preserves_content("hi john comma call me period".into(), "Hi John, call me.".into(), None));
-        assert!(polish_preserves_content("things to buy first milk second eggs third bread".into(), "Things to buy:\n1. Milk\n2. Eggs\n3. Bread".into(), Some("numbered".into())));
-        assert!(!polish_preserves_content("things to buy first milk second eggs".into(), "Things to buy:\n1. Milk\n2. Eggs\n3. Bread".into(), Some("numbered".into())));
-        assert!(polish_preserves_content("cafe\u{301}".into(), "Café.".into(), None));
-    }
 
     fn formatted(raw: &str) -> String {
         format_transcript(raw.to_string()).text
@@ -856,17 +633,10 @@ mod tests {
         let out = format_transcript("push the release tuesday, no wait wednesday".into());
         assert_eq!(out.text, "Push the release Wednesday.");
         assert_eq!(out.correction_resolves, 1);
-        let out = format_transcript("meet tuesday no wait wednesday".into());
-        assert_eq!(out.text, "Meet Tuesday no wait Wednesday.");
+        assert_eq!(formatted("after lunch, meet tuesday no wait wednesday at noon"), "After lunch, meet Wednesday at noon.");
+        let out = format_transcript("ask maya no wait rohan".into());
+        assert_eq!(out.text, "Ask maya no wait rohan.");
         assert_eq!(out.unbounded_corrections, 1);
-        assert!(transcript_should_use_llm(
-            out.has_enumeration,
-            out.unbounded_corrections,
-            out.output_words,
-            out.filler_removals,
-            out.correction_resolves,
-            false
-        ));
         assert_eq!(
             formatted("lovely weather. buy apples, or rather pears"),
             "Lovely weather. Buy pears."
@@ -913,91 +683,40 @@ mod tests {
         );
         assert_eq!(
             formatted("also meet thursday no wait friday to review it"),
-            "Also meet Thursday no wait Friday to review it."
+            "Also meet Friday to review it."
         );
         assert_eq!(formatted("um open chrome please"), "Open Chrome please.");
         assert_eq!(formatted("the the dog"), "The dog.");
     }
 
+    fn listed(raw: &str) -> Option<String> { format_spoken_list(formatted(raw)) }
+
     #[test]
-    fn list_directive_rules() {
-        assert_eq!(
-            transcript_list_directive("things to buy first milk second eggs".into()).as_deref(),
-            Some("numbered")
-        );
-        assert_eq!(
-            transcript_list_directive("give this to me as bullet points milk eggs".into()).as_deref(),
-            Some("bullets")
-        );
-        assert_eq!(
-            transcript_list_directive("first paragraph one second paragraph two".into()),
-            None
-        );
-        assert_eq!(
-            transcript_list_directive("i need milk eggs and bread".into()),
-            None
-        );
+    fn numbered_speech_becomes_a_list() {
+        let buy = "Things to buy:\n1. Milk\n2. Eggs\n3. Bread";
+        assert_eq!(listed("things to buy first milk second eggs third bread").as_deref(), Some(buy));
+        assert_eq!(listed("Things to buy. First, milk. Second, eggs. And third, bread.").as_deref(), Some("Things to buy.\n1. Milk\n2. Eggs\n3. Bread"));
+        assert_eq!(listed("things to buy firstly milk secondly eggs and finally bread").as_deref(), Some(buy));
+        assert_eq!(listed("three updates point one the build is green point two staging is down point three we ship friday").as_deref(),
+                   Some("Three updates:\n1. The build is green\n2. Staging is down\n3. We ship Friday"));
+        assert_eq!(listed("for the trip bullet sunscreen bullet a charger bullet point a hat").as_deref(), Some("For the trip:\n- Sunscreen\n- A charger\n- A hat"));
+        assert_eq!(listed("First, milk. Second, eggs. Third, bread. Call me when you are done.").as_deref(),
+                   Some("1. Milk\n2. Eggs\n3. Bread\nCall me when you are done."));
+        assert_eq!(listed("First, build it. It takes a while. Second, test it. Third, ship it. Then rest.").as_deref(),
+                   Some("1. Build it. It takes a while.\n2. Test it\n3. Ship it. Then rest."));
     }
 
     #[test]
-    fn polish_sanitizer_guards() {
-        let reference = "We should push the release to Wednesday.";
-        let ok = sanitize_polished(reference.into(), reference.into(), 0.35);
-        assert_eq!(ok.text.as_deref(), Some(reference));
-        let meta = sanitize_polished(
-            "Here is the cleaned text: We should push the release to Wednesday.".into(),
-            reference.into(),
-            0.35,
-        );
-        assert!(meta.text.is_none());
-        assert!(meta.reasons.iter().any(|reason| reason.starts_with("meta:")));
-        let drift = sanitize_polished("Push Wednesday.".into(), reference.into(), 0.35);
-        assert!(drift.text.is_none());
-        assert!(drift
-            .reasons
-            .iter()
-            .any(|reason| reason.starts_with("length-drift")));
-        let fence = sanitize_polished(
-            "```text\nWe should push the release to Wednesday.\n```".into(),
-            reference.into(),
-            0.35,
-        );
-        assert_eq!(fence.text.as_deref(), Some(reference));
-        assert!(fence.reasons.contains(&"fence-stripped".to_string()));
-    }
-
-    #[test]
-    fn think_tags_are_stripped() {
-        let open = String::from_utf8(vec![0x3C, 0x74, 0x68, 0x69, 0x6E, 0x6B, 0x3E]).unwrap();
-        let close = String::from_utf8(vec![0x3C, 0x2F, 0x74, 0x68, 0x69, 0x6E, 0x6B, 0x3E]).unwrap();
-        let reference = "We should push the release to Wednesday.";
-        let text = format!("{open}step by step{close}\n{reference}");
-        let out = sanitize_polished(text, reference.into(), 0.35);
-        assert_eq!(out.text.as_deref(), Some(reference));
-        assert!(out.reasons.contains(&"think-stripped".to_string()));
-        let only = format!("{open}the user said something{close}");
-        let out = sanitize_polished(only, reference.into(), 0.35);
-        assert_eq!(out.text, None);
-        assert_eq!(out.reasons, vec!["think-only".to_string()]);
-    }
-
-    #[test]
-    fn drift_allowance() {
-        assert_eq!(
-            allowed_drift("we met the team and shipped the build".into(), 0, None),
-            0.18
-        );
-        assert_eq!(
-            allowed_drift("first milk second eggs".into(), 0, Some("numbered".into())),
-            0.35
-        );
-        assert_eq!(
-            allowed_drift("meet tuesday no wait".into(), 1, None),
-            0.35
-        );
-        assert_eq!(
-            allowed_drift("hi john comma thanks period".into(), 0, None),
-            0.35
-        );
+    fn ordinary_speech_is_never_a_list() {
+        for text in [
+            "i need milk eggs and bread", "first snow of the year today", "first milk second eggs",
+            "the first time i saw it and the second time i loved it and the third time i cried",
+            "wait a second i was first and he was third", "third we ship second we test first we build",
+            "first paragraph one second paragraph two third paragraph three",
+            "give this to me as bullet points milk eggs", "at that point one of us left and at this point two came back",
+            "first of all thank you second of all sorry third of all bye", "first second third",
+        ] {
+            assert_eq!(listed(text), None, "{text}");
+        }
     }
 }

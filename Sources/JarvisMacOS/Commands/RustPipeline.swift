@@ -186,7 +186,7 @@ enum RustPipeline {
         guard !JarvisFlags.useRustPipeline else { return }
         let rust = corePlanAfterModel(cleaned: cleaned)
         let rustActions = map(rust.actions)
-        let rustBranch = rust.needsOllama ? "ollama" : rust.branch
+        let rustBranch = rust.branch
         let matches = rustBranch == swiftBranch && rustActions == swiftActions
         IntentRouterLog.shared.append([
             "event": "parity",

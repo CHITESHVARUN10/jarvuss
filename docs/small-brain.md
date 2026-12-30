@@ -1,5 +1,7 @@
 # A local fallback for Mac voice commands
 
+> A past experiment. Jarvis no longer uses a local language model.
+
 **Pick Qwen3.5 2B Q8 with eight examples in llama.cpp for a trial with execution disabled.** Keep the larger model as the live fallback after a Rust miss.
 I prioritized avoiding wrong actions. Qwen proposed 35 wrong calls in 120 cases, the fewest near the size target, and correctly ignored 12/15 non-commands.
 Frost AI Lab’s mini-agent-v2 1.5B was faster (110 vs 204 ms median) and scored more exact matches (79 vs 77), but ignored only 4/15 non-commands and proposed 39 wrong calls.

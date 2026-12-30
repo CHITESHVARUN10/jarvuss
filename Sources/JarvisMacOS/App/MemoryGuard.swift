@@ -98,17 +98,12 @@ final class MemoryGuard {
 
     private func check() {
         _ = corePunctuationUnloadIfIdle(seconds: systemPressure ? 0 : 60)
-        guard let limit = Self.configuredLimitBytes else {
-            let pressure = systemPressure
-            Task { await InferenceBudget.shared.setPressure(pressure) }
-            return
-        }
+        guard let limit = Self.configuredLimitBytes else { return }
         let footprint = Self.footprintBytes()
         let pressured = systemPressure || footprint >= limit / 5 * 4
-        Task { await InferenceBudget.shared.setPressure(pressured) }
         if pressured {
             // Nonblocking native unload refuses while an inference owns the
-            // engine. Optional jobs are refused before the hard backstop.
+            // engine.
             _ = corePunctuationUnloadIfIdle(seconds: 0)
             _ = coreNativeIntentUnloadIfIdle(seconds: 15)
             _ = release_idle_model()

@@ -7,8 +7,7 @@ The app already writes one JSONL line per routing decision to
 
 That log is the reward signal:
   * a plan that reached `execute_command` with success=true was a GOOD answer
-  * a plan that was dropped/blocked, or a `model_miss` that fell through to
-    Qwen, is a case the small model got wrong
+  * a plan that was dropped/blocked, or a `model_miss` is a case the small model got wrong
 
 This script harvests those pairs, scores them with a reward function, and
 continue-trains the EXISTING checkpoint (same t5-small, same vocab — the model

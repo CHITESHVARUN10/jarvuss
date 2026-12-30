@@ -9,14 +9,7 @@ import Foundation
 // the concrete type (DBManager → the history page), everything else injects the
 // protocol with a concrete default — zero call-site churn.
 
-// MARK: - LLMGenerating
-
-/// Single local LLM. Production: OllamaClient.
-protocol LLMGenerating {
-    func generate(prompt: String) async -> String
-}
-
-extension OllamaClient: LLMGenerating {}
+// MARK: - Planning
 
 protocol IntentRouting {
     func route(_ text: String, requestID: UUID) async -> [PlannedAction]?

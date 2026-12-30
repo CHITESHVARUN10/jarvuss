@@ -10,7 +10,6 @@ final class SetupActions: ObservableObject {
     @Published private(set) var progress = ""
     /// The outcome of the last action, shown only in the sheet it came from.
     @Published private(set) var notice: (topic: String, text: String, failed: Bool)?
-    @Published private(set) var ollamaInstalled = false
     private let app: AppState
     private let model: IntentModelSetup
 
@@ -23,8 +22,6 @@ final class SetupActions: ObservableObject {
         return [
             "busy": busyTopic ?? "", "progress": progress,
             "notice": notice.map { ["topic": $0.topic, "text": $0.text, "failed": $0.failed] as [String: Any] } ?? NSNull(),
-            "ollamaInstalled": ollamaInstalled, "ollamaRunning": app.ollamaReachable,
-            "ollamaModel": app.ollamaModelInstalled, "ollamaModelName": JarvisModel.name,
             "spotifyInstalled": app.spotifyNativeAvailable
         ]
     }
@@ -32,15 +29,9 @@ final class SetupActions: ObservableObject {
     /// Reads what a sheet shows when it opens.
     func prepare(_ topic: String) async {
         if notice?.topic != topic { notice = nil }
-        switch topic {
-        case "ollama":
-            ollamaInstalled = await Task.detached { OllamaSetup.isInstalled() }.value
-            await app.refreshOllamaStatus()
-        case "intentModel":
-            await model.refreshRuntimeStatus()
-            if model.lastChecked == nil { model.checkForUpdates() }
-        default: break
-        }
+        guard topic == "intentModel" else { return }
+        await model.refreshRuntimeStatus()
+        if model.lastChecked == nil { model.checkForUpdates() }
     }
 
     func perform(_ topic: String, _ operation: String, _ fields: [String: String]) async throws {
@@ -59,21 +50,6 @@ final class SetupActions: ObservableObject {
         case ("spotify", "open"): open("spotify:")
         case ("spotify", "settings"): open("x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")
         case ("intentModel", "reinstall"): model.installLatest(force: true)
-        case ("ollama", "install"):
-            await run(topic) { progress in
-                let failure = await OllamaSetup.install(onLine: progress)
-                return failure.isEmpty ? ("Ollama is installed.", false) : (failure, true)
-            }
-            await prepare(topic)
-        case ("ollama", "start"):
-            await run(topic) { _ in (await OllamaSetup.start(), false) }
-            await prepare(topic)
-        case ("ollama", "pull"):
-            await run(topic) { progress in
-                let failure = await OllamaSetup.pullModel(onProgress: progress)
-                return (failure ?? "The AI model is ready.", failure != nil)
-            }
-            await prepare(topic)
         case ("helper", "start"):
             await run(topic) { progress in (await HelperSetup.prepare(onLine: progress), false) }
         default: throw DesktopUIError("Unknown setup action.")
