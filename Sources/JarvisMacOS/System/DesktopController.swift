@@ -39,11 +39,18 @@ final class DesktopController {
         case .point: return await LiveControl.shared.point(command.target, noun: command.place)
         case .clickPointer: return await LiveControl.shared.clickPointer()
         case .controlOn: return LiveControl.shared.setEnabled(true)
-        case .controlOff: return LiveControl.shared.setEnabled(false)
+        case .controlOff:
+            AppState.shared?.endAssistantMode()
+            return LiveControl.shared.setEnabled(false)
         case .clearMarks:
             let empty = ScreenMarks.shared.isEmpty
             ScreenMarks.shared.clear()
             return ControllerResult(message: empty ? "Nothing is drawn on screen." : "Cleared.", success: true, verification: .verified)
+        case .assistantOn: return await AppState.shared?.startAssistantMode() ?? failed("Open Jarvis first.")
+        case .assistantOff:
+            let on = LiveAgent.shared.isEnabled
+            AppState.shared?.endAssistantMode()
+            return ControllerResult(message: on ? "Assistant mode is off." : "Assistant mode is not on.", success: true, verification: .verified)
         case .newConversation:
             LiveAgent.shared.startOver()
             return ControllerResult(message: "New conversation.", success: true, verification: .verified)

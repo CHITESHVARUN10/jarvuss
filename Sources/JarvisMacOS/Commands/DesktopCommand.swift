@@ -34,6 +34,7 @@ enum DesktopOp: String, CaseIterable {
     case setTimer = "timer.set", cancelTimer = "timer.cancel"
     case createFile = "file.create", createFolder = "folder.create", rename = "file.rename"
     case controlOn = "control.on", controlOff = "control.off", useAgent = "agent.use", clearMarks = "mark.clear", newConversation = "agent.reset"
+    case assistantOn = "agent.on", assistantOff = "agent.off"
 
     /// The keys apps already use for this action.
     var shortcut: String? {
@@ -171,6 +172,8 @@ enum DesktopOp: String, CaseIterable {
         case .useAgent: "Use"
         case .clearMarks: "Clear the marks"
         case .newConversation: "Start a new conversation"
+        case .assistantOn: "Turn on assistant mode"
+        case .assistantOff: "Turn off assistant mode"
         }
     }
 }

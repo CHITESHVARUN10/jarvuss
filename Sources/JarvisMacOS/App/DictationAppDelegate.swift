@@ -23,9 +23,6 @@ final class DictationAppDelegate: NSObject, NSApplicationDelegate {
         // second instance or restored windowless launch can have no scene).
         Task { @MainActor in await AppState.shared?.bootstrap() }
         registerDictationHotkey()
-        AgentBadge.shared.start()
-        // Ready before the first request, so the first step is not held up.
-        LiveAgent.shared.warm()
         NSLog("[Jarvis] Dictation ready (⌘⇧D dictate · ⌘⇧A action)")
     }
 

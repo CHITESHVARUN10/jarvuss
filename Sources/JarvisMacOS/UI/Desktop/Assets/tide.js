@@ -164,21 +164,22 @@ function renderMeter(level) {
   $('#orbBtn').style.setProperty('--level', S.listening ? Math.max(0, Math.min(1, level)).toFixed(3) : 0);
 }
 function renderAssistant(a) {
-  S.listening = a.live;
-  Orb.main.listening = a.live;
+  S.listening = a.live || a.mode;
+  Orb.main.listening = S.listening;
   Orb.main.state = a.working ? 'thinking' : 'idle';
   Orb.wake();
   $('#live').setAttribute('aria-checked', a.live);
-  app.classList.toggle('listening', a.live);
-  const standby = !a.live && !a.mic && !a.working && a.title === 'Ready for a command';
+  $('#mode').setAttribute('aria-checked', a.mode);
+  app.classList.toggle('listening', S.listening);
+  const standby = !S.listening && !a.mic && !a.working && a.title === 'Ready for a command';
   text('#presTitle', standby ? 'Ready when you are' : a.live && a.handsFree && !a.working ? 'Listening for “Jarvis”' : a.title);
   text('#presSub', standby && !a.error ? '' : a.subtitle);
-  $('#engDot').className = 'dot' + (a.live ? ' live' : a.mic ? ' live' : '');
-  text('#engStatus', a.live ? 'Live · ' + (NAMES[a.liveEngine] ?? a.liveEngine) : a.mic ? 'Microphone on' : 'On device');
+  $('#engDot').className = 'dot' + (S.listening ? ' live' : a.mic ? ' live' : '');
+  text('#engStatus', a.mode ? 'Assistant mode' : a.live ? 'Live · ' + (NAMES[a.liveEngine] ?? a.liveEngine) : a.mic ? 'Microphone on' : 'On device');
   if (!a.mic) renderMeter(0);
   if (currentDialog === 'controls') syncControls();
 }
-$('#live').onclick = () => act('live', {enabled: !S.listening});
+for (const [id, action] of [['#live', 'live'], ['#mode', 'assistantMode']]) $(id).onclick = event => act(action, {enabled: event.currentTarget.getAttribute('aria-checked') !== 'true'});
 
 const input = $('#cmdInput'), stream = $('#stream');
 function syncMic() {
@@ -404,10 +405,10 @@ function behaviorSheet() {
     ${line('Spoken replies', 'Read confirmations aloud.', switchFor('spoken', 'Spoken replies'))}
     ${line('Hands-free mode', 'Listen for the wake word while live listening is on.', switchFor('handsFree', 'Hands-free mode'))}
     ${line('Live control', 'Say “click Send” or “point to Search”. Jarvis uses its own cursor, stops when you move, and asks before sending, paying or deleting.', switchFor('liveControl', 'Live control'))}
-    ${line('Ask an AI assistant', 'With Live control on, requests Jarvis has no direct command for go to your own subscription. Your words and the names of buttons in the app in front are sent to the company shown.', switchFor('liveAgent', 'Ask an AI assistant'))}
+    <div class="line"><div>Assistant mode<small>Turn it on beside Live listening. It uses the microphone, its own cursor and the program chosen here, on your own subscription. Your words and the names of buttons in the app in front are sent to the company shown.</small></div></div>
     <div id="agents"></div>
-    ${line('Keep listening', 'While an assistant is on, say “Jarvis” once and then just talk. Each request restarts the time. Say “stop listening” to end it.', `<select data-pref="assistantWindow" aria-label="Keep listening">${[1, 2, 5, 10, 30].map(m => `<option value="${m}">${m} minute${m > 1 ? 's' : ''}</option>`).join('')}</select>`)}
-    ${line('Follow-up window', 'The same time when no assistant is on.', '<span class="unit"><input class="field num" type="number" min="1" max="600" data-pref="timeout" aria-label="Follow-up window">sec</span>')}
+    ${line('Turn off assistant mode after', 'Quiet minutes without a request. You can also say “stop listening”.', `<select data-pref="assistantWindow" aria-label="Turn off assistant mode after">${[1, 2, 5, 10, 30].map(m => `<option value="${m}">${m} minute${m > 1 ? 's' : ''}</option>`).join('')}</select>`)}
+    ${line('Follow-up window', 'In live listening, seconds to give the next command without saying “Jarvis”.', '<span class="unit"><input class="field num" type="number" min="1" max="600" data-pref="timeout" aria-label="Follow-up window">sec</span>')}
     ${line('Memory limit', 'Jarvis quits if it ever uses more than this.', `<select data-pref="memoryLimit" aria-label="Memory limit"><option value="0">Off</option>${[2, 4, 6, 8].map(gb => `<option value="${gb}">${gb} GB</option>`).join('')}</select>`)}
   </div><p class="note">These settings are stored on this Mac.</p>`, {wide: true});
   renderAgents(state.agents);

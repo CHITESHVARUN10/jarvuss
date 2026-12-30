@@ -103,7 +103,7 @@ final class ControlTools {
     private static let stopped = ToolReply.refused("Live control stopped.")
     private static let invalid = ToolReply.refused("Jarvis can’t do that step.")
 
-    init(enabled: @escaping @MainActor () -> Bool = { LiveControl.shared.isEnabled },
+    init(enabled: @escaping @MainActor () -> Bool = { LiveControl.shared.isActive },
          runCommand: @escaping @MainActor (PlannedAction) async -> ToolReply) {
         self.enabled = enabled
         self.runCommand = runCommand

@@ -187,7 +187,7 @@ final class DesktopSession {
     private func snapshot() -> [String: Any] {
         let preferences: [String: Any] = [
             "handsFree": app.voiceModeEnabled,
-            "spoken": app.voiceResponseEnabled, "rust": app.useRustPipeline, "liveControl": LiveControl.shared.isEnabled, "liveAgent": LiveAgent.shared.isEnabled, "login": login.isEnabled,
+            "spoken": app.voiceResponseEnabled, "rust": app.useRustPipeline, "liveControl": LiveControl.shared.isEnabled, "login": login.isEnabled,
             "format": dictation.aiFormattingEnabled, "paste": dictation.insertAtCursorEnabled,
             "original": dictation.copyOriginalEnabled, "recordLimit": dictation.recordingLimitMinutes,
             "resultDuration": dictation.cardDismissSeconds, "eventLog": app.eventLoggingEnabled,
@@ -197,10 +197,13 @@ final class DesktopSession {
             "helperMode": app.backendMode.rawValue, "memoryLimit": app.memoryLimitGB,
             "locale": UserDefaults.standard.string(forKey: "jarvis.liveSpeech.locale") ?? "en-IN"
         ]
-        let live = app.isLiveListening
+        let mode = LiveAgent.shared.isEnabled, live = app.isLiveListening && !mode
         let title: String
         let subtitle: String
-        if live && !app.voiceModeEnabled {
+        if mode {
+            title = app.assistantState == .processing || app.assistantState == .executing ? app.assistantState.rawValue : "Assistant mode"
+            subtitle = "Just talk. You don’t need to say “Jarvis”."
+        } else if live && !app.voiceModeEnabled {
             title = "Listening"
             subtitle = "Turn on hands-free mode in Assistant behavior."
         } else {
@@ -208,13 +211,13 @@ final class DesktopSession {
             subtitle = live ? "Say “Jarvis” followed by a command." : "Run a command, find a file, or dictate at your cursor."
         }
         let assistant: [String: Any] = [
-            "live": live, "mic": app.micActive, "liveEngine": "apple",
+            "live": live, "mode": mode, "mic": app.micActive, "liveEngine": "apple",
             "handsFree": app.voiceModeEnabled,
             "working": app.assistantState == .processing || app.assistantState == .executing,
             "error": app.microphoneError != nil,
             "title": title,
             "subtitle": app.microphoneError ?? subtitle,
-            "footer": live ? "Live listening · microphone on"
+            "footer": mode ? "Assistant mode · microphone on" : live ? "Live listening · microphone on"
                 : app.micActive ? "Microphone on" : "Standby · microphone off"
         ]
         let modelValues: [String: Any] = [
@@ -347,6 +350,8 @@ final class DesktopSession {
             sessionResults.removeAll()
             app.resetDesktopSession()
         case "live":
+            // One mode at a time. Live listening goes back to needing "Jarvis".
+            app.endAssistantMode()
             if args["enabled"] as? Bool == true {
                 app.noteManualMicStart()
                 await app.startMicrophone()
@@ -354,6 +359,11 @@ final class DesktopSession {
             } else {
                 app.stopMicrophone()
             }
+        case "assistantMode":
+            if args["enabled"] as? Bool == true {
+                let result = await app.startAssistantMode()
+                if !result.success { view?.deliver("toast", result.message) }
+            } else { app.endAssistantMode() }
         case "handsFree":
             setPreference("handsFree", args["enabled"])
         case "window":
@@ -481,11 +491,6 @@ final class DesktopSession {
         if let enabled = value as? Bool {
             switch key {
             case "spoken": app.voiceResponseEnabled = enabled
-            case "liveAgent":
-                if enabled, !LiveControl.shared.isEnabled {
-                    view?.deliver("toast", "Turn on Live control first.")
-                    pushState(force: true)
-                } else { LiveAgent.shared.isEnabled = enabled }
             case "liveControl":
                 let result = LiveControl.shared.setEnabled(enabled)
                 if !result.success { view?.deliver("toast", result.message); pushState(force: true) }

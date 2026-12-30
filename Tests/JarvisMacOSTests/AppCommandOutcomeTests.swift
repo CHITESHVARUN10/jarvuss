@@ -123,6 +123,24 @@ final class AppCommandOutcomeTests: XCTestCase {
         XCTAssertEqual(app.recentCommands.first?.lowercased(), "open safari")
     }
 
+    func testAssistantModeNeedsNoWakeWordAndLiveListeningStillDoes() async {
+        app.handleTranscript("open Safari", isFinal: true)
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(executor.calls, 0)
+        LiveAgent.shared.isEnabled = true
+        defer { LiveAgent.shared.isEnabled = false }
+        app.handleTranscript("open Safari", isFinal: true)
+        await runs(1)
+        app.handleTranscript("yeah I will call you after lunch", isFinal: true)
+        app.handleTranscript("Jarvis open Safari", isFinal: true)
+        await runs(2)
+        app.handleTranscript("stop listening", isFinal: true)
+        XCTAssertFalse(LiveAgent.shared.isEnabled)
+        app.handleTranscript("open Safari", isFinal: true)
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(executor.calls, 2, "outside the mode, the wake word is needed again")
+    }
+
     private func runs(_ count: Int) async {
         for _ in 0..<300 where executor.calls < count { await Task.yield() }
         XCTAssertEqual(executor.calls, count)

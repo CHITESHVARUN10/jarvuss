@@ -107,8 +107,10 @@ const PHRASES: &[(&str, &str)] = &[
     (r"(?:cancel|stop|clear) (?:the |my |all )?timers?", "timer.cancel"),
     (r"(?:start |begin )?(?:a )?new conversation|start (?:over|afresh) with (?:the )?assistant|forget (?:this|our|the) conversation", "agent.reset"),
     (r"(?:clear|remove|erase|hide) (?:the |your |all |all the )?(?:marks|markings|drawings|annotations)(?: (?:on|from|off) (?:the |my )?screen)?", "mark.clear"),
-    (r"(?:turn on|enable|start|switch on|open) (?:the )?(?:live control|screen control|skydive|computer use)(?: mode)?", "control.on"),
-    (r"(?:turn off|disable|stop|switch off|exit) (?:the )?(?:live control|screen control|skydive|computer use)(?: mode)?", "control.off"),
+    (r"(?:(?:turn on|enable|start|switch on|open|enter|go into|switch to) (?:the )?)?(?:assistant|skydive|ai) mode(?: on)?|(?:turn on|start) (?:the )?(?:assistant|skydive)", "agent.on"),
+    (r"(?:turn off|disable|stop|end|switch off|exit|leave|close) (?:the )?(?:(?:assistant|skydive|ai) mode|assistant|skydive)|(?:assistant|skydive|ai) mode off", "agent.off"),
+    (r"(?:turn on|enable|start|switch on|open) (?:the )?(?:live control|screen control|computer use)(?: mode)?", "control.on"),
+    (r"(?:turn off|disable|stop|switch off|exit) (?:the )?(?:live control|screen control|computer use)(?: mode)?", "control.off"),
 ];
 
 const WINDOW: &str = r"(?:(?:this|the|my|the current|current)(?: (?:window|app))?|it|window)";
@@ -736,7 +738,7 @@ mod tests {
             ("what is my ip address", "info.ip"), ("press enter", "key.press:return"), ("press command shift t", "key.press:cmd+shift+t"),
             ("type hello world", "type.text:hello world"), ("Type Hello, World!", "type.text:Hello, World!"), ("click the send button", "ui.click:send"),
             ("click that button over there", "ui.click_pointer"), ("press the save button", "ui.click:save"), ("point to the search field", "ui.point:search"),
-            ("rename this file to Final Draft", "file.rename:Final Draft"), ("turn on skydive mode", "control.on"),
+            ("rename this file to Final Draft", "file.rename:Final Draft"), ("turn on skydive mode", "agent.on"), ("assistant mode", "agent.on"), ("exit assistant mode", "agent.off"), ("turn on live control", "control.on"),
             ("start a new conversation", "agent.reset"), ("clear the marks", "mark.clear"), ("remove your drawings from the screen", "mark.clear"),
             ("use Claude Code", "agent.use:Claude Code"), ("switch the assistant to open code", "agent.use:open code"), ("use antigravity instead", "agent.use:antigravity"),
             ("switch to chrome", "Open 'Google Chrome'"), ("switch to figma", "Open 'figma'"), ("go to whatsapp", "Open 'WhatsApp'"),

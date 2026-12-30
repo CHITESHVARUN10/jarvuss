@@ -30,14 +30,15 @@ final class AppState: ObservableObject {
             UserDefaults.standard.set(sessionTimeoutSeconds, forKey: "jarvis.sessionTimeoutSeconds")
         }
     }
-    /// The same while an assistant is on: say "Jarvis" once, then just talk.
+    /// Assistant mode turns itself off after this many quiet minutes.
     @Published var assistantWindowMinutes: Int =
         min(max(UserDefaults.standard.object(forKey: "jarvis.assistantWindowMinutes") as? Int ?? 5, 1), 30) {
         didSet { UserDefaults.standard.set(assistantWindowMinutes, forKey: "jarvis.assistantWindowMinutes") }
     }
-    var sessionTimeout: TimeInterval {
-        TimeInterval(LiveAgent.shared.isReady ? max(sessionTimeoutSeconds, assistantWindowMinutes * 60) : sessionTimeoutSeconds)
-    }
+    private var assistantLastUsed = Date()
+    /// Live listening goes on afterwards when it was on before.
+    private var wasListening = false
+    var sessionTimeout: TimeInterval { TimeInterval(sessionTimeoutSeconds) }
     private var sessionTimer: Timer? = nil
 
     private static let sessionExitPhrases: [String] = [
@@ -172,7 +173,7 @@ final class AppState: ObservableObject {
     private var pendingWakeWordDetected = false
     private var pendingWakeWordDetectedAt = Date.distantPast
     private var isStoppingMicrophone = false
-    private var livePartial = ""
+    @Published private(set) var livePartial = ""
     /// The wake word was said alone, so the next phrase is the command.
     private var awaitingCommandAfterWake = false
     /// A verb said without its target, kept for the next phrase.
@@ -376,6 +377,7 @@ final class AppState: ObservableObject {
     // MARK: - Voice Session State Management (Requirement 1 - 6, 8)
 
     func checkSessionExpiration() {
+        checkAssistantMode()
         guard voiceSessionState == .active, let expiresAt = sessionExpiresAt else { return }
         if Date() > expiresAt {
             transitionToSessionState(.idle, reason: "session expired after timeout (\(Int(sessionTimeout))s)")
@@ -420,6 +422,7 @@ final class AppState: ObservableObject {
     private var bootstrapTask: Task<Void, Never>?
     func bootstrap() async {
         if let bootstrapTask { await bootstrapTask.value; return }
+        AgentBadge.shared.start(self)
         let task = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
             await self.bootstrapServices()
@@ -941,6 +944,7 @@ final class AppState: ObservableObject {
             appendLog("[VoiceSession] Explicit exit phrase detected: '\(transcript)'")
             sessionExits += 1
             transitionToSessionState(.idle, reason: "exit phrase detected")
+            if LiveAgent.shared.isEnabled { return endAssistantMode("Assistant mode is off.") }
             if voiceModeEnabled, TranscriptSanitizer.containsWakeWord(transcript) {
                 stopMicrophone(cancelPill: false)
                 showLiveFeedback("Live listening is off.", icon: "mic.slash")
@@ -953,6 +957,8 @@ final class AppState: ObservableObject {
             appendLog("[Echo] Dropped transcript: TTS is speaking (feedback loop prevention)")
             return
         }
+
+        if LiveAgent.shared.isEnabled { return handleAssistantSpeech(transcriptForCommand) }
 
         guard voiceModeEnabled else {
             appendLog("[Voice] dropped: voice mode off — transcript '\(transcript)' ignored.")
@@ -1005,8 +1011,7 @@ final class AppState: ObservableObject {
             }
             // Consumed by this transcript's command segments.
             pendingWakeWordDetected = false
-        } else if isSessionValid, !awaitingCommandAfterWake, !isActionable(transcriptForCommand),
-                  !(LiveAgent.shared.isReady && Self.isRequest(transcriptForCommand)) {
+        } else if isSessionValid, !awaitingCommandAfterWake, !isActionable(transcriptForCommand) {
             // The window after a command also hears ordinary conversation.
             appendLog("[VoiceSession] Ignored: '\(transcriptForCommand)' is not a command.")
             return
@@ -1098,11 +1103,77 @@ final class AppState: ObservableObject {
         appendLog("Voice mode \(voiceModeEnabled ? "enabled" : "disabled").")
     }
 
+    // MARK: - Assistant mode
+
+    /// Its own mode beside live listening: microphone, cursor and assistant
+    /// start together, and nothing needs "Jarvis".
+    func startAssistantMode() async -> ControllerResult {
+        let agent = LiveAgent.shared
+        guard !agent.isEnabled else { return ControllerResult(message: "Assistant mode is already on.", success: true) }
+        guard AXIsProcessTrusted() else { return .needsAccessibility }
+        guard agent.kind.executable != nil else { return agent.choose(agent.kind) }
+        wasListening = isLiveListening
+        assistantLastUsed = Date()
+        transitionToSessionState(.idle, reason: "assistant mode")
+        agent.isEnabled = true
+        appendLog("[Assistant] Mode on (\(agent.kind.name)).")
+        noteManualMicStart()
+        await startMicrophone()
+        guard isLiveListening else {
+            agent.isEnabled = false
+            return ControllerResult(message: microphoneError ?? "Jarvis can’t use the microphone.", success: false)
+        }
+        return ControllerResult(message: "Assistant mode is on. Just talk.", success: true, verification: .verified)
+    }
+
+    func endAssistantMode(_ message: String? = nil) {
+        guard LiveAgent.shared.isEnabled else { return }
+        LiveAgent.shared.isEnabled = false
+        ScreenMarks.shared.clear()
+        appendLog("[Assistant] Mode off.")
+        if !wasListening { stopMicrophone(cancelPill: false) }
+        if let message { showLiveFeedback(message, icon: "mic.slash") }
+    }
+
+    private func checkAssistantMode() {
+        guard LiveAgent.shared.isEnabled else { return }
+        if commandQueue.isExecuting || !livePartial.isEmpty { assistantLastUsed = Date() }
+        if Date().timeIntervalSince(assistantLastUsed) > Double(assistantWindowMinutes * 60) {
+            endAssistantMode("Assistant mode turned off after \(assistantWindowMinutes) quiet minute\(assistantWindowMinutes == 1 ? "" : "s").")
+        } else if !micActive, !microphoneStartPending, interruptionToken == nil {
+            // The microphone was stopped or could not come back.
+            endAssistantMode("Assistant mode is off, because the microphone stopped.")
+        }
+    }
+
+    private func handleAssistantSpeech(_ transcript: String) {
+        guard !TranscriptSanitizer.isHallucinatedSingleton(transcript) else { return }
+        let named = TranscriptSanitizer.containsWakeWord(transcript)
+        let spoken = named ? Self.commandsAddressedToJarvis(transcript, isActionable: isActionable).joined(separator: " ") : transcript
+        let words = LiveEndpoint.words(spoken)
+        if LiveAgent.shared.activity != .idle,
+           ["stop", "cancel", "stop it", "stop that", "never mind", "nevermind", "wait"].contains(words.joined(separator: " ")) {
+            return LiveAgent.shared.stop()
+        }
+        // People nearby are heard too, so only what sounds meant for Jarvis is sent.
+        guard named || LiveAgent.shared.asksBack || isActionable(spoken) || Self.isRequest(spoken) else {
+            appendLog("[Assistant] Ignored: '\(spoken)' does not sound like a request.")
+            return
+        }
+        guard let command = TranscriptSanitizer.cleanVoiceSegment(spoken, onLog: { [weak self] in self?.appendLog($0) }).map(repairSpokenCommand)
+        else { return }
+        assistantLastUsed = Date()
+        let exits = sessionExits
+        _ = commandQueue.enqueue(text: command, priority: .normal) { [weak self] in
+            await self?.runLiveCommand(command, sessionExits: exits)
+        }
+    }
+
     // MARK: - Live commands
 
     /// Follow-ups need no wake word until the session window closes.
     var acceptsFollowUp: Bool {
-        voiceModeEnabled && voiceSessionState == .active && (sessionExpiresAt ?? .distantPast) >= Date()
+        LiveAgent.shared.isEnabled || voiceModeEnabled && voiceSessionState == .active && (sessionExpiresAt ?? .distantPast) >= Date()
     }
 
     /// "Jarvis" was said alone: whatever comes next is the command.
@@ -1154,8 +1225,8 @@ final class AppState: ObservableObject {
     private static let questionOpeners: Set<String> = ["what", "what's", "whats", "where", "where's", "how", "who", "when", "why", "which",
                                                        "is", "are", "does", "do", "did", "i", "let's", "lets", "could", "would", "will"]
 
-    /// With an assistant on, requests go beyond fixed commands. Still a filter,
-    /// because the window also hears people talking to each other.
+    /// In assistant mode, requests go beyond fixed commands. Still a filter,
+    /// because the microphone also hears people talking to each other.
     static func isRequest(_ text: String) -> Bool {
         let words = LiveEndpoint.words(text)
         guard let first = words.first(where: { !["please", "and", "then", "now", "also", "can", "you", "okay", "ok", "so"].contains($0) })
@@ -1183,7 +1254,7 @@ final class AppState: ObservableObject {
         let results = commandResults.sink { [weak self] in self?.lastLiveResult = $0 }
         await runCommand(command)
         results.cancel()
-        if !Task.isCancelled, exits == sessionExits { extendSessionTimeout(forCommand: command) }
+        if !Task.isCancelled, exits == sessionExits, !LiveAgent.shared.isEnabled { extendSessionTimeout(forCommand: command) }
         guard let result = lastLiveResult, result.outcome != CommandOutcome.cancelled.rawValue,
               QuickInfoMatcher.match(command.lowercased()) == nil else { return }
         showLiveFeedback(result.message, icon: result.outcome == CommandOutcome.success.rawValue ? "checkmark" : "exclamationmark.triangle")

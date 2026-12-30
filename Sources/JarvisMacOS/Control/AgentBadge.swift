@@ -2,29 +2,22 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// The Jarvis mark at the top centre of the screen while an assistant is on:
-/// a small dot when ready, and what it is doing while it works.
+/// The Jarvis mark at the top centre of the screen in assistant mode:
+/// what it hears, and what it is doing while it works.
 @MainActor
 final class AgentBadge {
     static let shared = AgentBadge()
     private var panel: NSPanel?
-    /// Speech is taken without "Jarvis", which must be visible.
-    private var listening = false
     private var watching: Set<AnyCancellable> = []
 
-    func start() {
+    func start(_ app: AppState) {
         guard watching.isEmpty else { return }
         let agent = LiveAgent.shared
-        Publishers.Merge3(agent.$activity.map { _ in () }, agent.$isEnabled.map { _ in () }, LiveControl.shared.$isEnabled.map { _ in () })
+        Publishers.Merge4(agent.$activity.map { _ in () }, agent.$isEnabled.map { _ in () },
+                          app.$livePartial.map { _ in () }, app.$micActive.map { _ in () })
             // Published values change after they are announced.
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.update(agent.isReady ? agent.activity : nil) }
-            .store(in: &watching)
-        AppState.shared?.$voiceSessionState.receive(on: DispatchQueue.main)
-            .sink { [weak self] in
-                self?.listening = $0 == .active
-                self?.update(agent.isReady ? agent.activity : nil)
-            }
             .store(in: &watching)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .receive(on: DispatchQueue.main)
@@ -35,10 +28,11 @@ final class AgentBadge {
     private func update(_ activity: LiveAgent.Activity?) {
         guard let activity, let screen = NSScreen.main ?? NSScreen.screens.first else { panel?.orderOut(nil); return }
         let window = panel ?? prepare()
-        let view = AgentBadgeView(activity: activity, listening: listening, notch: screen.safeAreaInsets.top) { LiveAgent.shared.stop() }
+        let app = AppState.shared, heard = app?.livePartial ?? ""
+        let view = AgentBadgeView(activity: activity, listening: app?.micActive == true, heard: heard, notch: screen.safeAreaInsets.top) { LiveAgent.shared.stop() }
         let host = window.contentView as? NSHostingView<AgentBadgeView>
         if let host { host.rootView = view } else { window.contentView = NSHostingView(rootView: view) }
-        let size = AgentBadgeView.size(activity, listening: listening, notch: screen.safeAreaInsets.top)
+        let size = AgentBadgeView.size(activity, heard: heard, notch: screen.safeAreaInsets.top)
         window.setFrame(CGRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height,
                                width: size.width, height: size.height), display: true)
         // Ready, it is only a sign and must not cover a menu.
@@ -63,12 +57,14 @@ final class AgentBadge {
 struct AgentBadgeView: View {
     let activity: LiveAgent.Activity
     var listening = false
+    /// The words being spoken now.
+    var heard = ""
     /// The camera housing on a MacBook. Text goes below it.
     let notch: CGFloat
     let stop: () -> Void
 
-    static func size(_ activity: LiveAgent.Activity, listening: Bool = false, notch: CGFloat) -> CGSize {
-        activity == .idle ? CGSize(width: notch > 0 ? 230 : listening ? 128 : 58, height: notch + 24) : CGSize(width: 340, height: notch + 46)
+    static func size(_ activity: LiveAgent.Activity, heard: String = "", notch: CGFloat) -> CGSize {
+        activity == .idle ? CGSize(width: heard.isEmpty ? notch > 0 ? 230 : 128 : 420, height: notch + 24) : CGSize(width: 340, height: notch + 46)
     }
 
     private var label: String {
@@ -82,8 +78,10 @@ struct AgentBadgeView: View {
     var body: some View {
         HStack(spacing: activity == .idle ? 7 : 11) {
             JarvisMark(active: activity != .idle).frame(width: activity == .idle ? 14 : 24, height: activity == .idle ? 14 : 24)
-            if activity == .idle, listening {
-                Text("Listening").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.85))
+            if activity == .idle {
+                // The end of a long sentence matters most while it is spoken.
+                Text(!heard.isEmpty ? heard : listening ? "Listening" : "Microphone off").lineLimit(1).truncationMode(.head)
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.85))
             }
             if activity != .idle {
                 Text(label).font(.system(size: 14, weight: .medium)).foregroundStyle(.white).lineLimit(1).truncationMode(.tail)
@@ -96,7 +94,7 @@ struct AgentBadgeView: View {
                 .buttonStyle(.plain).accessibilityLabel("Stop Jarvis")
             }
         }
-        .padding(.horizontal, activity == .idle ? 0 : 16)
+        .padding(.horizontal, activity == .idle ? 12 : 16)
         .padding(.top, notch)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.black, in: UnevenRoundedRectangle(bottomLeadingRadius: activity == .idle ? 12 : 20, bottomTrailingRadius: activity == .idle ? 12 : 20))

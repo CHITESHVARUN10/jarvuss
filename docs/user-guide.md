@@ -66,7 +66,7 @@ before sharing. Stopping/cancelling cannot undo completed actions.
 - **Insert at cursor**: Jarvis checks for an editable field before sending Paste and reads it back when the app exposes its text. A confirmed paste closes the pill immediately. If insertion is disabled, no editable field is focused, Accessibility is missing, or Jarvis can’t confirm the result, the copy card shows the final text. **View original** exposes the raw transcript when enabled. Set **Copy card duration** to 1–10 seconds in **Voice & Speech → Dictation**. You can undo a confirmed paste with **⌘Z** in the destination app.
 - **Last dictation is kept across restarts**: Voice & speech → Dictation shows the latest formatted transcript with the original available on demand — and only that pair. A new dictation immediately and unrecoverably replaces the previous one (no history by design).
 - **Dictation diagnostics (dev)**: Settings → General → Assistant behavior → *Dictation diagnostics* writes one JSONL line per dictation — raw input, rules and final text, and the timing breakdown (wall, speech, STT, rules, polish, insert) to `~/Library/Application Support/Jarvis/logs/dictation_dev.jsonl`.
-- **Live speech**: say "Jarvis" and a command. After it runs, the follow-up window (Assistant behavior → Follow-up window) accepts more commands without "Jarvis"; with an AI assistant on, Keep listening is used instead. Say "Jarvis" alone and Jarvis waits up to eight seconds for the command. "Jarvis, stop listening" turns the microphone off. Live listening always uses Apple Speech on this Mac; set its language in **Voice & Speech → Recognition**, where you also choose the model for ⌘⇧D and ⌘⇧A.
+- **Live speech**: say "Jarvis" and a command. After it runs, the follow-up window (Assistant behavior → Follow-up window) accepts more commands without "Jarvis". Assistant mode is separate and needs no "Jarvis". Say "Jarvis" alone and Jarvis waits up to eight seconds for the command. "Jarvis, stop listening" turns the microphone off. Live listening always uses Apple Speech on this Mac; set its language in **Voice & Speech → Recognition**, where you also choose the model for ⌘⇧D and ⌘⇧A.
 - **Display safety and rescue**: Jarvis clamps hardware brightness to at least 10%, external contrast to at least 20%, and software dimming to a nonzero floor. These guards apply to sliders, commands, and legacy combined dimming. They cannot prevent another app from blacking out a screen. With Jarvis running, **⌘⇧R** requests immediate display recovery without a microphone, model, backend, or visible dialog. Alternatively press **⌘⇧A**, say **“Restore my display”** (or **“Screen rescue”**), then press **⌘⇧A** again. Only whole recovery phrases trigger it; ⌘⇧D remains text-only. Recovery restores ColorSync gamma, requests 60% brightness and 50% external contrast on all detected displays, and asks a running BetterDisplay to remove software dimming and suspend software image adjustments. Re-enable those adjustments in BetterDisplay when ready. BetterDisplay is optional: Jarvis builds, launches, and uses native recovery without it. If BetterDisplay is absent or not running, its integration is skipped without launching it or waiting for a response. If you use BetterDisplay, its notification integration must be enabled (Settings → Application → Integration); timeouts/unsupported controls are reported rather than claimed successful. Settings → General → Display safety provides the same recovery button and shortcut status. Jarvis does not change display values automatically at launch.
 
 **Command execution (⌘⇧A or "Jarvis …")**
@@ -144,17 +144,21 @@ before sharing. Stopping/cancelling cannot undo completed actions.
   show a card first. Click it or say “Jarvis, yes”. No answer within 20 seconds
   means no. During live listening, a bare “yes” from the room is ignored. Jarvis
   never types into password fields.
-- **Ask an AI assistant** (off by default, needs Live control): requests without
-  a direct command go to your own subscription. In Assistant behavior, choose
-  Codex, Claude Code, Antigravity or OpenCode, and a model and reasoning level for
-  each. Low reasoning answers soonest. You can also say “use Claude Code”. Install
-  the program and sign in to it first.
-  - Say “Jarvis” once, then just talk. It keeps listening for five minutes after
-    each request (Keep listening, 1 to 30 minutes), and the mark at the top of the
-    screen says “Listening”. During that time, speech that sounds like a request is
-    sent, even if you were talking to someone else. “Stop listening” ends it.
-  - It remembers recent requests, so “now do the same for receipts” works. Say “new
-    conversation” to start again. Thirty quiet minutes or another program also do.
+- **Assistant mode**: a separate mode beside live listening. Turn it on at the
+  top of the Jarvis window, or say “Jarvis, assistant mode”. The microphone,
+  Jarvis’s own cursor and your AI assistant start together, and you just talk
+  without saying “Jarvis”. Requests with a direct command still run at once; the
+  rest go to your own subscription.
+  - In Settings → General → Assistant behavior, choose Codex, Claude Code,
+    Antigravity or OpenCode, with a model and reasoning level for each. Low
+    reasoning answers soonest. Install the program and sign in to it first.
+  - The mark at the top of the screen shows the words it hears. Speech that sounds
+    like a request is sent, even if you were talking to someone else; other talk is
+    ignored. Say “Jarvis” first to send something it ignored.
+  - “Stop listening” or “exit assistant mode” ends it. It also ends after five
+    quiet minutes, adjustable from 1 to 30. Live listening then carries on if it was
+    on before, and needs “Jarvis” again.
+  - It remembers recent requests. “New conversation” starts again.
   - It works in steps. Each step runs while the next is still being written. If
     one fails, the rest are skipped and the assistant tries another way.
   - It can also draw: ask “where do I …” and it circles the place, points an arrow

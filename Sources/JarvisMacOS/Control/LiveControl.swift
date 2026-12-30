@@ -9,8 +9,10 @@ final class LiveControl: ObservableObject {
     static let shared = LiveControl()
     private static let key = "jarvis.liveControl.enabled"
     @Published var isEnabled = UserDefaults.standard.bool(forKey: key) {
-        didSet { session += 1; UserDefaults.standard.set(isEnabled, forKey: Self.key); if isEnabled { LiveAgent.shared.warm() } else { JarvisCursor.shared.stop() } }
+        didSet { session += 1; UserDefaults.standard.set(isEnabled, forKey: Self.key); if !isEnabled { JarvisCursor.shared.stop() } }
     }
+    /// Assistant mode brings the cursor with it.
+    var isActive: Bool { isEnabled || LiveAgent.shared.isEnabled }
     /// Turning the mode off ends whatever is running.
     private var session = 0
     private static let interrupted = ControllerResult(message: "Stopped, because you took over.", success: false)
@@ -39,7 +41,7 @@ final class LiveControl: ObservableObject {
 
     /// "Click that": whatever the person's own pointer is resting on.
     func clickPointer() async -> ControllerResult {
-        guard isEnabled else { return Self.disabled }
+        guard isActive else { return Self.disabled }
         guard AXIsProcessTrusted() else { return .needsAccessibility }
         let activity = UserActivity()
         let mouse = NSEvent.mouseLocation
@@ -67,7 +69,7 @@ final class LiveControl: ObservableObject {
 
     private func withTarget(_ spoken: String, noun: String, app chosen: NSRunningApplication?,
                             _ body: (NSRunningApplication, ScreenElement, UserActivity) async -> ControllerResult) async -> ControllerResult {
-        guard isEnabled else { return Self.disabled }
+        guard isActive else { return Self.disabled }
         guard AXIsProcessTrusted() else { return .needsAccessibility }
         guard let app = chosen ?? FrontApp.shared.target else { return ControllerResult(message: "Open the app you want me to use first.", success: false) }
         let activity = UserActivity(), started = session
@@ -94,7 +96,7 @@ final class LiveControl: ObservableObject {
 
     /// Clicks an element found earlier, after checking it is still the same one.
     func press(_ item: ScreenElement, in app: NSRunningApplication, activity first: UserActivity = UserActivity()) async -> ControllerResult {
-        guard isEnabled else { return Self.disabled }
+        guard isActive else { return Self.disabled }
         let cursor = JarvisCursor.shared, started = session
         let label = String(item.label.prefix(60))
         var activity = first

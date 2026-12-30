@@ -51,17 +51,16 @@ enum AgentKind: String, CaseIterable {
 }
 
 /// Sends requests that no direct command covers to the user's own AI
-/// subscription. Off by default, and only while Live control is on.
+/// subscription, while assistant mode is on. The mode never starts by itself.
 /// The assistant streams steps; each runs while the next is being written.
 @MainActor
 final class LiveAgent: ObservableObject {
     static let shared = LiveAgent()
-    private static let key = "jarvis.liveAgent.enabled"
     private static let catalogKey = "jarvis.liveAgent.models"
     private static let kindKey = "jarvis.liveAgent.kind"
-    @Published var isEnabled = UserDefaults.standard.bool(forKey: key) {
+    @Published var isEnabled = false {
         didSet {
-            UserDefaults.standard.set(isEnabled, forKey: Self.key)
+            guard isEnabled != oldValue else { return }
             if isEnabled { warm() } else { close("\(kind.name) is off.") }
         }
     }
@@ -113,7 +112,9 @@ final class LiveAgent: ObservableObject {
         }
     }
 
-    var isReady: Bool { isEnabled && LiveControl.shared.isEnabled }
+    var isReady: Bool { isEnabled }
+    /// The last reply asked something, so the next words are the answer.
+    private(set) var asksBack = false
 
     func warm() {
         guard isReady else { return }
@@ -208,9 +209,7 @@ final class LiveAgent: ObservableObject {
             defaults.set(kind.rawValue, forKey: Self.kindKey)
             warm()
         }
-        let note = isReady ? "" : LiveControl.shared.isEnabled
-            ? " Turn on “Ask an AI assistant” in Assistant behavior to use it."
-            : " Turn on Live control and “Ask an AI assistant” to use it."
+        let note = isReady ? "" : " Turn on assistant mode to use it."
         return ControllerResult(message: "Using \(kind.name).\(note)", success: true, verification: .verified)
     }
 
@@ -337,6 +336,7 @@ final class LiveAgent: ObservableObject {
         work = nil
         if writing { agent?.cancel() }
         activity = .idle
+        asksBack = result.success && result.message.hasSuffix("?")
         if !ControlTools.sensitive(result.message) {
             history = history.suffix(5) + [(String(request.prefix(300)), String(result.message.prefix(300)))]
         }
