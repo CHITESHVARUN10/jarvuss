@@ -31,12 +31,16 @@ struct AgentModel: Codable, Equatable {
 protocol AgentSession: AnyObject {
     var events: AsyncStream<AgentEvent> { get }
     func warm() async
-    /// Continues the same conversation.
-    func startTurn(text: String) async
+    /// Continues the same conversation. The picture is a JPEG of the app in front.
+    func startTurn(text: String, image: Data?) async
     /// Late text never reaches a later turn.
     func cancel()
     /// Nil means the program's own model, and its lowest reasoning.
     func setModel(_ model: String?, effort: String?)
     func models() async -> [AgentModel]
     func shutdown()
+}
+
+extension AgentSession {
+    func startTurn(text: String) async { await startTurn(text: text, image: nil) }
 }

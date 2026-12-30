@@ -187,7 +187,7 @@ final class DesktopSession {
     private func snapshot() -> [String: Any] {
         let preferences: [String: Any] = [
             "handsFree": app.voiceModeEnabled,
-            "spoken": app.voiceResponseEnabled, "rust": app.useRustPipeline, "liveControl": LiveControl.shared.isEnabled, "login": login.isEnabled,
+            "spoken": app.voiceResponseEnabled, "rust": app.useRustPipeline, "liveControl": LiveControl.shared.isEnabled, "alwaysSee": UserDefaults.standard.bool(forKey: ControlTools.sightKey), "login": login.isEnabled,
             "format": dictation.aiFormattingEnabled, "paste": dictation.insertAtCursorEnabled,
             "original": dictation.copyOriginalEnabled, "recordLimit": dictation.recordingLimitMinutes,
             "resultDuration": dictation.cardDismissSeconds, "eventLog": app.eventLoggingEnabled,
@@ -491,6 +491,7 @@ final class DesktopSession {
         if let enabled = value as? Bool {
             switch key {
             case "spoken": app.voiceResponseEnabled = enabled
+            case "alwaysSee": UserDefaults.standard.set(enabled, forKey: ControlTools.sightKey)
             case "liveControl":
                 let result = LiveControl.shared.setEnabled(enabled)
                 if !result.success { view?.deliver("toast", result.message); pushState(force: true) }

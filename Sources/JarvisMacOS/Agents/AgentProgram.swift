@@ -32,7 +32,7 @@ class AgentProgram: AgentSession {
 
     func launch(_ process: AgentProcess) throws { throw CocoaError(.featureUnsupported) }
     func receive(_ message: JSON) { malformed() }
-    func prompt(_ text: String) { fail() }
+    func prompt(_ text: String, image: Data?) { fail() }
     func interrupt() {}
 
     func warm() async {
@@ -89,7 +89,7 @@ class AgentProgram: AgentSession {
     }
     func models() async -> [AgentModel] { await warm(); return choices }
 
-    func startTurn(text: String) async {
+    func startTurn(text: String, image: Data?) async {
         guard !closed, turn == nil else { return }
         let current = UUID()
         turn = current
@@ -98,7 +98,7 @@ class AgentProgram: AgentSession {
         guard ready, !Task.isCancelled else { cancel(); return }
         retried = false
         active = true
-        prompt(text)
+        prompt(text, image: image)
     }
 
     func delta(_ text: String) { if active { stream.continuation.yield(.textDelta(text)) } }

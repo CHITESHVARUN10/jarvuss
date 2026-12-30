@@ -57,6 +57,9 @@ final class ActionExecutor {
         self.actionRunner = actionRunner
     }
 
+    /// The words this task is carrying out, so a hand-over never uses another request.
+    @TaskLocal static var spoken = ""
+
     // MARK: - Public entry point
 
     /// Execute the plan and return per-step results.
@@ -76,7 +79,9 @@ final class ActionExecutor {
                 await onStepComplete(result)
                 continue
             }
-            switch SafetyGuard.validate(action: action) {
+            var verdict = SafetyGuard.validate(action: action)
+            if case .aiQuery(let request) = action, !request.hasPrefix("blocked:"), await LiveAgent.shared.isReady { verdict = SafetyGuard.validate(request: request) }
+            switch verdict {
             case .blocked(let reason):
                 let result = ActionResult(action: action, success: false,
                                           message: "⛔ Blocked — \(reason)")
@@ -106,7 +111,7 @@ final class ActionExecutor {
             if let actionRunner {
                 result = await actionRunner(action)
             } else {
-                result = await runSingleAction(action)
+                result = await handedOver(action, await runSingleAction(action), spoken: plan.count == 1 ? Self.spoken : "")
             }
             guard !Task.isCancelled else { break }
             results.append(result)
@@ -118,6 +123,24 @@ final class ActionExecutor {
             await onStepComplete(result)
         }
         return results
+    }
+
+    /// In assistant mode, a direct command that found nothing goes to the assistant.
+    private func handedOver(_ action: PlannedAction, _ result: ActionResult, spoken: String) async -> ActionResult {
+        guard !spoken.isEmpty, !result.success, !Task.isCancelled, Self.foundNothing(action, result.message) else { return result }
+        let reply: ControllerResult? = await MainActor.run { LiveAgent.shared.isReady && !LiveAgent.shared.isBusy }
+            ? LiveAgent.shared.run(spoken, afterFailed: action.description, because: result.message) : nil
+        return reply.map { ActionResult(action: action, success: $0.success, message: $0.message, verification: $0.verification) } ?? result
+    }
+
+    /// Refused, cancelled and half-done actions are never tried again.
+    static func foundNothing(_ action: PlannedAction, _ message: String) -> Bool {
+        switch action {
+        case .openApp: message.hasPrefix("I couldn’t find an app")
+        case .app(let command): command.op == "tabs.find" && (message.hasPrefix("I couldn’t find a match") || message.hasPrefix("Open Safari"))
+        case .desktop(let command): [.click, .point, .typeText, .clearMarks].contains(command.op) && message.hasPrefix("I can’t find ")
+        default: false
+        }
     }
 
     // MARK: - Single action runner
@@ -133,9 +156,12 @@ final class ActionExecutor {
             // "Open resume" may mean a file when no app has that name.
             if !result.success, !Task.isCancelled, AppController.applicationURL(AppAliasResolver.resolveSpoken(name)) == nil {
                 let files = await finderFiles()
-                let found = await files.perform(FileTask(operation: .open, request: LocalSearchRequest(query: name)))
-                let missing = "I couldn’t find an app or file named ‘\(name)’."
-                return ActionResult(action: action, success: found.success, message: found.success ? found.message : missing, verification: found.verification)
+                if let found = await files.open(named: name) {
+                    return ActionResult(action: action, success: found.success, message: found.message, verification: found.verification)
+                }
+                let similar = AppController.similar(to: name)
+                let missing = "I couldn’t find an app or file named ‘\(name)’." + (similar.isEmpty ? "" : " Did you mean \(similar.joined(separator: " or "))?")
+                return ActionResult(action: action, success: false, message: missing)
             }
             return ActionResult(action: action, success: result.success,
                                 message: result.message, verification: result.verification)
@@ -346,10 +372,17 @@ final class ActionExecutor {
 
     // MARK: - URL opener
 
+    /// "https://brave Browser" parses as a URL but leads nowhere.
+    static func isAddress(_ url: URL) -> Bool {
+        if url.isFileURL { return true }
+        guard let host = url.host(), !host.contains("%"), !host.contains(" ") else { return false }
+        return host == "localhost" || host.contains(".") || host.contains(":")
+    }
+
     private func openURL(_ url: String, browser: String? = nil) -> ActionResult {
         let scheme = URL(string: url)?.scheme?.lowercased()
         let normalized = ["http", "https", "file"].contains(scheme ?? "") ? url : "https://\(url)"
-        guard let urlObj = URL(string: normalized) else {
+        guard let urlObj = URL(string: normalized), Self.isAddress(urlObj) else {
             return ActionResult(
                 action: .openURL(url), success: false,
                 message: "Invalid URL: \(url)"

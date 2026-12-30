@@ -27,10 +27,13 @@ final class ActionPlanner {
     private let ollamaClient: LLMGenerating
     private let intentModelRouter: IntentRouting
     private let intentLog: IntentRouterLog
+    private let assistantReady: @MainActor () -> Bool
 
     init(ollamaClient: LLMGenerating = OllamaClient(),
          intentModelRouter: IntentRouting = IntentModelRouter(),
-         intentLog: IntentRouterLog = .shared) {
+         intentLog: IntentRouterLog = .shared,
+         assistantReady: @escaping @MainActor () -> Bool = { LiveAgent.shared.isReady }) {
+        self.assistantReady = assistantReady
         self.ollamaClient = ollamaClient
         self.intentModelRouter = intentModelRouter
         self.intentLog = intentLog
@@ -50,9 +53,24 @@ final class ActionPlanner {
         guard !Task.isCancelled else { return [] }
         let preparation = corePrepareCommandPlan(raw: raw)
         let cleaned = preparation.text
-        if let native = preparation.actions {
+        let assisted = await assistantReady()
+        if assisted, let chat = await Self.chatSearch(cleaned) {
+            logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: [chat])
+            return [chat]
+        }
+        // The word filter stops "remove" anywhere. The assistant's own check looks at what would be lost.
+        var stopped = false
+        if assisted, ["blocked", "install"].contains(preparation.branch), case .allowed = SafetyGuard.validate(request: raw) { stopped = true }
+        if !stopped, let native = preparation.actions {
             let actions = RustPipeline.map(native)
             logPlanEvent(branch: preparation.branch, text: cleaned, requestID: requestID, actions: actions)
+            return actions
+        }
+
+        // The local model guesses. In assistant mode the assistant can do better.
+        if assisted {
+            let actions = [PlannedAction.aiQuery(cleaned)]
+            logPlanEvent(branch: "assistant", text: cleaned, requestID: requestID, actions: actions)
             return actions
         }
 
@@ -107,7 +125,6 @@ final class ActionPlanner {
         guard !Task.isCancelled else { return [] }
 
         let decision = corePlanAfterModel(cleaned: cleaned)
-        if decision.needsOllama, await LiveAgent.shared.isReady { return [.aiQuery(cleaned)] }
         if decision.needsOllama {
             let actions = await ollamaFallback(cleaned)
             guard !Task.isCancelled else { return [] }
@@ -119,10 +136,27 @@ final class ActionPlanner {
         return actions
     }
 
+    /// "Search Sam" in WhatsApp means its own search field.
+    @MainActor private static func chatSearch(_ text: String) -> PlannedAction? {
+        let app = FrontApp.shared.target?.localizedName?.filter(\.isLetter) ?? ""
+        guard ChatOpener.supports(app), let match = text.firstMatch(of: #/(?i)^(?:search|find|look up)(?: for)? (.{1,60})$/#) else { return nil }
+        let name = String(match.1)
+        guard name.range(of: #"(?i)\b(in|on|web|google|and|then)\b"#, options: .regularExpression) == nil else { return nil }
+        return .desktop(DesktopCommand(op: .searchChats, target: name, place: app))
+    }
+
     /// One JSONL line per routing decision — the RL corpus pairs these with
     /// the model_hit/model_miss lines from IntentModelRouter and the
     /// execute_step lines from AppState runCommand (same request_id).
     private func logPlanEvent(branch: String, text: String, requestID: UUID, actions: [PlannedAction]) {
+        let why = switch branch {
+        case "assistant": "no direct command fits, so the assistant gets it"
+        case "model": "guessed by the local intent model"
+        case "qwen": "guessed by the local language model"
+        case "blocked", "install": "stopped by the safety check"
+        default: "direct command (\(branch))"
+        }
+        DispatchQueue.main.async { AppState.shared?.appendLog("[Route] \(why). Front app: \(FrontApp.shared.target?.localizedName ?? "none")") }
         PipelineTrace.current?.event("route_selected", fields: ["branch": branch, "steps": String(actions.count)])
         intentLog.append([
             "event": "plan",

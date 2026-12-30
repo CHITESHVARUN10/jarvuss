@@ -161,13 +161,27 @@ before sharing. Stopping/cancelling cannot undo completed actions.
   - It remembers recent requests. “New conversation” starts again.
   - It works in steps. Each step runs while the next is still being written. If
     one fails, the rest are skipped and the assistant tries another way.
-  - It can also draw: ask “where do I …” and it circles the place, points an arrow
-    or leaves a note. Say “clear the marks” to remove them.
-  - The Jarvis mark at the top of the screen shows that it is ready, thinking, or
-    what it is doing. Press Stop, move the mouse or type to stop it.
+  - Clear commands (open an app, scroll, type in the search box, switch to a tab)
+    run directly. Everything else goes to the assistant, and so does a direct
+    command that finds nothing.
+  - It can read the text on screen and look at a picture of the front window, for
+    icons without names, images and layout. It asks first; one yes lasts until
+    assistant mode is off. “Always let the assistant see the app in front” in
+    Assistant behavior skips the question. Pictures need the Screen Recording
+    permission, are never saved by Jarvis, and are not taken of a screen that
+    shows a password field, code or key.
+  - The display at the top centre of the screen shows the words it hears, the step
+    it is on and the answer. Press Stop, move the mouse or type to stop it.
+  - It can draw, write by hand, highlight, underline, circle, point arrows and put
+    up speech bubbles: “draw a cat”, “highlight the second heading”, “where do I
+    change the font?”. Drawings stay until you say “remove the cat” or “clear the
+    drawing”; arrows and notes leave with your next request.
+  - Removing text or a drawing is allowed. Shell commands and deleting files,
+    folders, disks or apps are blocked, and it does not work in terminal apps.
   - The assistant has no tools of its own; Jarvis checks and runs every step, and
     the same confirmations apply. Your request and the names of buttons in the
-    front app are sent to that program’s provider; password fields are skipped.
+    front app are sent to that program’s provider, and so are text and pictures you
+    allow it to see; password fields are skipped.
 - **Live control** (off by default; Settings → General → Assistant behavior, or
   “turn on Live control”): “click Continue”, “click that” for whatever is under
   your pointer, “point to Search”. Jarvis draws its own cursor, never moves

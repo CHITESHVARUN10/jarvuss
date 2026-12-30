@@ -116,6 +116,11 @@ pub fn answer_local_state_query(_cleaned: &str, lower: &str) -> Option<Vec<Plann
             info: SystemInfoAction::DisplayBrightness,
         }]);
     }
+    if crate::text_policy::rx(r"^(?:what(?:'s|’s| is)|tell me|show me|check) (?:the |my )?(?:current )?(?:system )?volume(?: level)?(?: (?:right )?now| set to| at)?[?.]?$")
+        .is_match(lower.trim()).unwrap_or(false)
+    {
+        return Some(vec![PlannedAction::SystemInfo { info: SystemInfoAction::SystemVolume }]);
+    }
     if is_question
         && any(&["contrast level", "contrast"])
         && !any(&["set", "increase", "decrease"])

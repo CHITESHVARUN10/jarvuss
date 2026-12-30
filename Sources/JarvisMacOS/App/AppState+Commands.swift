@@ -96,6 +96,14 @@ extension AppState {
     }
 
     func runCommandBody(_ command: String, runToken: UUID, testTrace: CommandTestTrace? = nil, routine: VoiceAutomation? = nil) async {
+        // Refused before any history, database or log can keep the words.
+        if Logger.givesSecret(command) {
+            appendLog("[Safety] Refused a request to enter a password.")
+            commandResults.send(DesktopCommandResult(id: testTrace?.requestID ?? UUID(), command: "Enter a password", outcome: CommandOutcome.failure.rawValue,
+                message: "Please enter passwords and codes yourself.", steps: [], milliseconds: 0))
+            testTrace?.outcome = CommandOutcome.failure.rawValue
+            return
+        }
         if testTrace == nil { trackRecentCommand(command) }
         var outcome = CommandOutcome.failure
         let startedAt = ContinuousClock.now
@@ -141,7 +149,7 @@ extension AppState {
             return
         }
 
-        switch SafetyGuard.validate(rawCommand: command) {
+        switch LiveAgent.shared.isReady ? SafetyGuard.validate(request: command) : SafetyGuard.validate(rawCommand: command) {
         case .blocked(let reason):
             resultMessage = reason
             testTrace?.record("safety", reason)
@@ -197,7 +205,7 @@ extension AppState {
         assistantState = .executing
         let speakResponses = voiceResponseEnabled
         DesktopController.shared.speaks = speakResponses
-        let results = await actionExecutor.execute(
+        let results = await ActionExecutor.$spoken.withValue(command) { await actionExecutor.execute(
             plan: plan,
             onStepStart: { [weak self] action in
                 guard let self, self.activeCommandRunToken == runToken, !Task.isCancelled else { return }
@@ -218,7 +226,7 @@ extension AppState {
                     self.showFloatingResult(result.message, icon: "info.circle.fill")
                 }
             }
-        )
+        ) }
         guard !Task.isCancelled, activeCommandRunToken == runToken else { return }
         for (index, result) in results.enumerated() where index < resultSteps.count {
             resultSteps[index].state = result.success ? .done : .failed

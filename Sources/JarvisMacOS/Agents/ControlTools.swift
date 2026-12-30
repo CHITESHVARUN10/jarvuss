@@ -15,6 +15,8 @@ final class ControlTools {
         private let takeover: (() -> Bool)?
         private var watch: Task<Void, Never>?
         private var remaining = 25
+        /// Lines of a drawing change nothing, so they have their own limit.
+        private var lines = 80
         private var stop: ((String) -> Void)?
 
         init(timeout: Duration = .seconds(180), takeover: (() -> Bool)? = nil,
@@ -62,8 +64,12 @@ final class ControlTools {
             return check()
         }
 
-        func allowCall() -> Bool {
+        func allowCall(drawing: Bool = false) -> Bool {
             guard check() else { return false }
+            if drawing {
+                lines -= 1
+                return lines >= 0
+            }
             guard remaining > 0 else { stop?("I stopped after 25 steps."); end(); return false }
             remaining -= 1
             return true
@@ -77,18 +83,22 @@ final class ControlTools {
         private var next = 1
         private var entries: [Int: ScreenElement] = [:]
         private(set) var pid: pid_t?
+        private(set) var scale: WindowScale?
 
-        mutating func clear() { entries.removeAll(); pid = nil }
+        mutating func clear() { entries.removeAll(); pid = nil; scale = nil }
 
-        mutating func replace(pid: pid_t, elements: [ScreenElement]) -> String {
+        mutating func replace(pid: pid_t, elements: [ScreenElement], scale: WindowScale? = nil, focus: ScreenElement? = nil, focusHasText: Bool = false) -> String {
             clear()
             self.pid = pid
-            return elements.prefix(80).map { item in
+            self.scale = scale
+            return elements.prefix(110).map { item in
                 let id = next
                 next += 1
                 entries[id] = item
                 let label = item.label.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(80)
                 return "#\(id) \(item.role.dropFirst(item.role.hasPrefix("AX") ? 2 : 0).prefix(32)): \(label)"
+                    + (scale.map { let at = $0.units(CGPoint(x: item.frame.midX, y: item.frame.midY)); return " (\(Int(at.x)),\(Int(at.y)))" } ?? "")
+                    + (focus.map { CFEqual($0.element, item.element) } == true ? focusHasText ? " (focused, has text)" : " (focused)" : "")
             }.joined(separator: "\n")
         }
 
@@ -99,6 +109,8 @@ final class ControlTools {
     private let runCommand: @MainActor (PlannedAction) async -> ToolReply
     private var screen = Screen()
     private var turn: Turn?
+    /// Cleared when assistant mode ends.
+    var mayRead = false
     private static let stale = ToolReply.refused("That control changed or is gone.")
     private static let stopped = ToolReply.refused("Live control stopped.")
     private static let invalid = ToolReply.refused("Jarvis can’t do that step.")
@@ -127,9 +139,91 @@ final class ControlTools {
     func readScreen() async -> String? {
         guard let turn, ready(turn), AXIsProcessTrusted(), let app = FrontApp.shared.target, usable(app) else { return nil }
         AX.wake(app.processIdentifier)
-        let elements = await Self.controls(app.processIdentifier)
+        let elements = await Self.controls(app.processIdentifier, limit: 110)
         guard ready(turn), FrontApp.shared.target == app, !DesktopController.passwordFieldFocused(app) else { return nil }
-        return "Front app: \(app.localizedName ?? "unknown")\n" + screen.replace(pid: app.processIdentifier, elements: elements)
+        let scale = Self.window(app).map { WindowScale(frame: $0) }
+        let focus = Self.focus(app).map { ScreenElement(element: $0, label: "", role: "", frame: .zero) }
+        let filled = focus.map { ScreenReader.isField($0.element) && !(AX.string($0.element, kAXValueAttribute) ?? "").isEmpty } ?? false
+        shown = elements.count
+        let list = screen.replace(pid: app.processIdentifier, elements: elements, scale: scale, focus: focus, focusHasText: filled)
+        return "Front app: \(app.localizedName ?? "unknown")\(scale.map { ", window \(Int($0.size.width)) by \(Int($0.size.height))" } ?? "")\n" + list
+    }
+
+    private static func window(_ app: NSRunningApplication) -> CGRect? {
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        return (AX.element(root, kAXFocusedWindowAttribute) ?? AX.element(root, kAXMainWindowAttribute)).flatMap(AX.frame)
+    }
+
+    /// Asks once while assistant mode is on, unless the user always allows it.
+    private func maySee(_ turn: Turn, _ app: NSRunningApplication, _ name: String, _ recipient: String) async -> Bool {
+        if mayRead || UserDefaults.standard.bool(forKey: Self.sightKey) { return true }
+        mayRead = await turn.confirm("Let \(name) see the app in front?", detail: "What is on screen is sent to \(recipient). Lasts until assistant mode is off.", action: "Allow")
+        return mayRead && FrontApp.shared.target == app
+    }
+
+    /// A picture of the front window, in the same units as the screen list.
+    func picture(for name: String, sentTo recipient: String) async -> (image: Data?, problem: String) {
+        guard let turn, ready(turn), let app = FrontApp.shared.target, usable(app), let scale = screen.scale, screen.pid == app.processIdentifier else { return (nil, "Jarvis cannot show this app.") }
+        guard ScreenPicture.isAllowed else {
+            CGRequestScreenCaptureAccess()
+            return (nil, "Pictures need Screen Recording permission. Tell the user to allow Jarvis in System Settings, Privacy & Security, Screen Recording. Try @read.")
+        }
+        guard await maySee(turn, app, name, recipient) else { return (nil, "The user did not allow a picture.") }
+        // A page showing a password or code is never photographed.
+        let words = await ScreenReader.elements(pid: app.processIdentifier, limit: 2500, budget: .milliseconds(700))
+        guard !Self.showsSecret(words) else { return (nil, "This screen shows private codes or passwords, so there is no picture. Use the list.") }
+        guard ready(turn), FrontApp.shared.target == app, !DesktopController.passwordFieldFocused(app),
+              Self.window(app) == scale.frame, let picture = await ScreenPicture.take(app, scale: scale),
+              ready(turn), Self.window(app) == scale.frame else { return (nil, "The picture failed or the window changed. Use the list.") }
+        // Apps can draw text without telling macOS, so the picture itself is read too.
+        guard !Self.showsSecret(picture.words) else { return (nil, "This screen shows private codes or passwords, so there is no picture. Use the list.") }
+        return (picture.jpeg, "")
+    }
+
+    /// Few names in the list mean the app draws its own controls.
+    private(set) var shown = 0
+    static let sightKey = "jarvis.liveAgent.alwaysSee"
+
+    /// A code or password can sit beside or below its label as separate text.
+    nonisolated static func showsSecret(_ elements: [ScreenElement]) -> Bool {
+        if elements.contains(where: { showsSecret($0.label) }) { return true }
+        let labels = elements.filter { $0.label.count < 60 && $0.label.range(of: #"(?i)\b(password|passcode|passphrase|recovery|secret|api key|access key|token|otp|pin|(security|verification|sign-?in|login|backup|one[ -]?time) code)\b"#, options: .regularExpression) != nil }
+        guard !labels.isEmpty else { return false }
+        let values = elements.filter { $0.label.range(of: #"^\s*((\d[ -]?){4,8}|(?=\S*\d)(?=\S*[A-Za-z])[^\s/@]{8,}|[A-Za-z0-9]+[!$%^&#][^\s/@]*)\s*$"#, options: .regularExpression) != nil }
+        return labels.contains { label in
+            let near = CGRect(x: label.frame.minX - 60, y: label.frame.minY - 20, width: label.frame.width + 420, height: label.frame.height + 110)
+            return values.contains { near.intersects($0.frame) }
+        }
+    }
+
+    nonisolated static func showsSecret(_ label: String) -> Bool {
+        label.range(of: #"(?i)\b(password|passcode|passphrase|pass|pin)\s*(:|=|\bis\b)\s*(?!required|wrong|incorrect|too|not|weak|strong)\S{4,}|\b(code|otp|pin|passcode)\b[^\n]{0,40}?\b\d{3}[ -]?\d{1,5}\b|\b\d{3}[ -]?\d{1,5}\b[^\n]{0,30}\b(code|otp|passcode)\b"#, options: .regularExpression) != nil || label.range(of: #"(?i)\b(api|private|secret|access|recovery) ?key\b.*\S{12,}|verification code|one[ -]?time[ -]?(code|password)|\botp\b|\b(sk-|gh[pousr]_|github_pat_|xox[baprs]-)\S{8,}|recovery phrase"#, options: .regularExpression) != nil
+    }
+
+    /// The words on screen, for the assistant to answer from. Asks once while assistant mode is on.
+    func readText(for name: String, sentTo recipient: String) async -> String? {
+        guard let turn, ready(turn), AXIsProcessTrusted(), let app = FrontApp.shared.target, usable(app) else { return nil }
+        guard await maySee(turn, app, name, recipient) else { return nil }
+        AX.wake(app.processIdentifier)
+        let elements = await ScreenReader.elements(pid: app.processIdentifier, skipsFields: true)
+        guard ready(turn), FrontApp.shared.target == app, !DesktopController.passwordFieldFocused(app) else { return nil }
+        return Self.lines(elements, app: app.localizedName ?? "unknown")
+    }
+
+    nonisolated static func lines(_ elements: [ScreenElement], app: String) -> String {
+        var seen = Set<String>(), text = "Text in \(app), top to bottom:", rows = elements.filter { !$0.role.hasPrefix("AXMenu") }
+        rows.sort { abs($0.frame.minY - $1.frame.minY) > 6 ? $0.frame.minY < $1.frame.minY : $0.frame.minX < $1.frame.minX }
+        // A code or key usually sits beside or below its label, as a separate piece of text.
+        let secrets = rows.filter { sensitive($0.label) || showsSecret($0.label) }.map(\.frame)
+        func hidden(_ row: ScreenElement) -> Bool {
+            row.label.range(of: #"^\W*(\d[ -]?){6,8}\W*$"#, options: .regularExpression) != nil
+                || secrets.contains { row.frame.maxY > $0.minY - 40 && row.frame.minY < $0.maxY + 120 }
+        }
+        for row in rows where !hidden(row) && seen.insert(row.label).inserted {
+            guard text.count < 8000 else { break }
+            text += "\n" + row.label.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        return text
     }
 
     private func usable(_ app: NSRunningApplication) -> Bool {
@@ -137,35 +231,58 @@ final class ControlTools {
     }
 
     func perform(_ step: AgentStep) async -> ToolReply {
-        guard let turn, ready(turn), turn.allowCall() else { return Self.stopped }
+        guard let turn, ready(turn), turn.allowCall(drawing: [.draw, .canvas].contains(step.verb)) else { return Self.stopped }
         guard !Self.sensitive(step.target), !Self.sensitive(step.note) else { return Self.invalid }
         switch step.verb {
         case .run:
             turn.beginActing()
             return await command(step.target, turn)
         case .clear:
-            ScreenMarks.shared.clear()
+            if !step.target.isEmpty, !ScreenMarks.shared.clear(named: step.target) { return .refused("No drawing is called ‘\(step.target)’. Drawings: \(ScreenMarks.shared.drawings.joined(separator: ", ")).") }
+            if step.target.isEmpty { ScreenMarks.shared.clear() }
             return ToolReply("Cleared.")
         case .note where step.target.isEmpty:
             ScreenMarks.shared.draw(.note, around: nil, note: step.note)
             return ToolReply("Drawn.")
-        case .look, .done: return ToolReply(step.target)
+        case .draw:
+            guard let sketch = ScreenMarks.shared.sketch(step.target) else { return .refused("Jarvis cannot draw that shape. Check its format.") }
+            await ScreenMarks.shared.penReady()
+            guard ready(turn) else { return Self.stopped }
+            ScreenMarks.shared.draw(sketch)
+            return ToolReply("Drawn.")
+        case .canvas where step.target.lowercased() == "window":
+            guard let scale = screen.scale else { return .refused("There is no window to draw on.") }
+            ScreenMarks.shared.place(on: scale)
+            return ToolReply("Ready.")
+        case .canvas: return ScreenMarks.shared.place(step.target) ? ToolReply("Ready.") : .refused("Use a place and a size, such as: top left 30")
+        case .look, .read, .see, .done: return ToolReply(step.target)
         default: break
         }
         guard AXIsProcessTrusted() else { return .refused(ControllerResult.needsAccessibility.message) }
         guard let app = FrontApp.shared.target else { return .refused("No app is open.") }
         guard usable(app) else { return .refused("Jarvis does not work in this app or field.") }
         // Drawing changes nothing, so it does not need the app's focus.
-        if [.circle, .arrow, .note].contains(step.verb) {
-            let found = await find(step.target, app, turn, all: true)
-            guard found.count == 1, let item = found.first else { return missing(step.target, found.count) }
-            ScreenMarks.shared.draw(step.verb == .circle ? .ring : step.verb == .arrow ? .arrow : .note, around: item.frame, note: step.note)
+        let marks: [AgentStep.Verb: ScreenMarks.Shape] = [.circle: .ring, .arrow: .arrow, .note: .note, .highlight: .highlight, .underline: .underline]
+        if let shape = marks[step.verb] {
+            var frame: CGRect?
+            // A few words inside a longer text get their own place.
+            if [.highlight, .underline].contains(shape), !step.target.hasPrefix("#") { frame = await ScreenReader.place(of: step.target, pid: app.processIdentifier) }
+            if frame == nil {
+                let found = await find(step.target, app, turn, all: true)
+                guard found.count == 1, let item = found.first else { return missing(step.target, found.count) }
+                frame = item.frame
+            }
+            await ScreenMarks.shared.penReady()
+            guard ready(turn) else { return Self.stopped }
+            ScreenMarks.shared.draw(shape, around: frame, note: step.note)
             return ToolReply("Drawn.")
         }
         turn.beginActing()
         guard await FrontApp.shared.activateTarget() == app, ready(turn),
               !DesktopController.passwordFieldFocused(app) else { return .refused("The app is not ready.") }
         switch step.verb {
+        case .click where step.point != nil:
+            return await click(at: step.point!, named: step.note, app, turn)
         case .click:
             let found = await find(step.target, app, turn, all: false)
             guard found.count == 1, let item = found.first else { return missing(step.target, found.count) }
@@ -173,14 +290,9 @@ final class ControlTools {
         case .type:
             guard step.target.utf8.count <= 4096, step.target.rangeOfCharacter(from: .controlCharacters) == nil else { return Self.invalid }
             // Focus often arrives a moment after the click or shortcut before it.
-            guard let field = await settled(turn, { Self.focus(app).flatMap { ScreenReader.isField(AX.string($0, kAXRoleAttribute) ?? "") ? $0 : nil } }),
+            guard let field = await settled(turn, { Self.focus(app).flatMap { ScreenReader.isField($0) ? $0 : nil } }),
                   Self.safe(field), !DesktopController.passwordFieldFocused(app), app.isActive, ready(turn)
             else { return .refused("No text field is focused. Click one first.") }
-            if !Self.hasCaret(field) {
-                guard await turn.confirm("Replace selected text?", detail: "In \(app.localizedName ?? "this app")", action: "Type"),
-                      let focus = Self.focus(app), CFEqual(field, focus), Self.safe(focus),
-                      !DesktopController.passwordFieldFocused(app), app.isActive, ready(turn) else { return Self.stopped }
-            }
             // DictationInsertion snapshots the clipboard. Never fall back to paste.
             return await insert(step.target, into: field, app, turn)
         case .key:
@@ -188,7 +300,8 @@ final class ControlTools {
             guard Self.allowedKey(combo) else { return Self.invalid }
             guard let field = await settled(turn, { Self.focus(app) }), Self.safe(field) else { return .refused("Nothing is focused.") }
             // Return in a search field only searches. Anywhere else it may send or pay.
-            let harmless = Self.navigation.contains(combo) || combo == "return" && AX.string(field, kAXSubroleAttribute) == "AXSearchField"
+            let editing = ScreenReader.isField(field) && ["delete", "space", "cmd+delete"].contains(combo)
+            let harmless = Self.navigation.contains(combo) || editing || combo == "return" && DesktopController.returnOnlySearches(app)
             if !harmless {
                 guard await turn.confirm("Press \(combo)?", detail: "In \(app.localizedName ?? "this app"). This may send, delete or pay.", action: "Press")
                 else { return .refused("Key cancelled.") }
@@ -251,6 +364,9 @@ final class ControlTools {
             guard !name.isEmpty, name.rangeOfCharacter(from: CharacterSet(charactersIn: "/:")) == nil else { return Self.invalid }
         case .systemInfo, .volumeControl, .displayControl, .openSettings: break
         // Only steps that never need a confirmation of their own.
+        case .app(let step) where step.op == "tabs.find": break
+        case .desktop(let step) where ["tab.", "nav.", "view."].contains(where: step.op.rawValue.hasPrefix) && FrontApp.shared.target.map(DesktopController.isTerminal) == true:
+            return .refused("Jarvis does not work in terminal apps.")
         case .desktop(let step) where ["window.", "tab.", "nav.", "media.", "chat.", "info.", "view."].contains(where: step.op.rawValue.hasPrefix): break
         default: return Self.invalid
         }
@@ -269,17 +385,17 @@ final class ControlTools {
             }
             guard front == true else { return .refused("\(name) did not come to the front.") }
         }
-        return Self.sensitive(reply.text) ? .refused("Result withheld.") : reply
+        // The message can list the titles of other tabs, which nobody allowed the assistant to see.
+        if case .app = action, !reply.success { return .refused("No single open tab matches that name.") }
+        return Self.sensitive(reply.text) || Self.showsSecret(reply.text) ? .refused("Result withheld.") : reply
     }
 
-    private static let navigation = ["tab", "shift+tab", "left", "right", "up", "down", "escape", "cmd+l", "cmd+f", "pageup", "pagedown"]
+    private static let navigation = ["tab", "shift+tab", "left", "right", "up", "down", "escape", "cmd+l", "cmd+f", "cmd+a", "cmd+z", "cmd+t", "pageup", "pagedown"]
 
     static func allowedKey(_ combo: String) -> Bool {
         navigation.contains(combo) ||
-            ["cmd+a", "return", "cmd+return", "shift+return", "space", "delete", "cmd+delete", "cmd+t", "cmd+w", "cmd+s"].contains(combo)
+            ["return", "cmd+return", "shift+return", "space", "delete", "cmd+delete", "cmd+w", "cmd+s"].contains(combo)
     }
-
-    private static func hasCaret(_ field: AXUIElement) -> Bool { selection(field)?.length == 0 }
 
     private static func selection(_ field: AXUIElement) -> CFRange? {
         var range = CFRange()
@@ -292,7 +408,9 @@ final class ControlTools {
     private func insert(_ text: String, into field: AXUIElement, _ app: NSRunningApplication, _ turn: Turn) async -> ToolReply {
         let start = Self.selection(field)?.location
         // Web fields say yes to inserted text and then ignore it, so they get keystrokes.
-        if AX.names(field).contains("AXDOMIdentifier") {
+        let isWeb = AX.names(field).contains("AXDOMIdentifier"), standard = ScreenReader.isField(AX.string(field, kAXRoleAttribute) ?? "")
+        let before = AX.string(field, kAXValueAttribute)
+        if isWeb || !standard || AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) != .success {
             var rest = Substring(text)
             while !rest.isEmpty {
                 guard ready(turn), app.isActive, let focus = Self.focus(app), CFEqual(field, focus), Self.safe(focus),
@@ -301,12 +419,11 @@ final class ControlTools {
                 rest = rest.dropFirst(12)
                 try? await Task.sleep(for: .milliseconds(8))
             }
-        } else if AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) != .success {
-            return .refused("This field did not accept the text.")
         }
         let moved = await settled(turn) { () -> Bool? in
-            guard let now = Self.selection(field)?.location, let start, now >= start + text.utf16.count else { return nil }
-            return true
+            if let now = Self.selection(field)?.location, let start, now >= start + text.utf16.count { return true }
+            if let value = AX.string(field, kAXValueAttribute), value != before, value.contains(text) { return true }
+            return nil
         }
         return moved == true ? ToolReply("Text inserted.") : .refused("The text may not have arrived in the field.")
     }
@@ -332,6 +449,7 @@ final class ControlTools {
             let names = [kAXRoleAttribute, kAXSubroleAttribute, "AXProtectedContent", kAXEnabledAttribute,
                          kAXChildrenAttribute, kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue",
                          kAXPositionAttribute, kAXSizeAttribute]
+            func plain(_ text: String) -> String { text.filter { !$0.unicodeScalars.allSatisfy(\.properties.isDefaultIgnorableCodePoint) } }
             var queue = [window], index = 0, found = [ScreenElement]()
             let deadline = ContinuousClock.now + .milliseconds(1800)
             while index < queue.count, index < 6000, found.count < limit, ContinuousClock.now < deadline {
@@ -341,18 +459,75 @@ final class ControlTools {
                 var raw: CFArray?
                 guard AXUIElementCopyMultipleAttributeValues(item, names as CFArray, [], &raw) == .success,
                       let values = raw as? [AnyObject], values.count == names.count,
-                      let role = values[0] as? String, values[1] as? String != "AXSecureTextField",
+                      let named = values[0] as? String, values[1] as? String != "AXSecureTextField",
                       values[2] as? Bool != true, values[3] as? Bool != false else { continue }
+                let role = values[1] as? String == "AXSearchField" ? "AXSearchField" : named
                 if !ScreenReader.isField(role) { queue += values[4] as? [AXUIElement] ?? [] }
                 guard ScreenReader.interactive.contains(role), let origin = AX.point(values[8]), let size = AX.size(values[9]),
                       bounds.intersects(CGRect(origin: origin, size: size)) else { continue }
-                let labels = values[5...7].compactMap { $0 as? String }.filter { !$0.isEmpty }
-                guard !labels.contains(where: ControlTools.sensitive), let label = labels.first, label.count <= 160,
+                let labels = values[5...7].compactMap { ($0 as? String).map(plain) }.filter { !$0.isEmpty }
+                guard !labels.contains(where: { ControlTools.sensitive($0) || ControlTools.showsSecret($0) }), let label = labels.first ?? (role == "AXSearchField" ? "Search" : nil), label.count <= 160,
                       !label.contains("://") else { continue }
                 found.append(ScreenElement(element: item, label: label, role: role, frame: CGRect(origin: origin, size: size)))
             }
             return found
         }.value
+    }
+
+    /// Puts the caret in a field and checks that it is there, so typing cannot land in another one.
+    private func enter(_ field: AXUIElement, _ app: NSRunningApplication, _ turn: Turn) async -> ToolReply {
+        AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        for wait in 0..<50 {
+            guard ready(turn), app.isActive else { return Self.stopped }
+            if let focus = Self.focus(app), ScreenReader.isSame(focus, as: field) { return ToolReply("Clicked.") }
+            // Some fields only listen to a real click.
+            if wait == 12, let box = AX.frame(field), let window = Self.window(app) { _ = await PageScroller.click(app, at: CGPoint(x: box.midX, y: box.midY), in: window) }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        return .refused("The field did not accept the click.")
+    }
+
+    /// Clicks a place the assistant saw in the picture.
+    private func click(at units: CGPoint, named name: String, _ app: NSRunningApplication, _ turn: Turn) async -> ToolReply {
+        guard screen.pid == app.processIdentifier, let scale = screen.scale, Self.window(app) == scale.frame, let point = scale.screen(units) else {
+            return .refused("That place is outside the window, or the window moved. Use @look.")
+        }
+        let pid = app.processIdentifier
+        func under() -> (target: AXUIElement?, label: String, risky: Bool, known: Bool) {
+            let root = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(root, 0.5)
+            var hit: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit) == .success, let hit else { return (nil, "", false, false) }
+            // Something as large as the page is only the background.
+            guard let target = ScreenReader.pressable(hit), let box = AX.frame(target), box.width * box.height < scale.frame.width * scale.frame.height * 0.4 else {
+                // The name of a whole page or drawing area says nothing about this spot.
+                let area = AX.frame(hit).map { $0.width * $0.height } ?? .infinity
+                return (nil, ScreenReader.name(hit), false, area < scale.frame.width * scale.frame.height * 0.04)
+            }
+            let identity = ScreenReader.identity(target)
+            return (target, identity.name.isEmpty ? ScreenReader.name(hit) : identity.name, identity.isRisky, true)
+        }
+        let first = under(), cursor = JarvisCursor.shared
+        if let target = first.target, !Self.safe(target) { return Self.invalid }
+        guard await cursor.glide(to: point, activity: UserActivity()), app.isActive, ready(turn) else { return Self.stopped }
+        defer { cursor.fade() }
+        // The assistant's word for it is not enough when the app gives no name.
+        if first.label.isEmpty || !first.known || first.risky || coreIsRiskyControl(label: first.label) || coreIsRiskyControl(label: name) {
+            cursor.highlight([CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)], seconds: ActionConfirmation.seconds)
+            guard await turn.confirm("Click here?", detail: "In \(app.localizedName ?? "this app"): \((first.label.isEmpty ? name : first.label).prefix(80))", action: "Click")
+            else { return .refused("Click cancelled.") }
+        }
+        let now = under()
+        guard now.label == first.label, now.risky == first.risky, now.known == first.known,
+              now.target.map({ target in first.target.map { CFEqual($0, target) } ?? false }) ?? (first.target == nil),
+              now.target.map(Self.safe) ?? true, Self.window(app) == scale.frame, !DesktopController.passwordFieldFocused(app), app.isActive, ready(turn) else { return Self.stale }
+        cursor.press()
+        if let target = now.target {
+            if ScreenReader.isField(target) { return await enter(target, app, turn) }
+            if AXUIElementPerformAction(target, kAXPressAction as CFString) == .success { return ToolReply("Clicked.") }
+            return .refused("Click unverified. Do not retry.")
+        }
+        return await PageScroller.click(app, at: point, in: scale.frame) ? ToolReply("Clicked.") : .refused("Click failed.")
     }
 
     private func click(_ item: ScreenElement, _ app: NSRunningApplication, _ turn: Turn) async -> ToolReply {
@@ -372,8 +547,8 @@ final class ControlTools {
               Self.safe(item.element), !DesktopController.passwordFieldFocused(app),
               app.isActive, ready(turn) else { return Self.stale }
         cursor.press()
-        let status = field ? AXUIElementSetAttributeValue(item.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-                           : AXUIElementPerformAction(item.element, kAXPressAction as CFString)
+        if field { return await enter(item.element, app, turn) }
+        let status = AXUIElementPerformAction(item.element, kAXPressAction as CFString)
         return status == .success ? ToolReply("Click submitted.") : .refused("Click unverified. Do not retry.")
     }
 }

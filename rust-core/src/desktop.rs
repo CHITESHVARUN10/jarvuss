@@ -184,6 +184,18 @@ fn apps(text: &str) -> Option<A> {
 
 /// "scroll.again" repeats the last direction, which Swift remembers.
 fn scrolling(text: &str) -> Option<A> {
+    // Speech recognition often writes "scroll" as one of these.
+    let text = &replace(r"(?i)^(?:school|score|scrolls|scrolled|scrawl|crawl|skull|stroll|scroll it) (?=\S)", text, "scroll ");
+    if let Some(action) = scroll_here(text) { return Some(action); }
+    // "scroll down in Brave". Swift ignores a place that is not an open app.
+    let g = captures(r"^((?:keep |continue )?scroll.*?) (?:in|on|inside|within) (?:the |my |this )?([\w .]{2,30}?)(?: app| browser| window| page| tab| screen)?$", text)?;
+    match scroll_here(&g[0])? {
+        A::Desktop { command } => full(&command.op, "", &alias::resolve(&g[1]), command.value),
+        _ => None,
+    }
+}
+
+fn scroll_here(text: &str) -> Option<A> {
     const LITTLE: &str = r"just a bit|just a little|(?:just )?a (?:little|tiny|small) bit(?: more)?|a (?:bit|little)(?: more)?|slightly|bit";
     const MUCH: &str = r"a lot(?: more)?|way|far|much more|much further|fast";
     let again = has(r"(?i)^(?:keep scrolling|continue scrolling|scroll (?:again|more|further|some more|on)|(?:a (?:little|bit)|a little bit) (?:more|further))$", text);
@@ -317,14 +329,55 @@ pub fn key_combo(raw: &str) -> Option<String> {
 
 const CONTROLS: &str = r"button|link|tab|checkbox|check box|menu|icon|field|option|switch|toggle|box|item|row";
 
+/// "type Gmail in the search box in the top left": the box is where, not what.
+fn typing_into(raw: &str) -> Option<A> {
+    let start = r"^(?:(?:(?:hey|ok|okay) )?jarvis[, ]+|please |(?:can|could|would|will) you )*(type|write|enter|put|search(?: for)?)";
+    let corner = r"((?:top|bottom|upper|lower|left|right|middle|cent(?:er|re))(?:[ -](?:left|right|middle|cent(?:er|re)))?)";
+    let kind = r"(search|address|url|text|message|chat|input|comment|subject|title|name|password)[ -]?(?:box|bar|field|area)";
+    let field = format!(r"(?:the |this |that |my )?(?:{corner} )?{kind}(?: (?:in|at|on|to|of|from) (?:the |my )?{corner}(?: (?:corner|side|part|half|hand side))?(?: of (?:the |my )?(?:screen|window|page|app))?)?");
+    let (verb, text, spot) = if let Some(g) = captures(&format!(r"{start}(?: in| out)?(?: in| into| inside| on)? {field}[,:]? (.+)$"), raw) {
+        (g[0].clone(), g[4].clone(), [g[1].clone(), g[2].clone(), g[3].clone()])
+    } else {
+        let g = captures(&format!(r"{start}(?: in| out)?:? (.+) (?:in|into|inside|on) {field}[.!]?$"), raw)?;
+        (g[0].clone(), g[1].clone(), [g[2].clone(), g[3].clone(), g[4].clone()])
+    };
+    let words = replace(r#"^["“]|["”]$"#, text.trim(), "");
+    let compound = has(r"(?i)(?:^|\s)(?:and|then)\s+(?:then\s+)?(?:press|hit|click|tap|save|scroll|open|close|search|enter)\b", &words);
+    // "Type into the search box in the top left" says where but not what.
+    let only_place = has(r"(?i)^(?:(?:in|at|on) (?:the )?)?(?:top|bottom|upper|lower|left|right|middle|cent(?:er|re))(?:[ -](?:left|right|corner|side))*$", &words) && has(r"(?i)\b(?:in|at|on) the (?:top|bottom|upper|lower|left|right|middle|cent)", raw);
+    if words.is_empty() || compound || only_place { return None; }
+    let corner = format!("{} {}", spot[0], spot[2]).to_lowercase().replace('-', " ").replace("upper", "top").replace("lower", "bottom")
+        .replace("centre", "center").replace("middle", "center");
+    let place = format!("{} {}", spot[1].to_lowercase(), corner.trim());
+    // One means press Return afterwards.
+    full("type.text", &words, place.trim(), i32::from(verb.to_lowercase().starts_with("search")))
+}
+
+/// "remove the cat from the screen", "clear what you drew".
+fn clearing(text: &str) -> Option<A> {
+    let verb = r"(?:clear|remove|erase|hide|delete|wipe|get rid of|take away|take off)";
+    let screen = r"(?: (?:on|from|off|in|of) (?:the |my |this )?screen(?: itself)?)";
+    let marks = r"(?:marks?|markings?|drawings?|annotations?|sketch(?:es)?|doodles?|arrows?|circles?|highlights?)";
+    if has(&format!(r"(?i)^{verb} (?:off )?(?:the |your |that |this |those |these |all |all the |all your )?{marks}{screen}?$"), text)
+        || has(&format!(r"(?i)^{verb} (?:everything|all|whatever|what|the things?|it|that|anything)?(?: of it)?(?: that| what| which)? ?(?:you|jarvis)(?:['’]ve| have| has)? (?:just )?(?:draw|draws|drew|drawn|drawed|made|put|added|marked){screen}?$"), text) {
+        return command("mark.clear");
+    }
+    let g = captures(&format!(r"^{verb} (.{{1,40}}?){screen}$"), text)?;
+    let target = replace(r"(?i)^(?:the|that|this|your|my) ", &g[0], "");
+    on("mark.clear", if has(r"(?i)^(?:everything|all|it|that|this|all of it|them)$", &target) { "" } else { &target })
+}
+
 fn screen(raw: &str, text: &str) -> Option<A> {
+    if let Some(action) = typing_into(raw.trim()).or_else(|| clearing(text)) { return Some(action); }
     // Typed text is literal: keep its capitals and closing punctuation.
     if let Some(g) = captures(r"^(?:(?:(?:hey|ok|okay) )?jarvis[, ]+|please )*type(?: in| out)?:? (.+)$", raw.trim()) {
         let words = replace(r#"^["“]|["”]$"#, g[0].trim(), "");
         let compound = has(r"(?i)\s(?:and|then)\s+(?:then\s+)?(?:press|hit|click|tap|save|scroll|open|close)\b", &words);
         // "Type 2 diabetes" and "type A personality" are not commands.
         if has(r"(?i)^(?:\d|one|two|a|b|o|i{1,3}) [a-z]+(?: [a-z]+)?$", &words) { return None; }
-        return if words.is_empty() || compound { None } else { on("type.text", &words) };
+        // A box was named in a way Jarvis could not place, so typing it all would be wrong.
+        let elsewhere = has(r"(?i)\b(?:in|into|inside)\b.*\b(?:search|address|url|text|message|chat|input)[ -]?(?:box|bar|field|area)\b", &words);
+        return if words.is_empty() || compound || elsewhere { None } else { on("type.text", &words) };
     }
     if let Some(g) = captures(r"^(?:press|hit|push)(?: the)? (.+?)(?: (?:key|keys))?$", text) {
         if let Some(keys) = key_combo(&g[0]) { return on("key.press", &keys); }
@@ -705,7 +758,7 @@ pub fn is_risky_control(label: String) -> bool {
 /// Safety verdict for clauses the user must confirm on screen. The general
 /// word filter would otherwise reject "delete" before Jarvis could ask.
 pub fn asks_first(raw: &str) -> bool {
-    matches!(parse(raw), Some(A::FileTask { .. })) || matches!(parse(raw), Some(A::Desktop { command }) if command.op == "system.empty_trash")
+    matches!(parse(raw), Some(A::FileTask { .. })) || matches!(parse(raw), Some(A::Desktop { command }) if ["system.empty_trash", "mark.clear"].contains(&command.op.as_str()))
 }
 
 #[cfg(test)]
@@ -773,6 +826,27 @@ mod tests {
             "play video games", "go 10 minutes", "open whatsapp and spotify", "open chat gpt", "search for messages in downloads"] {
             assert!(!matches!(parse(raw), Some(A::Desktop { command }) if command.op.starts_with("media.") || command.op.starts_with("chat.")), "{raw}");
         }
+    }
+
+    #[test]
+    fn a_named_place_is_not_part_of_the_words() {
+        let command = |raw: &str| match parse(raw) {
+            Some(A::Desktop { command }) => format!("{} {}{}@{}", command.op, command.value, command.target, command.place),
+            other => format!("{other:?}"),
+        };
+        for (raw, expected) in [
+            ("type in the search box Gmail", "type.text 0Gmail@search"), ("Type Gmail in the search box", "type.text 0Gmail@search"),
+            ("type into the address bar example.com", "type.text 0example.com@address"), ("could you type hello there in the message box", "type.text 0hello there@message"),
+            ("enter cat videos into the search bar", "type.text 0cat videos@search"), ("type hello in German", "type.text 0hello in German@"),
+            ("type designs in the search box in the top left", "type.text 0designs@search top left"), ("type designs in the top-left search box", "type.text 0designs@search top left"),
+            ("search for designs in the search bar at the upper right corner of the window", "type.text 1designs@search top right"),
+            ("type in the search box in the top left designs", "type.text 0designs@search top left"),
+            ("remove the cat from the screen", "mark.clear 0cat@"), ("remove what you draw", "mark.clear 0@"), ("erase everything you have drawn on the screen", "mark.clear 0@"),
+            ("delete the drawing", "mark.clear 0@"), ("clear the screen drawings", "None"), ("clear everything from the screen", "mark.clear 0@"),
+            ("scroll in the Brave Browser", "scroll.down 3@Brave Browser"), ("scroll down a little in Safari", "scroll.down 1@Safari"),
+            ("scroll up on this page", "scroll.up 3@"), ("school More", "scroll.again 3@"), ("school down a bit", "scroll.down 1@"), ("scroll a little", "scroll.down 1@"),
+        ] { assert_eq!(command(raw), expected, "{raw}"); }
+        for raw in ["school", "school of music", "crawl the website", "put the kettle on", "remove everything", "remove the cat", "type hello in the big search box over there"] { assert!(parse(raw).is_none(), "{raw}"); }
     }
 
     #[test]
@@ -868,4 +942,8 @@ mod tests {
         for label in ["Send", "Delete Account", "Pay now", "Don’t Save", "删除", "Sign in", "हटाएं", "Löschen", "Quit", "Shut Down", "Restart"] { assert!(is_risky_control(label.into()), "{label}"); }
         for label in ["Cancel", "Search", "Next", "Settings", "Close", "Resend later?"] { assert!(!is_risky_control(label.into()), "{label}"); }
     }
-}
+}    #[test]
+    fn a_place_alone_is_not_typed() {
+        assert!(typing_into("type into the search box in the top left").is_none());
+        assert!(typing_into("type left in the search box").is_some());
+    }

@@ -13,12 +13,13 @@ struct ScreenElement: @unchecked Sendable {
 /// every separate request is a round trip to the other app.
 enum ScreenReader {
     private static let names = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXHelpAttribute,
-                                kAXEnabledAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute, "AXPlaceholderValue"]
+                                kAXEnabledAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute, "AXPlaceholderValue", "AXProtectedContent", kAXSubroleAttribute]
     static let interactive: Set<String> = ["AXButton", "AXLink", "AXCheckBox", "AXSwitch", "AXRadioButton", "AXPopUpButton", "AXMenuButton",
         "AXMenuItem", "AXMenuBarItem", "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXTab", "AXDisclosureTriangle",
         "AXSlider", "AXIncrementor", "AXCell", "AXRow", "AXImage", "AXToolbarButton"]
 
-    static func elements(pid: pid_t, limit: Int = 6000, budget: Duration = .milliseconds(1800)) async -> [ScreenElement] {
+    static func elements(pid: pid_t, limit: Int = 6000, budget: Duration = .milliseconds(1800),
+                         skipsFields: Bool = false) async -> [ScreenElement] {
         await Task.detached(priority: .userInitiated) {
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, 0.6)
@@ -35,7 +36,11 @@ enum ScreenReader {
                 var raw: CFArray?
                 guard AXUIElementCopyMultipleAttributeValues(element, names as CFArray, AXCopyMultipleAttributeOptions(), &raw) == .success,
                       let values = raw as? [AnyObject], values.count == names.count else { continue }
-                let role = values[0] as? String ?? ""
+                var role = values[0] as? String ?? ""
+                // WhatsApp calls its search field static text.
+                if values[11] as? String == "AXSearchField" { role = "AXSearchField" }
+                // What someone typed, and anything an app protects, stays out with everything inside it.
+                if skipsFields, isField(role) || values[10] as? Bool == true || values[11] as? String == "AXSecureTextField" { continue }
                 let frame = AX.point(values[6]).flatMap { origin in AX.size(values[7]).map { CGRect(origin: origin, size: $0) } } ?? .zero
                 let children = values[8] as? [AXUIElement] ?? []
                 // Closed menus list every command in the app; only their titles are on screen.
@@ -46,6 +51,7 @@ enum ScreenReader {
                 let own = [values[1] as? String, values[2] as? String, text, values[9] as? String, values[4] as? String]
                 var label = own.compactMap { $0 }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? ""
                 if label.isEmpty, interactive.contains(role) { label = childText(children) }
+                label = label.filter { !$0.unicodeScalars.allSatisfy(\.properties.isDefaultIgnorableCodePoint) }
                 guard !label.isEmpty, label.count <= 200 else { continue }
                 if interactive.contains(role) || role == "AXStaticText" {
                     found.append(ScreenElement(element: element, label: label, role: role, frame: frame))
@@ -99,6 +105,35 @@ enum ScreenReader {
             current = AX.element(candidate, kAXParentAttribute)
         }
         return nil
+    }
+
+    /// Where a few words are inside a text on screen, in Accessibility coordinates.
+    static func place(of words: String, pid: pid_t) async -> CGRect? {
+        let texts = await elements(pid: pid, skipsFields: true).filter { $0.label.range(of: words, options: [.caseInsensitive, .diacriticInsensitive]) != nil && $0.label.count > words.count }
+        // Containers repeat the words of the text inside them.
+        for item in texts.sorted(by: { $0.label.count < $1.label.count }).prefix(6) {
+            AXUIElementSetMessagingTimeout(item.element, 0.3)
+            guard let value = AX.string(item.element, kAXValueAttribute), let found = value.range(of: words, options: [.caseInsensitive, .diacriticInsensitive]) else { continue }
+            let part = NSRange(found, in: value)
+            var range = CFRange(location: part.location, length: part.length), raw: CFTypeRef?, box = CGRect.zero
+            guard let argument = AXValueCreate(.cfRange, &range),
+                  AXUIElementCopyParameterizedAttributeValue(item.element, kAXBoundsForRangeParameterizedAttribute as CFString, argument, &raw) == .success,
+                  let raw, CFGetTypeID(raw) == AXValueGetTypeID(), AXValueGetValue(raw as! AXValue, .cgRect, &box),
+                  box.width > 2, box.height > 2, item.frame.insetBy(dx: -4, dy: -4).contains(CGPoint(x: box.midX, y: box.midY)) else { continue }
+            return box
+        }
+        return nil
+    }
+
+    static func isField(_ element: AXUIElement) -> Bool {
+        isField(AX.string(element, kAXRoleAttribute) ?? "") || AX.string(element, kAXSubroleAttribute) == "AXSearchField"
+    }
+
+    /// Some search fields hand the caret to a smaller field inside them.
+    static func isSame(_ focus: AXUIElement, as field: AXUIElement) -> Bool {
+        if CFEqual(focus, field) { return true }
+        guard isField(focus), let inner = AX.frame(focus), let outer = AX.frame(field) else { return false }
+        return outer.insetBy(dx: -4, dy: -4).contains(inner)
     }
 
     static func isField(_ role: String) -> Bool { ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(role) }

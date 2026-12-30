@@ -173,6 +173,7 @@ final class AppState: ObservableObject {
     private var pendingWakeWordDetected = false
     private var pendingWakeWordDetectedAt = Date.distantPast
     private var isStoppingMicrophone = false
+    var lastIgnored = ""
     @Published private(set) var livePartial = ""
     /// The wake word was said alone, so the next phrase is the command.
     private var awaitingCommandAfterWake = false
@@ -1157,7 +1158,9 @@ final class AppState: ObservableObject {
         }
         // People nearby are heard too, so only what sounds meant for Jarvis is sent.
         guard named || LiveAgent.shared.asksBack || isActionable(spoken) || Self.isRequest(spoken) else {
-            appendLog("[Assistant] Ignored: '\(spoken)' does not sound like a request.")
+            // A noisy room can repeat one word for minutes.
+            if spoken != lastIgnored { appendLog("[Assistant] Ignored: '\(spoken)' does not sound like a request.") }
+            lastIgnored = spoken
             return
         }
         guard let command = TranscriptSanitizer.cleanVoiceSegment(spoken, onLog: { [weak self] in self?.appendLog($0) }).map(repairSpokenCommand)
@@ -1220,7 +1223,8 @@ final class AppState: ObservableObject {
         "click", "tap", "press", "type", "write", "scroll", "select", "point", "circle", "draw", "highlight", "clear", "copy", "paste", "undo",
         "send", "reply", "draft", "email", "message", "call", "remind", "add", "book", "delete", "remove", "move", "rename", "save", "download",
         "minimize", "minimise", "maximize", "maximise", "put", "bring", "use", "read", "summarize", "summarise", "explain", "tell", "give",
-        "help", "check", "look", "translate", "compare", "change", "fix", "fill", "log", "refresh", "reload", "rewind", "continue", "again",
+        "help", "check", "look", "list", "name", "count", "describe", "watch", "erase", "wipe", "rub", "sketch", "paint", "zoom", "drag", "tick", "enter", "hide",
+        "arrange", "sort", "filter", "order", "pick", "choose", "subscribe", "join", "answer", "translate", "compare", "change", "fix", "fill", "log", "refresh", "reload", "rewind", "continue", "again",
     ]
     private static let questionOpeners: Set<String> = ["what", "what's", "whats", "where", "where's", "how", "who", "when", "why", "which",
                                                        "is", "are", "does", "do", "did", "i", "let's", "lets", "could", "would", "will"]
@@ -1233,6 +1237,10 @@ final class AppState: ObservableObject {
         else { return false }
         if requestOpeners.contains(first) { return true }
         if first == "i" { return ["want", "need", "would", "like"].contains { words.dropFirst().prefix(2).contains($0) } }
+        // "At the top right, can you click on my picture."
+        let asks = zip(words, words.dropFirst()).contains { ["can", "could", "would", "will"].contains($0) && $1 == "you" }
+        if asks, words.count >= 4 { return true }
+        if ["in", "at", "on", "from", "under", "inside"].contains(first), words.contains(where: { requestOpeners.contains($0) || commandOpeners.contains($0) }) { return true }
         if questionOpeners.contains(first) { return words.count >= 3 }
         return corePrepareCommandPlan(raw: text).actions?.isEmpty == false
     }
@@ -1262,6 +1270,7 @@ final class AppState: ObservableObject {
 
     private func showLiveFeedback(_ text: String, icon: String) {
         guard presentsUI else { return }
+        if LiveAgent.shared.isEnabled { return AgentBadge.shared.say(text, good: icon == "checkmark") }
         FloatPanel.show(text: text, icon: icon, duration: 2, title: "Jarvis", meta: "Live listening")
     }
 

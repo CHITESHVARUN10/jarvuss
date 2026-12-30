@@ -31,10 +31,13 @@ final class ClaudeAgent: AgentProgram {
         child?.send(["type": "control_request", "request_id": name, "request": args.merging(["subtype": name]) { _, new in new }])
     }
 
-    override func prompt(_ text: String) {
+    override func prompt(_ text: String, image: Data?) {
         streamed = false
         verified = false
-        child?.send(["type": "user", "message": ["role": "user", "content": text], "parent_tool_use_id": NSNull()])
+        let content: Any = image.map { image -> Any in
+            [["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": image.base64EncodedString()]], ["type": "text", "text": text]] as [JSON]
+        } ?? text
+        child?.send(["type": "user", "message": ["role": "user", "content": content], "parent_tool_use_id": NSNull()])
     }
 
     override func interrupt() { control("interrupt") }

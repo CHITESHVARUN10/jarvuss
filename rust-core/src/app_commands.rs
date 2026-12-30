@@ -97,6 +97,7 @@ pub fn parse_at<T: TimeZone>(raw: &str, now_local: DateTime<T>) -> Option<AppCom
         (r"^find (?:my|the|a) note (?:about|on) (.+)\z", "notes.find"),
         (r"^open (?:my|the) note (?:called|named) (.+)\z", "notes.open"),
         (r"^switch to (?:the |my )?(.+) tab\z", "tabs.find"),
+        (r"^(?:open|go to|show(?: me)?|bring up|switch(?: over)? to|change to|jump to) (?:the |my )(.+?) tab(?: (?:in|on|of) (?:the |my )?(brave|(?:google )?chrome|safari|browser)(?: browser)?)?\z", "tabs.find"),
         (r"^find (?:the |my |a )?tab (?:about|for|called) (.+)\z", "tabs.find"),
         (
             r"^(?:add|save) (?:this|the current) page to (?:my |the )?(?:safari )?reading list\z",
@@ -117,13 +118,15 @@ pub fn parse_at<T: TimeZone>(raw: &str, now_local: DateTime<T>) -> Option<AppCom
             let target = g.first().map_or("", String::as_str);
             if op == "tabs.find"
                 && has(
-                    r"(?i)^(?:(?:the |my )?(?:next|previous|last|current|other|new|first|second|third|\d+)|the|my)\z",
+                    r"(?i)^(?:(?:the |my )?(?:next|previous|last|current|other|new|new private|new incognito|private|incognito|same|first|second|third|fourth|fifth|\d+)|the|my)\z",
                     target,
                 )
             {
                 return None;
             }
-            return command(op, target, "", 0, 0);
+            let browser = g.get(1).map_or("", String::as_str).to_lowercase();
+            let browser = ["brave", "chrome", "safari"].into_iter().find(|name| browser.contains(name)).unwrap_or("");
+            return command(op, target, browser, 0, 0);
         }
     }
     None
@@ -333,7 +336,7 @@ mod tests {
             ("notes.create", "make a note saying buy milk|create a note that says Pick up tea|take a note saying how are you?|make a note saying 你好|please make a note saying A & B"),
             ("notes.find", "find my note about X|find the note about plans|find a note on music"),
             ("notes.open", "open the note called X|open my note named work|open my note called books"),
-            ("tabs.find", "switch to the YouTube tab|find the tab about X|switch to Slack tab|find my tab for hotels|find a tab called Maps|switch to my project tab"),
+            ("tabs.find", "switch to the YouTube tab|find the tab about X|switch to Slack tab|find my tab for hotels|find a tab called Maps|open the YouTube tab|open the YouTube tab in the brave|go to my Gmail tab in Chrome|switch to my project tab"),
             ("safari.reading", "add this page to my reading list|save this page to the reading list|add the current page to Safari reading list"),
             ("maps.directions", "directions to X|give me directions to the station|get directions to a café|show me directions to work"),
             ("maps.nearby", "find coffee near me|find a library near me|find petrol stations near me"),

@@ -98,6 +98,38 @@ pub fn validate_raw(command: &str) -> SafetyVerdict {
     run_checks(&command.to_lowercase(), command)
 }
 
+/// For requests that go to the assistant. It has no shell and no file access,
+/// and Jarvis asks before it deletes, sends or pays. So only requests that name
+/// commands, files, disks or apps are stopped, not "remove the last word".
+#[uniffi::export]
+pub fn request_safety(raw: String) -> SafetyVerdict {
+    static SHELL: OnceLock<Regex> = OnceLock::new();
+    static LOSS: OnceLock<Regex> = OnceLock::new();
+    static STORED: OnceLock<Regex> = OnceLock::new();
+    static PACKAGE: OnceLock<Regex> = OnceLock::new();
+    let verdict = crate::command_policy::command_safety(raw.clone());
+    static PLACE: OnceLock<Regex> = OnceLock::new();
+    let lower = raw.to_lowercase();
+    // The normal commands do not know these words, so they never ask about them.
+    let unknown = ["destroy", "overwrite", "shred"].iter().any(|word| lower.contains(word));
+    if matches!(verdict, SafetyVerdict::Allowed) && !unknown { return verdict; }
+    // "The last word in this app" is about the word.
+    let lower = PLACE.get_or_init(|| Regex::new(r"\b(in|on|from|inside) (this|the|that) (app|application)\b").expect("place regex")).replace_all(&lower, "").into_owned();
+    let is = |cell: &'static OnceLock<Regex>, pattern: &str| cell.get_or_init(|| Regex::new(pattern).expect("request regex")).is_match(&lower);
+    if sudo_re().is_match(&lower) || is(&SHELL, r"\b(rm|rmdir|mkfs|fdisk|shred|truncate|diskutil|chmod|chown|killall)\b|\bdd if=") {
+        return SafetyVerdict::Blocked { reason: "Jarvis does not run Terminal commands that delete or change files.".into() };
+    }
+    if is(&LOSS, r"\b(delete|remove|trash|format|wipe|erase|overwrite|destroy|clear)\b")
+        && is(&STORED, r"\b(files?|folders?|director(y|ies)|disks?|drives?|volumes?|partitions?|ssd|desktop|downloads|documents|library|system|mac|macbook|computer|laptop|apps?|applications?|backups?|repos?|repository|database|terminal)\b|~/|(^|\s)/\w|\w\.(pdf|docx?|xlsx?|pptx?|txt|md|zip|png|jpe?g|mov|mp4|swift|rs|py|js|ts|json|app|dmg)\b") {
+        return SafetyVerdict::Blocked { reason: "Jarvis does not delete files, folders or apps this way. Say “move resume.pdf in Downloads to the Trash” for one file.".into() };
+    }
+    if is(&PACKAGE, r"\b(brew|npm|pip3?|gem|cargo|yarn|pnpm|pod|apt|apt-get|yum|dnf) (install|add)\b") { return verdict; }
+    match PROTECTED_PATHS.iter().find(|path| lower.contains(&path.to_lowercase())) {
+        Some(path) => SafetyVerdict::Blocked { reason: format!("Access to '{path}' is restricted.") },
+        None => SafetyVerdict::Allowed,
+    }
+}
+
 /// Validate a single planned action before it executes.
 pub fn validate_action(action: &crate::PlannedAction) -> SafetyVerdict {
     use crate::PlannedAction as A;
@@ -166,6 +198,17 @@ mod tests {
             validate_raw("open Chrome"),
             SafetyVerdict::Allowed
         ));
+    }
+
+    #[test]
+    fn requests_are_judged_by_what_would_be_lost() {
+        for raw in ["remove everything", "remove the cat", "delete the last word", "remove the text in the search bar", "delete this email", "remove the last word in this app", "format this as a list", "install the update", "open Chrome"] {
+            assert_eq!(request_safety(raw.into()), SafetyVerdict::Allowed, "{raw}");
+        }
+        for raw in ["sudo reboot", "rm -rf ~", "delete all my files", "destroy all files", "delete the files in this app", "remove the old folders", "erase the disk", "wipe my mac", "uninstall and remove the app", "delete everything in /Users"] {
+            assert!(matches!(request_safety(raw.into()), SafetyVerdict::Blocked { .. }), "{raw}");
+        }
+        assert!(matches!(request_safety("brew install wget".into()), SafetyVerdict::InstallPreview { .. }));
     }
 
     #[test]

@@ -70,6 +70,20 @@ struct FinderFiles {
         }
     }
 
+    /// Opens a file for "open resume". The name must start the file's own
+    /// name, because the user may have meant an app. Nil means no such file.
+    func open(named name: String) async -> ControllerResult? {
+        guard case .success(let files) = await find(LocalSearchRequest(query: name)),
+              let file = files.first(where: { Self.starts($0.name, with: name) }) else { return nil }
+        return await act(FileTask(operation: .open, request: LocalSearchRequest(query: name)), on: [file.url])
+    }
+
+    static func starts(_ file: String, with name: String) -> Bool {
+        func words(_ text: String) -> [Substring] { text.lowercased().split { !$0.isLetter && !$0.isNumber } }
+        let wanted = words(name)
+        return !wanted.isEmpty && words(file).starts(with: wanted)
+    }
+
     static func list(_ files: [FileSearchResult]) -> String {
         files.prefix(5).enumerated().map { "\($0.offset + 1). \($0.element.name) — \($0.element.url.deletingLastPathComponent().lastPathComponent)" }
             .joined(separator: "\n") + (files.count > 5 ? "\n…and \(files.count - 5) more" : "")

@@ -20,6 +20,9 @@ enum SafetyGuard {
         RustPipeline.map(coreCommandSafety(raw: command))
     }
 
+    /// For words that only the assistant will read. See `request_safety`.
+    static func validate(request: String) -> SafetyVerdict { RustPipeline.map(coreRequestSafety(raw: request)) }
+
     /// Validate a single PlannedAction before it executes.
     static func validate(action: PlannedAction) -> SafetyVerdict {
         switch action {

@@ -74,6 +74,51 @@ final class AppController {
         let workspace = NSWorkspace.shared
         return workspace.urlForApplication(withBundleIdentifier: name)
             ?? workspace.fullPath(forApplication: name).map { URL(fileURLWithPath: $0) }
+            ?? installed(named: name)
+    }
+
+    /// Spoken names leave out punctuation, spacing and endings such as "(Beta)".
+    private static func installed(named name: String) -> URL? {
+        let apps = installedApps()
+        guard let index = closest(to: name, in: apps.map { $0.deletingPathExtension().lastPathComponent }) else { return nil }
+        return apps[index]
+    }
+
+    /// Installed apps whose name starts with what was said, for "did you mean".
+    static func similar(to name: String) -> [String] {
+        let wanted = plainName(name)
+        guard wanted.count >= 2 else { return [] }
+        return Array(installedApps().map { $0.deletingPathExtension().lastPathComponent }.filter { plainName($0).hasPrefix(wanted) }.sorted().prefix(4))
+    }
+
+    private static func installedApps() -> [URL] {
+        let files = FileManager.default, home = files.homeDirectoryForCurrentUser.path
+        let folders = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", home + "/Applications"]
+        return folders.flatMap { folder in
+            ((try? files.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".app") }.map { URL(fileURLWithPath: folder + "/" + $0) }
+        }
+    }
+
+    /// The one name that fits, or nil when none or several do.
+    static func closest(to spoken: String, in names: [String]) -> Int? {
+        let wanted = plainName(spoken)
+        guard wanted.count >= 2 else { return nil }
+        for fits in [{ plainName($0) == wanted }, { shortName($0) == shortName(spoken) }] as [(String) -> Bool] {
+            let found = names.indices.filter { fits(names[$0]) }
+            if !found.isEmpty { return found.count == 1 ? found[0] : nil }
+        }
+        // "Visual Studio" for Visual Studio Code. One word is too little to go on.
+        guard spoken.split(separator: " ").count > 1 else { return nil }
+        let found = names.indices.filter { plainName(names[$0]).hasPrefix(wanted) }
+        return found.count == 1 ? found[0] : nil
+    }
+
+    private static func plainName(_ name: String) -> String {
+        name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).filter { $0.isLetter || $0.isNumber }
+    }
+
+    private static func shortName(_ name: String) -> String {
+        plainName(name.replacingOccurrences(of: #"(?i)\s*(\([^)]*\)|\b(beta|alpha|nightly|canary|preview|app|desktop|browser)\b)"#, with: "", options: .regularExpression))
     }
 
     /// Structured result: success comes from the process exit, not from
@@ -164,6 +209,7 @@ final class AppController {
     static func matchesApp(_ query: String, name: String?, bundleURL: URL?, identifier: String?) -> Bool {
         [name, bundleURL?.deletingPathExtension().lastPathComponent, identifier]
             .compactMap { $0 }.contains { $0.caseInsensitiveCompare(query) == .orderedSame }
+            || name.map { !shortName(query).isEmpty && shortName($0) == shortName(query) } == true
     }
 
     func open(appName: String) -> String {

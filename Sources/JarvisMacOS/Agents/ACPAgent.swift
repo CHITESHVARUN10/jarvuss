@@ -8,7 +8,8 @@ final class ACPAgent: AgentProgram {
     private var option: String?, effortOption: String?
     private var selected: String?, initial: String?
     private var levels = [String](), level: String?
-    private var waiting: String?
+    private var waiting: (text: String, image: Data?)?
+    private var seesPictures = false
     private var serial = 0
     private var requests = [Int: String]()
 
@@ -84,8 +85,8 @@ final class ACPAgent: AgentProgram {
         child?.send(["jsonrpc": "2.0", "method": "session/cancel", "params": ["sessionId": session]])
     }
 
-    override func prompt(_ text: String) {
-        waiting = text
+    override func prompt(_ text: String, image: Data?) {
+        waiting = (text, image)
         settle()
     }
 
@@ -100,9 +101,9 @@ final class ACPAgent: AgentProgram {
         } else if let effortOption, let wanted = [effort, "none", "low"].compactMap({ $0 }).first(where: levels.contains), wanted != level {
             level = wanted
             call("session/set_config_option", ["sessionId": session, "configId": effortOption, "value": wanted])
-        } else if let text = waiting {
+        } else if let next = waiting {
             waiting = nil
-            submit(text)
+            submit(next.text, next.image)
         } else { connected() }
     }
 
@@ -113,8 +114,13 @@ final class ACPAgent: AgentProgram {
         level = effort["currentValue"] as? String
     }
 
-    private func submit(_ text: String) {
-        call("session/prompt", ["sessionId": session, "prompt": [["type": "text", "text": text]]])
+    private func submit(_ text: String, _ image: Data?) {
+        var parts: [JSON] = [["type": "text", "text": text]]
+        if let image {
+            parts.append(seesPictures ? ["type": "image", "mimeType": "image/jpeg", "data": image.base64EncodedString()]
+                                      : ["type": "text", "text": "This program cannot open the picture. Use the list and @read."])
+        }
+        call("session/prompt", ["sessionId": session, "prompt": parts])
     }
 
     override func receive(_ message: JSON) {
@@ -137,6 +143,7 @@ final class ACPAgent: AgentProgram {
         switch method {
         case "initialize":
             guard result["protocolVersion"] as? Int == 1, let child else { unsafe(); return }
+            seesPictures = ((result["agentCapabilities"] as? JSON)?["promptCapabilities"] as? JSON)?["image"] as? Bool == true
             call("session/new", ["cwd": child.cwd.path, "mcpServers": []])
         case "session/new":
             guard let id = result["sessionId"] as? String, !id.isEmpty else { malformed(); return }

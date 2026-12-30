@@ -61,7 +61,7 @@ final class LiveAgent: ObservableObject {
     @Published var isEnabled = false {
         didSet {
             guard isEnabled != oldValue else { return }
-            if isEnabled { warm() } else { close("\(kind.name) is off.") }
+            if isEnabled { warm(); ScreenPicture.warm() } else { tools.mayRead = false; close("\(kind.name) is off.") }
         }
     }
     @Published private(set) var kind: AgentKind
@@ -89,11 +89,16 @@ final class LiveAgent: ObservableObject {
     private var steps: AsyncStream<Result<AgentStep, StepError>>.Continuation?
     /// The assistant has been asked and has not finished writing.
     private var writing = false
+    private var wantsText = false, wantsPicture = false
+    /// Finished steps of this request, for the badge.
+    @Published private(set) var trail: [String] = []
+    @Published private(set) var asking = ""
     private var asked = 0
     private var stale = false
     /// Finished requests, so "now make it bigger" keeps its meaning in a new conversation.
     private var history: [(request: String, outcome: String)] = []
     private var request = ""
+    private var began = ContinuousClock.now
     private var idle: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard, tools: ControlTools? = nil, takeover: (() -> Bool)? = nil,
@@ -115,6 +120,20 @@ final class LiveAgent: ObservableObject {
     var isReady: Bool { isEnabled }
     /// The last reply asked something, so the next words are the answer.
     private(set) var asksBack = false
+
+    var isBusy: Bool { pending != nil }
+
+    /// A direct command found nothing, so the assistant gets the same words.
+    func run(_ spoken: String, afterFailed action: String, because reason: String) async -> ControllerResult {
+        log("The direct command failed, so \(kind.name) tries: \(reason)")
+        return await run("\(spoken)\n(Jarvis already tried “\(action)”: \(reason))")
+    }
+
+    private func log(_ text: String) {
+        AppState.shared?.appendLog("[Assistant] " + (ControlTools.sensitive(text) ? "(private text left out)" : String(text.prefix(500))))
+    }
+
+    private func milliseconds(_ start: ContinuousClock.Instant) -> Int { Int((ContinuousClock.now - start) / .milliseconds(1)) }
 
     func warm() {
         guard isReady else { return }
@@ -202,9 +221,12 @@ final class LiveAgent: ObservableObject {
             return ControllerResult(message: "\(kind.name) isn’t installed on this Mac.", success: false)
         }
         if kind != self.kind {
+            // Permission to read was given for one company only.
+            tools.mayRead = false
             close("Switched to \(kind.name).")
             // What one company was told is not passed on to another.
             history = []
+            ScreenMarks.shared.clear()
             self.kind = kind
             defaults.set(kind.rawValue, forKey: Self.kindKey)
             warm()
@@ -222,9 +244,14 @@ final class LiveAgent: ObservableObject {
         }
         self.turn = turn
         self.request = request
+        began = .now
+        let model = model(for: kind), effort = effort(for: kind)
+        log("→ \(kind.name) (\(model.isEmpty ? "default model" : model)\(effort.isEmpty ? "" : ", " + effort)), front app \(FrontApp.shared.target?.localizedName ?? "none"): '\(request)'")
         idle?.cancel()
         tools.bind(turn)
-        ScreenMarks.shared.clear()
+        ScreenMarks.shared.begin(request)
+        trail = []
+        asking = request.components(separatedBy: "\n").first ?? request
         activity = .thinking
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -246,45 +273,75 @@ final class LiveAgent: ObservableObject {
         if writing { drop() }
         guard self.turn === turn else { return }
         let agent = session()
-        var message = AgentSteps.message(request, screen: await tools.readScreen(), earlier: asked == 0 ? history : [])
+        var message = AgentSteps.message(request, screen: await tools.readScreen(), drawings: ScreenMarks.shared.drawings, earlier: asked == 0 ? history : [])
+        var image: Data?
         for _ in 0..<12 {
             guard self.turn === turn else { return }
-            let report = await exchange(message, agent, turn)
+            let report = await exchange(message, image, agent, turn)
             guard self.turn === turn, let report else { return }
             activity = .thinking
-            message = AgentSteps.message(report, screen: await tools.readScreen() ?? "Jarvis cannot read this app.")
+            image = nil
+            var screen = await tools.readScreen() ?? "Jarvis cannot read this app."
+            if wantsText {
+                wantsText = false
+                let text = await tools.readText(for: kind.name, sentTo: kind.recipient)
+                guard self.turn === turn else { return }
+                log("Read the screen: \(text.map { "\($0.count) characters" } ?? "not possible here")")
+                screen += "\n\n" + (text ?? "Jarvis cannot read the text here.")
+            }
+            if wantsPicture {
+                wantsPicture = false
+                let picture = await tools.picture(for: kind.name, sentTo: kind.recipient)
+                guard self.turn === turn else { return }
+                image = picture.image
+                log(image.map { "Took a picture of the app: \($0.count / 1024) KB" } ?? "No picture: \(picture.problem)")
+                screen += "\n\n" + (image == nil ? picture.problem : "The attached picture shows the same window. Positions in it match the list.")
+            }
+            message = AgentSteps.message(report, screen: screen, drawings: ScreenMarks.shared.drawings)
         }
         if self.turn === turn { finish(ControllerResult(message: "I couldn’t finish that. Try asking for one part of it.", success: false)) }
     }
 
     /// Runs steps while the assistant writes. Returns what to tell it next, or nil when the request is over.
-    private func exchange(_ message: String, _ agent: any AgentSession, _ turn: ControlTools.Turn) async -> String? {
+    private func exchange(_ message: String, _ image: Data?, _ agent: any AgentSession, _ turn: ControlTools.Turn) async -> String? {
         let (stream, continuation) = AsyncStream.makeStream(of: Result<AgentStep, StepError>.self)
         reader = StepReader()
         steps = continuation
         writing = true
         asked += 1
-        Task { await agent.startTurn(text: message) }
+        let sent = ContinuousClock.now
+        var first = true
+        Task { await agent.startTurn(text: message, image: image) }
         var results: [String] = [], next: String?, summary: String?
         for await item in stream {
             guard self.turn === turn, !Task.isCancelled else { return nil }
             // Whatever follows was written before the assistant knew the outcome.
             guard next == nil, summary == nil else { continue }
+            if first { first = false; log("First step after \(milliseconds(sent)) ms.") }
             guard case .success(let step) = item else {
-                if case .failure(let error) = item { next = "Jarvis does not know this step: \(error.line)" }
+                if case .failure(let error) = item {
+                    log("✗ Unknown step: \(error.line)")
+                    next = "Jarvis does not know this step: \(error.line)"
+                }
                 continue
             }
             if step.verb == .done { summary = step.target; continue }
             if step.verb == .look { next = "Here is the screen now. Continue."; continue }
+            if step.verb == .see { wantsPicture = true; next = "Here is the screen with a picture. Continue."; continue }
+            if step.verb == .read { wantsText = true; next = "Here is the screen with its text. Continue."; continue }
             activity = .acting(step.title)
+            let started = ContinuousClock.now
             let reply = await tools.perform(step)
             guard self.turn === turn, !Task.isCancelled else { return nil }
+            if reply.success, trail.last != step.title { trail.append(step.title) }
             activity = .thinking
+            log("\(reply.success ? "✓" : "✗") @\(step.verb.rawValue) \(step.target.prefix(120)) (\(milliseconds(started)) ms)\(reply.success ? "" : ": " + reply.text)")
             results.append("@\(step.verb.rawValue) \(step.target.prefix(80)): \(reply.success ? "done" : "failed. " + reply.text)")
             if !reply.success { next = "The last step failed and later steps were skipped. Continue another way." }
         }
         guard self.turn === turn, !Task.isCancelled else { return nil }
         if let next { return (results + [next]).joined(separator: "\n") }
+        if !reader.prose.isEmpty { log("Said outside a step: \(reader.prose)") }
         let prose = reader.prose
         let answer = summary ?? (prose.isEmpty && !results.isEmpty ? "Done." : prose)
         finish(answer.isEmpty ? ControllerResult(message: "\(kind.name) stopped without an answer.", success: false)
@@ -327,6 +384,9 @@ final class LiveAgent: ObservableObject {
     private func finish(_ result: ControllerResult) {
         guard let waiting = pending else { return }
         pending = nil
+        wantsText = false
+        wantsPicture = false
+        log("\(result.success ? "Finished" : "Stopped") after \(milliseconds(began)) ms: \(result.message)")
         turn?.end()
         turn = nil
         tools.bind(nil)

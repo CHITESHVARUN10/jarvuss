@@ -244,7 +244,7 @@ enum AppCommands {
     private static let browsers: [PageMediaBrowser] = [.safari, .chrome, .brave]
 
     private static func automate(_ c: AppCommandRequest) async throws -> ControllerResult {
-        let running = c.op == "tabs.find" ? browsers.filter { !NSRunningApplication.runningApplications(withBundleIdentifier: $0.rawValue).isEmpty } : []
+        let running = c.op == "tabs.find" ? browsers.filter { (c.detail.isEmpty || "\($0)" == c.detail) && !NSRunningApplication.runningApplications(withBundleIdentifier: $0.rawValue).isEmpty } : []
         let front = c.op.hasPrefix("slides.") || c.op == "safari.reading" ? FrontApp.shared.target?.bundleIdentifier : nil
         guard let script = script(c, front: front, running: running) else {
             if c.op == "safari.reading" { return failure("Bring the Safari page to the front first.") }

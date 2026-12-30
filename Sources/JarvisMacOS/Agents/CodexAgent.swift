@@ -133,7 +133,7 @@ final class CodexAgent: AgentSession {
         } catch { if !active { report(error) }; return [] }
     }
 
-    func startTurn(text: String) async {
+    func startTurn(text: String, image: Data?) async {
         guard !closed, !active else { return }
         retry = true
         active = true
@@ -142,7 +142,8 @@ final class CodexAgent: AgentSession {
         do {
             try await prepare()
             guard active, generation == current, let server, let threadID else { return }
-            var params: Object = ["threadId": threadID, "environments": [], "effort": effort ?? "low", "input": [["type": "text", "text": text]]]
+            let picture: [Object] = image.map { [["type": "image", "url": "data:image/jpeg;base64," + $0.base64EncodedString()]] } ?? []
+            var params: Object = ["threadId": threadID, "environments": [], "effort": effort ?? "low", "input": [["type": "text", "text": text]] + picture]
             params["model"] = model ?? defaultModel
             _ = try await server.call("turn/start", params) { [weak self] response in
                 if self?.generation == current { self?.turnID = (response["turn"] as? Object)?["id"] as? String }

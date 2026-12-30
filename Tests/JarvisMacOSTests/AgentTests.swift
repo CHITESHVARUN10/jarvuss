@@ -295,7 +295,7 @@ final class AgentTests: XCTestCase {
         var cancelled = false
         init(_ script: [AgentEvent]) { self.script = script }
         func warm() async {}
-        func startTurn(text: String) async { script.forEach { stream.continuation.yield($0) } }
+        func startTurn(text: String, image: Data?) async { script.forEach { stream.continuation.yield($0) } }
         func cancel() { cancelled = true }
         func setModel(_ model: String?, effort: String?) {}
         func models() async -> [AgentModel] { [] }
@@ -368,7 +368,7 @@ final class AgentTests: XCTestCase {
         var events: AsyncStream<AgentEvent> { stream.stream }
         var asked: [String] = [], cancelled = 0
         func warm() async {}
-        func startTurn(text: String) async { asked.append(text) }
+        func startTurn(text: String, image: Data?) async { asked.append(text) }
         func cancel() { cancelled += 1; stream.continuation.yield(.turnFinished) }
         func setModel(_ model: String?, effort: String?) {}
         func models() async -> [AgentModel] { [] }

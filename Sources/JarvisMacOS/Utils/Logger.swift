@@ -9,6 +9,11 @@ final class Logger {
             .appendingPathComponent("logs", isDirectory: true)
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         self.logURL = logURL ?? support.appendingPathComponent("commands.log")
+        if let size = (try? fileManager.attributesOfItem(atPath: self.logURL.path))?[.size] as? Int, size > 5_000_000 {
+            let previous = support.appendingPathComponent("commands.previous.log")
+            try? fileManager.removeItem(at: previous)
+            try? fileManager.moveItem(at: self.logURL, to: previous)
+        }
         if !fileManager.fileExists(atPath: self.logURL.path) {
             fileManager.createFile(atPath: self.logURL.path, contents: nil)
         }
@@ -17,8 +22,9 @@ final class Logger {
     @discardableResult
     func log(event: String) -> String {
         let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let timestamp = formatter.string(from: Date())
-        let line = "[\(timestamp)] \(event)"
+        let line = "[\(timestamp)] \(Self.entersSecret(event) ? "(a request to enter a password was left out)" : event)"
         let persisted = line + "\n"
 
         print(line)
@@ -32,6 +38,18 @@ final class Logger {
         }
 
         return line
+    }
+
+    /// "Type hunter42 in the password field", in any order.
+    static func entersSecret(_ text: String) -> Bool {
+        text.range(of: #"(?i)\b(type|enter|write|put|fill|paste)\b.*\b(password|passcode|passphrase|pin code|verification code|card number|cvv)\b"#, options: .regularExpression) != nil
+    }
+
+    /// Narrower than the log filter, because this one refuses the request.
+    static func givesSecret(_ text: String) -> Bool {
+        let secret = #"(password|passcode|passphrase|pin code|verification code|card number|cvv)"#
+        return text.range(of: #"(?i)\b(type|enter|write|put|fill|paste)\b.*\b(in|into|on)\b (?:\w+ ){0,2}"# + secret + #"\b|\b(type|enter) (in )?(my|the) "# + secret + #"\b"#,
+                          options: .regularExpression) != nil
     }
 
     func log(command: String) {

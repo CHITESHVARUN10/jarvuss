@@ -18,7 +18,7 @@ final class DesktopController {
             return await WindowController.perform(op, app: command.target)
         case .scrollUp, .scrollDown, .scrollLeft, .scrollRight, .scrollAgain:
             if op != .scrollAgain { lastScroll = op }
-            return scroll(lastScroll, lines: command.value)
+            return await scroll(lastScroll, amount: command.value, place: command.place)
         case .back, .forward:
             // In a music app "go back" has always meant the previous song.
             if FrontApp.shared.target?.bundleIdentifier == "com.spotify.client" {
@@ -34,7 +34,7 @@ final class DesktopController {
             guard ChatOpener.supports(app) else { return failed("Jarvis can’t open chats in \(app.capitalized) yet.") }
             return await op == .openChat ? ChatOpener.open(command.target, app: app) : ChatOpener.search(command.target, app: app)
         case .pressKey: return await press(command.target)
-        case .typeText: return await type(command.target)
+        case .typeText: return await type(command.target, into: command.place, submits: command.value == 1)
         case .click: return await LiveControl.shared.click(command.target, noun: command.place)
         case .point: return await LiveControl.shared.point(command.target, noun: command.place)
         case .clickPointer: return await LiveControl.shared.clickPointer()
@@ -44,7 +44,10 @@ final class DesktopController {
             return LiveControl.shared.setEnabled(false)
         case .clearMarks:
             let empty = ScreenMarks.shared.isEmpty
-            ScreenMarks.shared.clear()
+            if !command.target.isEmpty, !ScreenMarks.shared.clear(named: command.target) {
+                return failed("I can’t find a drawing of ‘\(command.target)’.")
+            }
+            if command.target.isEmpty { ScreenMarks.shared.clear() }
             return ControllerResult(message: empty ? "Nothing is drawn on screen." : "Cleared.", success: true, verification: .verified)
         case .assistantOn: return await AppState.shared?.startAssistantMode() ?? failed("Open Jarvis first.")
         case .assistantOff:
@@ -156,15 +159,34 @@ final class DesktopController {
     }
 
     /// Return is fine in a search or address field. Elsewhere it may send, run or accept something.
-    private static func returnOnlySearches(_ app: NSRunningApplication) -> Bool {
-        guard !messaging.contains(app.bundleIdentifier ?? ""), !isTerminal(app) else { return false }
+    static func returnOnlySearches(_ app: NSRunningApplication) -> Bool {
+        guard !isTerminal(app) else { return false }
         let element = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(element, 0.4)
         guard let focus = AX.element(element, kAXFocusedUIElementAttribute), let role = AX.string(focus, kAXRoleAttribute),
-              ScreenReader.isField(role) else { return false }
-        if role == "AXSearchField" || AX.string(focus, kAXSubroleAttribute) == "AXSearchField" { return true }
+              ScreenReader.isField(focus) else { return false }
+        // A web form can use a search field for anything, so its name decides.
+        if role == "AXSearchField" || AX.string(focus, kAXSubroleAttribute) == "AXSearchField", !isInPage(focus) { return true }
+        guard !messaging.contains(app.bundleIdentifier ?? "") else { return false }
         let names = [kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue"].compactMap { AX.string(focus, $0)?.lowercased() }
-        return names.contains { $0.contains("search") || $0.contains("address") }
+        // A page may have a billing address field, where Return pays.
+        let toolbar = browsers.contains(app.bundleIdentifier ?? "") && !isInPage(focus)
+        return names.contains { searches($0, toolbar: toolbar) }
+    }
+
+    static func searches(_ label: String, toolbar: Bool) -> Bool {
+        toolbar ? label.contains("search") || label.contains("address")
+                : label.range(of: #"^search\b(?!.*\b(send|pay|buy|order|address|message|ask)\b)"#, options: .regularExpression) != nil
+    }
+
+    private static func isInPage(_ element: AXUIElement) -> Bool {
+        var current: AXUIElement? = element
+        for _ in 0..<40 {
+            guard let item = current else { return false }
+            if AX.string(item, kAXRoleAttribute) == "AXWebArea" { return true }
+            current = AX.element(item, kAXParentAttribute)
+        }
+        return true
     }
 
     private func press(_ combo: String) async -> ControllerResult {
@@ -183,17 +205,32 @@ final class DesktopController {
         return await keys(combo, done: "Pressed \(spoken)", in: combo == "cmd+v" ? nil : app)
     }
 
-    private func type(_ text: String) async -> ControllerResult {
+    private static let noPasswords = "This is a password field, so I didn’t type. Enter passwords yourself."
+
+    private func type(_ text: String, into place: String, submits: Bool) async -> ControllerResult {
         guard AXIsProcessTrusted() else { return .needsAccessibility }
         guard let app = await FrontApp.shared.activateTarget() else { return failed("Click where you want the text first.") }
+        if !place.isEmpty {
+            guard !place.hasPrefix("password") else { return failed(Self.noPasswords) }
+            let activity = UserActivity()
+            if let problem = await focusField(place, in: app, activity) { return problem }
+            guard !activity.happened, !Task.isCancelled, app.isActive else { return failed("Stopped, because you took over.") }
+        }
         if Self.passwordFieldFocused(app) {
-            return failed("This is a password field, so I didn’t type. Enter passwords yourself.")
+            return failed(Self.noPasswords)
+        }
+        if Self.isTerminal(app) {
+            guard case .allowed = SafetyGuard.validate(request: text) else { return failed("Jarvis does not type that command into a terminal.") }
         }
         if Self.isTerminal(app) || text.contains(where: \.isNewline) {
             guard await ActionConfirmation.shared.ask("Type this into \(app.localizedName ?? "the app")?", detail: String(text.prefix(200)), action: "Type"),
                   await FrontApp.shared.activateTarget() == app else { return failed("Didn’t type it.") }
         }
         let outcome = await DictationInsertion.insert(text)
+        // Only a search field gets Return, because elsewhere it may send or pay.
+        if submits, outcome == .confirmed, FrontApp.shared.target == app, Self.returnOnlySearches(app) {
+            return await keys("return", done: "Searched for ‘\(text.prefix(60))’", in: app)
+        }
         return outcome == .confirmed ? done("Typed it in \(app.localizedName ?? "the front app").", verified: true) : failed(outcome.notice)
     }
 
@@ -204,26 +241,115 @@ final class DesktopController {
         return AX.element(element, kAXFocusedUIElementAttribute).flatMap { AX.string($0, kAXSubroleAttribute) } == "AXSecureTextField"
     }
 
-    private func scroll(_ op: DesktopOp, lines: Int) -> ControllerResult {
+    private func scroll(_ op: DesktopOp, amount: Int, place: String) async -> ControllerResult {
         guard AXIsProcessTrusted() else { return .needsAccessibility }
+        if !place.isEmpty, let named = FrontApp.running(named: place), named != FrontApp.shared.target {
+            named.activate()
+            for _ in 0..<30 where FrontApp.shared.target != named { try? await Task.sleep(for: .milliseconds(20)) }
+        }
         guard let app = FrontApp.shared.target else { return failed("Open something to scroll first.") }
-        let element = AXUIElementCreateApplication(app.processIdentifier)
+        let element = AXUIElementCreateApplication(app.processIdentifier), name = app.localizedName ?? "This app"
         AXUIElementSetMessagingTimeout(element, 0.5)
         guard let window = AX.element(element, kAXFocusedWindowAttribute) ?? AX.element(element, kAXMainWindowAttribute),
-              let frame = AX.frame(window) else { return failed("\(app.localizedName ?? "This app") has no window to scroll.") }
-        let amount = Int32(max(1, lines) * 120)
-        let vertical = op == .scrollUp ? amount : op == .scrollDown ? -amount : 0
-        let horizontal = op == .scrollLeft ? amount : op == .scrollRight ? -amount : 0
-        // Small steps, because apps drop very large single scrolls.
-        let steps: Int32 = 6
-        for _ in 0..<steps {
-            guard let event = CGEvent(scrollWheelEvent2Source: CGEventSource(stateID: .privateState), units: .pixel, wheelCount: 2,
-                                      wheel1: vertical / steps, wheel2: horizontal / steps, wheel3: 0) else { return failed("I couldn’t scroll.") }
-            // Aimed at the window directly, so the pointer stays put.
-            event.location = CGPoint(x: frame.midX, y: frame.midY)
-            event.postToPid(app.processIdentifier)
+              let frame = AX.frame(window) else { return failed("\(name) has no window to scroll.") }
+        // "A little" is a quarter of the window, a plain "scroll" most of it.
+        let share = CGFloat(max(1, amount)) * 0.24
+        let down = op == .scrollDown ? share : op == .scrollUp ? -share : 0
+        let right = op == .scrollRight ? share : op == .scrollLeft ? -share : 0
+        switch await PageScroller.scroll(app, frame: frame, down: down * frame.height, right: right * frame.width) {
+        case .moved: return done("\(op.title) in \(name).", verified: true)
+        case .unknown: return done("\(op.title) in \(name).")
+        case .stopped: return failed("Stopped, because you took over.")
+        case .still: return failed("\(name) didn’t scroll. It may already be at the end.")
         }
-        return done("\(op.title) in \(app.localizedName ?? "the front app").")
+    }
+
+    private static let browsers: Set<String> = ["com.google.Chrome", "com.brave.Browser", "com.apple.Safari", "org.mozilla.firefox",
+                                                "com.microsoft.edgemac", "company.thebrowser.Browser"]
+
+    /// Puts the caret in a field such as "search" or "message". Returns what went wrong, if anything.
+    private func focusField(_ place: String, in app: NSRunningApplication, _ activity: UserActivity) async -> ControllerResult? {
+        let browser = Self.browsers.contains(app.bundleIdentifier ?? "")
+        let parts = place.split(separator: " ", maxSplits: 1).map(String.init)
+        let place = parts.first ?? "", corner = parts.count > 1 ? parts[1] : ""
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        let window = (AX.element(root, kAXFocusedWindowAttribute) ?? AX.element(root, kAXMainWindowAttribute)).flatMap(AX.frame) ?? .zero
+        if browser, ["address", "url"].contains(place) { return await focusAddress(app) }
+        let fresh = AX.wake(app.processIdentifier)
+        var fields: [ScreenElement] = []
+        for attempt in 0..<(fresh ? 8 : 2) {
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(300)) }
+            guard !Task.isCancelled, !activity.happened, app.isActive else { return failed("Stopped, because you took over.") }
+            let all = await ScreenReader.elements(pid: app.processIdentifier)
+            fields = all.filter { ScreenReader.isField($0.role) }
+            // Some apps show a button that opens the search field.
+            if attempt > 0, place == "search", fields.allSatisfy({ !$0.label.lowercased().contains("search") }),
+               let button = all.first(where: { $0.role == "AXButton" && $0.label.lowercased().hasPrefix("search") && Self.sits($0.frame, corner, in: window) }) {
+                guard await JarvisCursor.shared.glide(to: CGPoint(x: button.frame.midX, y: button.frame.midY), activity: activity) else { break }
+                let before = AX.element(root, kAXFocusedUIElementAttribute)
+                AXUIElementPerformAction(button.element, kAXPressAction as CFString)
+                for _ in 0..<30 {
+                    if let focus = AX.element(root, kAXFocusedUIElementAttribute), ScreenReader.isField(focus), before.map({ !CFEqual($0, focus) }) ?? true { return nil }
+                    try? await Task.sleep(for: .milliseconds(30))
+                }
+            }
+            if let field = Self.field(place, corner, window: window, in: fields).map({ fields[$0] }) {
+                guard await JarvisCursor.shared.glide(to: CGPoint(x: field.frame.midX, y: field.frame.midY), activity: activity) else {
+                    return failed("Stopped, because you took over.")
+                }
+                JarvisCursor.shared.press()
+                JarvisCursor.shared.fade()
+                AXUIElementSetAttributeValue(field.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                let element = AXUIElementCreateApplication(app.processIdentifier)
+                for wait in 0..<50 {
+                    if let focus = AX.element(element, kAXFocusedUIElementAttribute), ScreenReader.isSame(focus, as: field.element) { return nil }
+                    guard !activity.happened, app.isActive else { return failed("Stopped, because you took over.") }
+                    // Some fields only listen to a real click.
+                    if wait == 12 { _ = await PageScroller.click(app, at: CGPoint(x: field.frame.midX, y: field.frame.midY), in: window) }
+                    try? await Task.sleep(for: .milliseconds(25))
+                }
+                return failed("The \(place) field didn’t accept the click.")
+            }
+        }
+        guard !activity.happened, app.isActive else { return failed("Stopped, because you took over.") }
+        // A new tab has no search box of its own.
+        if browser, place == "search", corner.isEmpty { return await focusAddress(app) }
+        return failed("I can’t find a \(place) field in \(app.localizedName ?? "this app").")
+    }
+
+    private func focusAddress(_ app: NSRunningApplication) async -> ControllerResult? {
+        let result = await keys("cmd+l", done: "Opened the address bar", in: app)
+        try? await Task.sleep(for: .milliseconds(120))
+        return result.success ? nil : result
+    }
+
+    /// Whether something lies in the named part of the window.
+    static func sits(_ frame: CGRect, _ corner: String, in window: CGRect) -> Bool {
+        guard !corner.isEmpty, window.width > 0, window.height > 0 else { return true }
+        let x = (frame.midX - window.minX) / window.width, y = (frame.midY - window.minY) / window.height
+        return (!corner.contains("left") || x < 0.5) && (!corner.contains("right") || x > 0.5)
+            && (!corner.contains("top") || y < 0.5) && (!corner.contains("bottom") || y > 0.5)
+            && (corner != "center" || (0.2...0.8).contains(x) && (0.2...0.8).contains(y))
+    }
+
+    static func field(_ place: String, _ corner: String, window: CGRect, in fields: [ScreenElement]) -> Int? {
+        let near = fields.indices.filter { sits(fields[$0].frame, corner, in: window) }
+        return field(place, in: near.map { (fields[$0].label, fields[$0].role, fields[$0].role) }).map { near[$0] }
+    }
+
+    static func field(_ place: String, in fields: [(label: String, subrole: String, role: String)]) -> Int? {
+        let named = fields.indices.filter { index in
+            let label = fields[index].label.lowercased()
+            // The address bar calls itself a search bar too.
+            if place == "search" { return !label.contains("address") && (fields[index].subrole == "AXSearchField" || label.contains("search") || label.hasPrefix("ask ")) }
+            return label.contains(place)
+        }
+        if let first = named.first { return first }
+        guard place != "search" else { return nil }
+        let pages = fields.indices.filter { !fields[$0].label.lowercased().contains("address") }
+        if ["message", "chat", "comment", "text"].contains(place) { return pages.last { fields[$0].role == "AXTextArea" } ?? (pages.count == 1 && !fields[pages[0]].label.lowercased().contains("search") ? pages[0] : nil) }
+        // Any other name has to be on the field itself.
+        return place == "input" && pages.count == 1 ? pages[0] : nil
     }
 
     // MARK: - Apps
