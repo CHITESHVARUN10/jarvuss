@@ -421,7 +421,7 @@ final class DesktopSession {
         case "checkModel": model.checkForUpdates()
         case "installModel": model.installLatest()
         case "installSpeechModel":
-            try speechModels.install(args["id"] as? String ?? "", select: args["select"] as? Bool == true)
+            try speechModels.install(args["id"] as? String ?? "")
         case "cancelSpeechModel": speechModels.cancel(args["id"] as? String ?? "")
         case "cancelModel": model.cancel()
         case "addAppNote", "removeAppNote":
@@ -536,11 +536,6 @@ final class DesktopSession {
         switch key {
         case "helperMode": if let mode = BackendMode(rawValue: text) { app.backendMode = mode }
         case "memoryLimit": if let limit = Int(text), [0, 2, 4, 6, 8].contains(limit) { app.memoryLimitGB = limit }
-        case "shortcutEngine":
-            if ShortcutSpeechModel(rawValue: text) != nil,
-               (try? speechModels.runtime(text)) != nil {
-                UserDefaults.standard.set(text, forKey: "jarvis.shortcutSpeech.engine")
-            }
         case "modelIdle":
             if let minutes = Int(text) { dictation.updateModelIdleTimeout(minutes: minutes) }
         case "locale":

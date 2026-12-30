@@ -1254,8 +1254,7 @@ fn chunker_thread(stop: mpsc::Receiver<()>, whisper_chunk: u64, whisper_overlap:
     if ceiling == 0 { return; }
 
     // Fluid decodes fast enough to keep whole sentences together. Cutting at every breath cost it words.
-    let fluid = decoder.as_ref().filter(|decoder| decoder.model == "fluid");
-    let enough = if fluid.is_some() { 10 * rate } else { 28_800 };
+    let enough = if decoder.is_some() { 10 * rate } else { 28_800 };
     let mut cursor = 0;
     let mut detector = inference::speech_filter::ChunkBoundary::default();
     let mut pause = inference::speech_filter::PauseDetector::default();
@@ -1265,8 +1264,7 @@ fn chunker_thread(stop: mpsc::Receiver<()>, whisper_chunk: u64, whisper_overlap:
             || AHEAD_PENDING.load(Ordering::SeqCst) { continue; }
         let Some(end) = audio::read_active(|samples| detector.scan(samples, cursor, enough, ceiling)).flatten()
         else {
-            // Moonshine decodes too slowly for this: it would cost three times the CPU for little gain.
-            if let Some(decoder) = fluid { decode_ahead(&mut pause, cursor, session_id, decoder); }
+            if let Some(decoder) = decoder.as_ref() { decode_ahead(&mut pause, cursor, session_id, decoder); }
             continue;
         };
         let fresh_count = end - cursor;

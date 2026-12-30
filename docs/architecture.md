@@ -76,8 +76,8 @@ accepts phrases that read as commands; "Jarvis" alone accepts the next phrase.
 "Jarvis, stop listening" turns the microphone off.
 
 Both shortcuts share one model setting. Rust owns microphone capture, silence
-detection and recording generations for Fluid Speech Pro and Moonshine. The
-model starts loading when capture opens. Both can decode during a breath pause,
+detection and recording generations for Fluid Speech Pro. The
+model starts loading when capture opens. It can decode during a breath pause,
 with a 20-second ceiling on new audio and a one-second overlap.
 The idle timeout defaults to 15 minutes and can be changed under Voice & Speech
 → Recognition.

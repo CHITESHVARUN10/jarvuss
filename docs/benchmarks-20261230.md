@@ -72,15 +72,13 @@ later answers took a median of 92 ms.
 
 ## Speech
 
-Three synthetic voices per model, played in real time through the production speech worker.
+Three synthetic voices, played in real time through the production speech worker.
 These clean voices are easier than a person in a room, so read the error rate as a best case.
 
 | Model | Clip | Wait after stopping | Word errors | Peak footprint | Peak resident memory |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Fluid Speech Pro | 2 s | 323 ms | 0.0% | 123 MB | 761 MB |
 | Fluid Speech Pro | 15 s | 1097 ms | 0.0% | 257 MB | 897 MB |
-| Moonshine v2 Medium | 2 s | 198 ms | 0.0% | 738 MB | 1047 MB |
-| Moonshine v2 Medium | 15 s | 1284 ms | 4.3% | 834 MB | 1142 MB |
 
 Peak includes the small test worker. The speech helper quits after each recording, and all of its memory returns.
 Resident memory also counts model files that macOS can drop when it needs the space.
@@ -99,7 +97,6 @@ often ready when the recording stops. The noisy clips add steady room noise and 
 
 Peak footprint grew because the faster weights are private memory instead of a mapped file. Peak resident memory
 grew by about 8-11% on the 15 s clips and 3% on the short ones, and all of it still returns after each recording.
-Moonshine is unchanged.
 
 These include a stricter check that never drops a soft last word. It raised the 15 s noisy wait from 22 to 93 ms.
 
@@ -123,5 +120,5 @@ source scripts/macos_toolchain.zsh
 JARVIS_BENCH_ACTIONS=$PWD/logs/actions.json swift test --build-system native --filter testActionTimes
 ```
 
-The last one opens Chrome and takes over the screen for about a minute. The speech run needs both speech
-models in the installed app. Add `--app PATH` to test another copy.
+The last one opens Chrome and takes over the screen for about a minute. The speech run needs the speech
+model in the installed app. Add `--app PATH` to test another copy.

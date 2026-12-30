@@ -51,8 +51,7 @@ fn speech_pipeline_fixture() {
         let decoder = if model == "whisper" { None } else {
             let directory = root.join("Resources/speech-models").join(&model);
             let directory = std::fs::read_dir(directory).unwrap().next().unwrap().unwrap().path();
-            let executable = root.join("Frameworks/JarvisSpeech").join(
-                if model == "moonshine" { "JarvisMoonshine" } else { "JarvisOfflineSpeech" });
+            let executable = root.join("Frameworks/JarvisSpeech").join("JarvisOfflineSpeech");
             Some(alternative::Decoder { model: model.clone(), executable, directory })
         };
         let id = with_app(|app| {

@@ -15,12 +15,12 @@ final class DesktopInterfaceTests: XCTestCase {
 
         let speech = try await web.callAsyncJavaScript("""
             return {
-                shortcuts: Array.from(document.getElementById('shortcutModel').options, option => option.value),
+                shortcuts: [document.getElementById('shortcutModel').textContent],
                 catalog: Array.from(document.getElementById('speechModels').children, row => row.id)
             };
             """, arguments: [:], in: nil, contentWorld: .page) as? [String: [String]]
-        XCTAssertEqual(speech?["shortcuts"], ["fluid", "moonshine"])
-        XCTAssertEqual(speech?["catalog"], ["speech-model-moonshine", "speech-model-fluid"])
+        XCTAssertEqual(speech?["shortcuts"], ["Fluid Speech Pro"])
+        XCTAssertEqual(speech?["catalog"], ["speech-model-fluid"])
 
         let badges = try await web.callAsyncJavaScript("""
             const {state} = await native('ready');

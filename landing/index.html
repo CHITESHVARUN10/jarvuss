@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis: a second cursor for your Mac that does what you say</title>
+<meta name="description" content="Jarvis types what you dictate and carries out what you ask on your Mac, with its own cursor. Free and open source, built on your own machine.">
+<meta name="theme-color" content="#FFC71F">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="voice.js" defer></script>
+<script src="page.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<!-- Jarvis's pointer, reused wherever it acts. -->
+<svg width="0" height="0" class="defs" aria-hidden="true" focusable="false">
+  <symbol id="jarvis-pointer" viewBox="-3 -3 28 30"><path d="M1 1l6.6 21.5 4-9.5 9.8-3.6z" stroke-linejoin="round"/></symbol>
+  <symbol id="your-pointer" viewBox="-2 -2 20 27"><path d="M1 1v18.5l4.4-4 3 6.8 3.4-1.5-3-6.6H15z" stroke-linejoin="round"/></symbol>
+  <symbol id="tick" viewBox="0 0 24 24"><path d="M4 13l5.5 5.5L20 6.5" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<header class="hero ink" id="top">
+  <nav class="nav wrap" aria-label="Main">
+    <a class="name" href="#top">Jarvis</a>
+    <ul>
+      <li><a href="#dictation">Dictation</a></li>
+      <li><a href="#commands">Commands</a></li>
+      <li><a href="#assistant">Assistant</a></li>
+      <li><a href="#privacy">Privacy</a></li>
+      <li><a href="#skydive">Skydive</a></li>
+    </ul>
+  </nav>
+
+  <div class="plates" aria-hidden="true">
+    <img class="voice" src="img/voice.svg" alt="">
+    <img class="gap" src="img/pointer-gap.svg" alt="">
+    <img class="blue" src="img/pointer-blue.svg" alt="">
+  </div>
+
+  <div class="wrap hero-text">
+    <h1>A second cursor that does what you&nbsp;say.</h1>
+    <p class="lede">Jarvis types what you dictate and carries out what you ask on your Mac. Your own pointer stays where you left it.</p>
+    <p class="actions"><a class="button" href="https://github.com/CHITESHVARUN10/jarvuss">Get it on GitHub</a> <a class="plain" href="#get">See the setup</a></p>
+    <p class="fine">Free and open source. For Apple silicon with macOS 26 or newer. You build it from source.</p>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="paper edge-top" id="dictation" aria-labelledby="h-dictation">
+  <div class="wrap intro">
+    <h2 id="h-dictation"><span>Talk the way you talk.</span> <span>Get the sentence you meant.</span></h2>
+    <p>Press <kbd aria-label="Command Shift D">⌘⇧D</kbd>, speak, then press it again. Jarvis pastes the finished text at your cursor, in the app you’re already using. Speech is recognized on your Mac.</p>
+  </div>
+
+  <div class="scene" data-scene="dictation">
+    <div class="stage wrap">
+      <div class="states">
+        <p>You say</p>
+        <p class="live">Repeats and fillers go</p>
+        <p class="live">Pasted at your cursor</p>
+      </div>
+      <p class="said"><del class="w" data-v="um">um</del> <span class="w" data-v="so" data-to="0">so,</span> <del class="w" data-v="basically">basically,</del> <span class="w" data-v="we" data-to="1">we</span> <span class="w" data-v="should" data-to="2">should,</span> <del class="w" data-v="you">you</del> <del class="w" data-v="know">know,</del> <span class="w" data-v="move" data-to="3">move</span> <del class="w" data-v="the">the</del> <span class="w" data-v="the" data-to="4">the</span> <span class="w" data-v="standup" data-to="5">standup</span> <span class="w" data-v="to" data-to="6">to</span> <span class="w" data-v="ten" data-to="7">ten</span> <span class="w" data-v="am" data-to="7">am</span></p>
+      <div class="sheet">
+        <p class="sheet-name">Notes</p>
+        <p class="typed"><i class="caret caret-start" aria-hidden="true"></i><span>So</span> <span>we</span> <span>should</span> <span>move</span> <span>the</span> <span>standup</span> <span>to</span> <span>10am.</span><i class="caret caret-end" aria-hidden="true"></i></p>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <dl class="pairs">
+      <div>
+        <dt>“push the release friday, no wait monday”</dt>
+        <dd>Push the release Monday.</dd>
+      </div>
+      <div>
+        <dt>“i, actually, like the slower version and the new theme is twenty five percent faster”</dt>
+        <dd>I like the slower version and the new theme is 25% faster.</dd>
+      </div>
+      <div>
+        <dt>“first draft the email second book the room third send the invites”</dt>
+        <dd><ol><li>Draft the email</li><li>Book the room</li><li>Send the invites</li></ol><small>Lists need AI formatting switched on in Settings. It runs on your Mac too.</small></dd>
+      </div>
+    </dl>
+
+    <div class="models">
+      <h3>Speech recognition on your Mac</h3>
+      <p>The speech model, Fluid Speech Pro, understands 25 languages. It’s an 801&nbsp;MB download and works offline after that.</p>
+      <p>On an M4 Mac mini with 24 GB, Fluid Speech Pro had the words ready about a tenth of a second after a 15-second clip with steady room noise, and half a second after a silent one. These were synthetic voices, not a live microphone.</p>
+    </div>
+  </div>
+</section>
+
+<section class="paper" id="commands" aria-labelledby="h-commands">
+  <div class="wrap intro">
+    <h2 id="h-commands"><span>Or ask for something,</span> <span>and watch it happen.</span></h2>
+    <p>Press <kbd aria-label="Command Shift A">⌘⇧A</kbd> and speak. Or turn on live listening and start with “Jarvis”. Once it has heard you, common commands need no AI model.</p>
+  </div>
+
+  <ol class="acts wrap">
+    <li class="act act-drag">
+      <div class="demo"><div class="window"><span class="bar" aria-hidden="true"></span><h3>“Drag this window to the left”</h3></div></div>
+      <p>Jarvis holds the title bar with its own cursor and moves the window. It can also put a window on half the screen, send it to another display, minimize it or hide the app.</p>
+    </li>
+    <li class="act act-volume">
+      <div class="demo"><span class="level" aria-hidden="true"></span><h3>“Set the volume to forty percent”</h3><span class="readout" aria-hidden="true"><span>100%</span><span>40%</span></span></div>
+      <p>Volume changes are read back from your current output before Jarvis says they’re done. Brightness and displays work by voice as well.</p>
+    </li>
+    <li class="act act-numbers">
+      <div class="demo"><h3>“Show numbers”, then “click&nbsp;2”</h3>
+        <div class="targets" aria-hidden="true"><span><b>1</b>Archive</span><span><b>2</b>Reply</span><span><b>3</b>Forward</span></div></div>
+      <p>Jarvis numbers the buttons and links it can find, so you can click things that are hard to name. This needs Live control, which is off until you turn it on.</p>
+    </li>
+    <li class="act act-watch">
+      <div class="demo"><h3>“Tell me when the download is done”</h3>
+        <div class="download" aria-hidden="true"><span class="fill"></span><span class="msg">Downloading</span><span class="msg done"><svg><use href="#tick"/></svg>The download is done</span></div></div>
+      <p>Jarvis watches the window that was in front and tells you once. A check mark always means it saw the result. If it couldn’t check, it says so.</p>
+    </li>
+  </ol>
+
+  <div class="wrap more">
+    <h3>More things to say</h3>
+    <dl>
+      <div><dt>Apps and tabs</dt><dd>“Open Safari and scroll down”, “switch to the GitHub tab”, “show me all the running apps”</dd></div>
+      <div><dt>Files and projects</dt><dd>“Open the PDF I downloaded today”, “open my portfolio project in Terminal”</dd></div>
+      <div><dt>Spotify and video</dt><dd>“Shuffle my liked songs”, “skip 10 seconds”, “pause the video”</dd></div>
+      <div><dt>Your day</dt><dd>“Remind me to call the bank at 5”, “what’s on my calendar tomorrow”</dd></div>
+      <div><dt>Routines</dt><dd>After something works, say “save that as morning setup”. Next time, say “morning setup”.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="ink edge-both" id="assistant" aria-labelledby="h-assistant">
+  <div class="wrap intro">
+    <h2 id="h-assistant"><span>Hand over the whole job.</span> <span>Keep your pointer.</span></h2>
+    <p>In assistant mode you just talk, without saying “Jarvis” first. Simple requests still run directly. The rest go to the AI assistant you already use, one checked step at a time. The screen below is a drawing, not a recording.</p>
+  </div>
+
+  <div class="scene scene-long" data-scene="assistant">
+    <div class="stage wrap">
+      <div class="screen" role="img" aria-label="Illustration. You ask Jarvis to reply to Sam that three o’clock works. Its blue cursor opens the message, clicks Reply and types. Before sending, it asks you. Your yellow pointer stays in another window.">
+        <div class="status"><span>“Reply to Sam that three o’clock works”</span><span>Opening Sam’s message</span><span>Clicking Reply</span><span>Typing the reply</span><span>Waiting for your yes</span></div>
+        <div class="win yours"><p class="win-name">Trip notes</p>
+          <p>Ferry leaves at 8:40 from the north pier. Buy tickets on board.</p><p>Bring the big thermos and a second pair of socks.</p><p>Lunch is at the lighthouse if it’s dry. If it isn’t, there’s the café by the harbor.</p>
+          <span class="pointer you"><svg><use href="#your-pointer"/></svg><b>You</b></span></div>
+        <div class="win mail"><p class="win-name">Mail</p>
+          <ul class="inbox"><li>Print shop<small>Your posters are ready</small></li><li class="sam">Sam<small>Is three o’clock okay?</small></li><li>Library<small>Due on Friday</small></li></ul>
+          <div class="message"><p class="from">Sam</p><p>Is three o’clock okay for the call?</p><span class="btn reply">Reply</span>
+            <div class="draft"><p class="draft-text">Three o’clock works for me. See you then.</p><span class="btn send">Send<svg class="resting"><use href="#jarvis-pointer"/></svg></span></div></div>
+        </div>
+        <div class="ask"><p>Send this message to Sam?</p><p><span class="btn yes">Allow <kbd>Tab</kbd></span> <span class="btn">Cancel <kbd>Esc</kbd></span></p></div>
+        <span class="pointer jarvis"><i class="ring"></i><svg><use href="#jarvis-pointer"/></svg></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <dl class="rules">
+      <div><dt>It uses your own sign-in</dt><dd>Choose Codex, Claude Code, Antigravity or OpenCode. You sign in through that program, and Jarvis runs on the plan you already have there.</dd></div>
+      <div><dt>It stops when you step in</dt><dd>Click, scroll or type, and the request stops. Moving your mouse doesn’t stop it, so you can keep pointing at what you’re reading.</dd></div>
+      <div><dt>It asks before anything risky</dt><dd>Sending, paying and deleting show a card first. No answer within 20 seconds means no. Jarvis never types into password fields.</dd></div>
+      <div><dt>It can take things back</dt><dd>Say “undo that” within ten minutes to reverse typed text, moved files or a changed volume. Sent messages can’t be unsent, and Jarvis tells you so.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="paper" id="privacy" aria-labelledby="h-privacy">
+  <div class="wrap">
+    <h2 id="h-privacy"><span>What stays on your Mac,</span> <span>and what leaves it.</span></h2>
+    <div class="border">
+      <div>
+        <h3>Stays here</h3>
+        <ul>
+          <li>Your voice. Speech is turned into text on your Mac.</li>
+          <li>Dictation, including the tidying up.</li>
+          <li>Working out direct commands.</li>
+          <li>Your history, in one file that only your user account can read. You can switch it off.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Goes to the AI provider you chose, in assistant mode</h3>
+        <ul>
+          <li>Your request, and the names of the buttons you can see.</li>
+          <li>The text or a picture of the front window, once you allow it. One yes lasts until you leave assistant mode.</li>
+          <li>Anything that sounds like a request, even if you were talking to someone else in the room.</li>
+        </ul>
+        <p>Assistant mode is off until you turn it on. Password fields are skipped.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="paper" id="skydive" aria-labelledby="h-skydive">
+  <div class="wrap">
+    <div class="intro">
+      <h2 id="h-skydive">An open-source alternative to Skydive.</h2>
+      <p>Skydive is OpenAI’s way to control a computer by talking or typing. It arrived in the ChatGPT desktop app on December&nbsp;14, 2026. Jarvis does the same kind of work, from code you can read and with the AI provider you pick.</p>
+    </div>
+    <table>
+      <caption>Checked on December 30, 2026</caption>
+      <thead><tr><td></td><th scope="col">Jarvis</th><th scope="col">Skydive</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">How you get it</th><td data-in="Jarvis">You build it from source</td><td data-in="Skydive">In the ChatGPT desktop app</td></tr>
+        <tr><th scope="row">Runs on</th><td data-in="Jarvis">Apple silicon, macOS 26 or newer</td><td data-in="Skydive">macOS 26 or later, Windows 10 (version 2004) or later</td></tr>
+        <tr><th scope="row">Which AI</th><td data-in="Jarvis">None for common commands. Otherwise Codex, Claude Code, Antigravity or OpenCode</td><td data-in="Skydive">OpenAI’s models</td></tr>
+        <tr><th scope="row">Who can use it</th><td data-in="Jarvis">Anyone with a supported Mac, free. Assistant mode uses your plan with your provider</td><td data-in="Skydive">ChatGPT Pro, except in the EEA, UK and Switzerland, and Business Premium.</td></tr>
+        <tr><th scope="row">Cursor</th><td data-in="Jarvis">Its own</td><td data-in="Skydive">Its own</td></tr>
+        <tr><th scope="row">Taking over</th><td data-in="Jarvis">Click, scroll or type, or press its stop button</td><td data-in="Skydive">Move the mouse or type, press Esc twice, or press its stop button</td></tr>
+        <tr><th scope="row">Before sending or deleting</th><td data-in="Jarvis">Asks, and does nothing without a yes</td><td data-in="Skydive">Asks for your review and pauses a few seconds before certain actions</td></tr>
+      </tbody>
+    </table>
+    <div class="verdict">
+      <p>Skydive is easier to install, and it also runs on Windows. Choose Jarvis if you want to read the code, pick the provider, or have dictation in the same app.</p>
+      <p class="fine">Skydive details come from OpenAI’s <a href="https://openai.com/index/meet-skydive/">announcement</a>, <a href="https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows">help article</a> and <a href="https://learn.chatgpt.com/docs/features/skydive">documentation</a>, and may have changed since. Jarvis is not affiliated with or endorsed by OpenAI.</p>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<section class="ink edge-up" id="get" aria-labelledby="h-get">
+  <div class="wrap get">
+    <div>
+      <h2 id="h-get">Build it on your own Mac.</h2>
+      <p>There’s no ready-made download. Setup checks your Mac, lists anything missing and asks before installing it. Then it builds Jarvis and opens it. The first build can take several minutes.</p>
+      <div class="code"><pre tabindex="0" aria-label="Setup commands"><code>git clone https://github.com/CHITESHVARUN10/jarvuss.git
+cd jarvuss
+./scripts/setup.zsh</code></pre><button type="button" class="copy" hidden>Copy</button></div>
+      <p class="actions"><a class="button" href="https://github.com/CHITESHVARUN10/jarvuss">Get it on GitHub<svg class="resting" aria-hidden="true"><use href="#jarvis-pointer"/></svg></a> <a class="plain" href="https://github.com/CHITESHVARUN10/jarvuss/blob/HEAD/docs/user-guide.md">Read the user guide</a></p>
+    </div>
+    <div class="needs">
+      <h3>You’ll need</h3>
+      <ul><li>A Mac with Apple silicon and macOS 26 or newer</li><li>Xcode 26 or newer, opened once</li><li>About 12&nbsp;GB of free space</li><li>An internet connection for setup</li></ul>
+      <h3>Your first command</h3>
+      <ol><li>Allow the microphone.</li><li>Download the speech model.</li><li>Press <kbd aria-label="Command Shift A">⌘⇧A</kbd>, say “What time is it?”, then press it again.</li></ol>
+    </div>
+  </div>
+  <footer class="wrap">
+    <p class="name">Jarvis</p>
+    <p>Jarvis is under the <a href="https://github.com/CHITESHVARUN10/jarvuss/blob/HEAD/LICENSE">Apache License 2.0</a>. Skydive, ChatGPT, Codex, Claude Code, Antigravity, OpenCode, Spotify and Mac belong to their owners, who have no part in this project.</p>
+  </footer>
+</section>
+</body>
+</html>

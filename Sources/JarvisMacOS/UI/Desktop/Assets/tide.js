@@ -22,7 +22,7 @@ const ORBS = {
   prism: ['Prism', 'Faceted, reflective geometry']
 };
 const TITLES = {assistant: 'Assistant', voice: 'Voice & Speech', routines: 'Routines', activity: 'Activity', appearance: 'Appearance', settings: 'Settings'};
-const NAMES = {apple: 'Apple Speech', moonshine: 'Moonshine v2 Medium', fluid: 'Fluid Speech Pro'};
+const NAMES = {apple: 'Apple Speech', fluid: 'Fluid Speech Pro'};
 const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const S = {view: 'assistant', accent: 'mint', orb: 'tide', animate: true, scale: 1, glass: 90, contrast: 100, listening: false, scope: ''};
 let state, settingsTab = 'general', voiceTab = 'recognition', activityFilter = 'all', range = 'week';
@@ -385,21 +385,11 @@ function syncControls() {
   renderVolume(state.volume);
 }
 $('#quickControls').onclick = controls;
-function modelsMenu() {
-  const current = state?.preferences.shortcutEngine;
-  dialog('models', 'Shortcut speech', $$('#shortcutModel option').map(option =>
-    `<button class="option" data-model="${esc(option.value)}" ${option.disabled ? 'disabled' : ''}><span class="grow">${esc(option.textContent)}</span>${option.value === current ? icon('check') : ''}</button>`).join('') +
-    '<p class="note">Used for ⇧⌘A and ⇧⌘D. Change live listening separately in Voice &amp; Speech.</p>');
-}
-sheetEl.addEventListener('click', event => {
-  const target = event.target.closest('[data-model]');
-  if (target && !target.disabled) { pref('shortcutEngine', target.dataset.model); closeSheet(); }
-});
 document.addEventListener('click', event => {
   const target = event.target.closest('[data-act]');
   if (!target) return;
   if (target.dataset.act === 'sidebar') sidebar(getComputedStyle($('aside')).display === 'none');
-  if (target.dataset.act === 'models') modelsMenu();
+  if (target.dataset.act === 'speech') navigate('voice', 'recognition');
   if (target.dataset.act === 'find') openSpot();
 });
 function renderAppNotes() {
@@ -562,7 +552,7 @@ function renderPreferences(preferences) {
     if (control.getAttribute('role') === 'switch') control.setAttribute('aria-checked', value === true);
     else if (control !== document.activeElement) control.value = value;
   });
-  for (const id of ['#engShortcut', '#buildSpeech']) text(id, NAMES[preferences.shortcutEngine] ?? preferences.shortcutEngine);
+  for (const id of ['#engShortcut', '#buildSpeech', '#shortcutModel']) text(id, NAMES[preferences.shortcutEngine] ?? preferences.shortcutEngine);
   text('#engIntent', preferences.rust ? 'T5 Small on Rust' : 'System routing');
 }
 let draggedRange;
@@ -873,11 +863,8 @@ function speechModelButton(m, inGuide = false) {
   const button = (label, action, args, style) => nativeButton(label, action, args, style, label + ' ' + m.name);
   if (m.busy) return button('Pause', 'cancelSpeechModel', {id:m.id});
   if (!m.available) return '';
-  const selected = state.preferences.shortcutEngine;
-  if (m.installed) return m.id === selected ? '' : button('Use', 'setting', {key:'shortcutEngine', value:m.id});
-  if (inGuide && state.setup.speechModels.some(other => other.busy)) return '<button class="plain" disabled>Download</button>';
-  const select = inGuide || !state.setup.speechModels.some(other => other.installed && other.id === selected);
-  return button(m.received ? 'Resume' : m.status ? 'Try again' : 'Download', 'installSpeechModel', {id:m.id, select}, inGuide ? 'plain' : 'cta');
+  if (m.installed) return '';
+  return button(m.received ? 'Resume' : m.status ? 'Try again' : 'Download', 'installSpeechModel', {id:m.id}, inGuide ? 'plain' : 'cta');
 }
 function renderSetup(setup, model) {
   const statuses = {...setup, intentModel: model.installed ? 'Installed' : 'Set up'};
@@ -896,11 +883,6 @@ function renderSetup(setup, model) {
     <div class="row-actions">${m.busy ? `<div class="progress"><i style="width:${100 * m.received / m.bytes}%"></i></div>` : ''}
     ${m.installed && !m.busy ? `<span class="pill ok">${icon('check')}Installed</span>` : `<span class="value" role="status">${esc(m.status)}</span>`}
     ${speechModelButton(m)}</div></div>`).join('');
-  for (const m of setup.speechModels) {
-    for (const option of $$('#shortcutModel option').filter(option => option.value === m.id)) {
-      option.disabled = !m.installed; option.textContent = (NAMES[m.id] ?? m.name) + (m.installed ? '' : ' (not installed)');
-    }
-  }
 }
 /* Setup sheets. The status region follows the app; the forms below it are drawn once, so typing is never lost. */
 const setupButton = (topic, label = 'Details') => `<button class="plain" data-setup="${topic}">${esc(label)}</button>`;

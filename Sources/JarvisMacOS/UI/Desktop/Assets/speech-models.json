@@ -1,55 +1,5 @@
 [
   {
-    "id": "moonshine",
-    "name": "Moonshine v2 Medium",
-    "source": "Moonshine AI",
-    "detail": "English \u00b7 Shortcuts \u00b7 303 MB",
-    "files": [
-      {
-        "name": "frontend.ort",
-        "url": "https://download.moonshine.ai/model/medium-streaming-en/quantized/frontend.ort",
-        "sha256": "378fe8a5d7090a1b9ab88bbb1fc95bde010cdd64ec23419350d2d23c675636e9",
-        "bytes": 47467256
-      },
-      {
-        "name": "encoder.ort",
-        "url": "https://download.moonshine.ai/model/medium-streaming-en/quantized/encoder.ort",
-        "sha256": "a5f11167a62eef61787fe8410453257d6ddb8eba90af461a9604e5f2e93d5322",
-        "bytes": 94202872
-      },
-      {
-        "name": "adapter.ort",
-        "url": "https://download.moonshine.ai/model/medium-streaming-en/quantized/adapter.ort",
-        "sha256": "16307442b7f4229f2f1511fc51b545cec9616e55872c588f3a297bbc6f4762ea",
-        "bytes": 3647712
-      },
-      {
-        "name": "cross_kv.ort",
-        "url": "https://download.moonshine.ai/model/medium-streaming-en/quantized/cross_kv.ort",
-        "sha256": "354b9a955caeb768b528f447f0a36ce4b850ca7b4531900165df304d97904fba",
-        "bytes": 11544952
-      },
-      {
-        "name": "decoder_kv.ort",
-        "url": "https://download.moonshine.ai/model/medium-streaming-en/quantized/decoder_kv.ort",
-        "sha256": "fa67aa87521247f5bf44d3e44d4e4978e58c1f114249c3c6909c882624056715",
-        "bytes": 146216448
-      },
-      {
-        "name": "streaming_config.json",
-        "url": "https://download.moonshine.ai/model/medium-streaming-en/quantized/streaming_config.json",
-        "sha256": "28e83b7a28e91472692a035e0dae3116422ae43aeb2bef5ed822c44ce89b88af",
-        "bytes": 513
-      },
-      {
-        "name": "tokenizer.bin",
-        "url": "https://download.moonshine.ai/model/medium-streaming-en/quantized/tokenizer.bin",
-        "sha256": "6884b35fd6377d4c4d32336a0bc152f36b64d1e45b6503683cdc238250a8472d",
-        "bytes": 249974
-      }
-    ]
-  },
-  {
     "id": "fluid",
     "name": "Fluid Speech Pro",
     "source": "FluidVoice",

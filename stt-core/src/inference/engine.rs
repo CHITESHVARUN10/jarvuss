@@ -1,10 +1,10 @@
 //! Whisper was removed from Jarvis. Speech is decoded by the bundled
-//! external runtimes (Fluid Speech Pro, Moonshine) through `alternative`.
+//! external runtime (Fluid Speech Pro) through `alternative`.
 //! This stub keeps the legacy no-decoder path failing fast and loudly
 //! instead of loading a 1.5 GB model.
 use std::path::PathBuf;
 
-const REMOVED: &str = "Whisper has been removed. Choose Fluid Speech Pro or Moonshine in Voice & Speech";
+const REMOVED: &str = "Whisper has been removed. Install Fluid Speech Pro in Settings → Setup";
 
 pub struct InferenceEngine;
 

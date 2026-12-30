@@ -29,7 +29,7 @@ struct DictationCapture {
     var configureLimit: (UInt64) -> Void = { _ in }
     var configureIdleTimeout: (UInt64) -> Void = { _ in }
     /// The real Rust capture decodes with a bundled speech runtime
-    /// (Fluid Speech Pro or Moonshine). Injected test captures start directly.
+    /// (Fluid Speech Pro). Injected test captures start directly.
     var usesSpeechRuntime = false
 
     static let native = DictationCapture(phase: { get_app_phase() }, start: { start_recording() },

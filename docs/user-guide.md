@@ -505,13 +505,12 @@ are for doing it by hand.
 
 ### First run: the guide
 
-A new installation opens a short guide: microphone, permissions, one speech
+A new installation opens a short guide: microphone, permissions, the speech
 model, an optional AI assistant, and a few phrases to try. Only the microphone and
-one speech model are needed. You can skip it, quit midway, and open it again in
+the speech model are needed. You can skip it, quit midway, and open it again in
 **Settings → Setup**. If Jarvis was used on this Mac before, it stays closed.
 
-- **Speech model** — Moonshine v2 Medium (English, 303 MB) or Fluid Speech Pro (25
-  languages, 801 MB). A download can be paused and resumed, and is checked before use.
+- **Speech model** — Fluid Speech Pro (25 languages, 801 MB). A download can be paused and resumed, and is checked before use.
 - **AI assistant** — sign in through the program itself, then choose **Check again**.
 - **Extras** in Settings → Setup hold Spotify.
 
@@ -527,7 +526,7 @@ brew install cmake ffmpeg portaudio rust
 
 ### 2) Local models
 
-Live commands use Apple’s on-device `SpeechAnalyzer`/`DictationTranscriber`; macOS installs the selected language when listening starts. Voice & Speech → Recognition selects the live language and the shortcut engine. Both shortcuts use Fluid Speech Pro by default, and Setup also offers Moonshine v2 Medium for English. Partial downloads survive restarts and are used only after their size and SHA-256 checksum match.
+Live commands use Apple’s on-device `SpeechAnalyzer`/`DictationTranscriber`; macOS installs the selected language when listening starts. Voice & Speech → Recognition selects the live language. Both shortcuts use Fluid Speech Pro. Partial downloads survive restarts and are used only after their size and SHA-256 checksum match.
 
 ### 3) Native runtime and development tools
 

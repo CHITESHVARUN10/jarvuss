@@ -3,9 +3,9 @@ import CryptoKit
 import Foundation
 
 enum ShortcutSpeechModel: String, CaseIterable {
-    case moonshine, fluid
+    case fluid
 
-    /// Whisper Turbo and SpeedASR were removed; old saved choices fall back to Fluid Speech Pro.
+    /// Saved choices of models that were removed fall back to Fluid Speech Pro.
     static var selected: Self {
         UserDefaults.standard.string(forKey: "jarvis.shortcutSpeech.engine").flatMap(Self.init(rawValue:)) ?? .fluid
     }
@@ -33,7 +33,6 @@ final class SpeechModels: ObservableObject {
         let files: [Asset]
         var bytes: Int { files.reduce(0) { $0 + $1.bytes } }
         var revision: String { String(files[0].sha256.prefix(16)) }
-        var executable: String { id == "moonshine" ? "JarvisMoonshine" : "JarvisOfflineSpeech" }
     }
 
     struct Runtime {
@@ -69,7 +68,7 @@ final class SpeechModels: ObservableObject {
         guard let model = models.first(where: { $0.id == id }) else {
             throw SpeechModelError(message: "Unknown speech model.")
         }
-        guard let executable = executable(for: model) else {
+        guard let executable else {
             throw SpeechModelError(message: "\(model.name) needs the speech runtime included with the packaged app.")
         }
         guard let directory = installedDirectory(for: model) else {
@@ -80,7 +79,7 @@ final class SpeechModels: ObservableObject {
 
     var values: [[String: Any]] {
         models.map { model in
-            let available = executable(for: model) != nil
+            let available = executable != nil
             let installed = installedDirectory(for: model) != nil
             let stage = Self.stagingDirectory(for: modelDirectory(model, under: local))
             if !installed && received[model.id] == nil { received[model.id] = Self.savedBytes(model, in: stage) }
@@ -91,8 +90,8 @@ final class SpeechModels: ObservableObject {
         }
     }
 
-    func install(_ id: String, select: Bool = false) throws {
-        guard let model = models.first(where: { $0.id == id }), executable(for: model) != nil else {
+    func install(_ id: String) throws {
+        guard let model = models.first(where: { $0.id == id }), executable != nil else {
             throw SpeechModelError(message: "This speech runtime is unavailable.")
         }
         guard downloads[id] == nil else { return }
@@ -108,7 +107,6 @@ final class SpeechModels: ObservableObject {
                         self.status[id] = count == model.bytes ? "Checking files…" : "\(100 * count / model.bytes)%"
                     }
                 }
-                if select { UserDefaults.standard.set(id, forKey: "jarvis.shortcutSpeech.engine") }
                 status[id] = "Installed"
             } catch {
                 status[id] = Task.isCancelled ? "Download paused." : error.localizedDescription
@@ -120,9 +118,9 @@ final class SpeechModels: ObservableObject {
 
     func cancel(_ id: String) { downloads[id]?.cancel() }
 
-    private func executable(for model: Model) -> URL? {
+    private var executable: URL? {
         let roots = Bundle.main.bundleURL.pathExtension == "app" ? [installedRuntimes] : [developerRuntimes]
-        return roots.map { $0.appendingPathComponent(model.executable) }
+        return roots.map { $0.appendingPathComponent("JarvisOfflineSpeech") }
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 

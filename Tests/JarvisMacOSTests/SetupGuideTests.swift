@@ -46,7 +46,8 @@ final class SetupGuideTests: XCTestCase {
         defaults.set(true, forKey: "jarvis.setup.completed")
         XCTAssertFalse(launch().isOpen)
         defaults.removePersistentDomain(forName: suite)
-        defaults.set("moonshine", forKey: "jarvis.shortcutSpeech.engine")
+        // A model that has since been removed still marks an existing user.
+        defaults.set("removed-model", forKey: "jarvis.shortcutSpeech.engine")
         XCTAssertFalse(launch().isOpen)
         defaults.removePersistentDomain(forName: suite)
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("sessions"), withIntermediateDirectories: false)

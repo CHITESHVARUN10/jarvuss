@@ -9,7 +9,8 @@ more context, you can use your own Codex, Claude Code, OpenCode, or
 Antigravity setup. [Assistant mode](#assistant-mode-and-privacy) is optional.
 
 **Build from source** with Xcode 26 or newer. There’s no notarized download.
-[Skip to installation](#install-from-source)
+[See the website](https://chiteshvarun10.github.io/jarvuss/) or
+[skip to installation](#install-from-source).
 
 ## Things to say
 
@@ -60,9 +61,8 @@ it helps macOS remember Accessibility access.
 1. In the welcome guide, choose whether to **Save what Jarvis hears**.
 2. Select **Allow microphone** and approve the macOS prompt. On **Mac
    controls**, choose **Continue**. Both permissions are optional for this test.
-3. Download **one** speech model. Choose **Moonshine v2 Medium** for English
-   (303 MB) or **Fluid Speech Pro** for multilingual dictation (25 languages,
-   801 MB). Wait for **Selected**.
+3. Download **Fluid Speech Pro** (25 languages, 801 MB) and wait for
+   **Installed**.
 4. On **AI assistant**, choose **Continue** without connecting an account.
 5. On **Try it**, press **⇧⌘A**, say **“What time is it?”**, then press
    **⇧⌘A** again. Jarvis should show the current time.
@@ -87,12 +87,10 @@ You can change access in **System Settings → Privacy & Security**.
 Jarvis may also ask for calendar or reminder access to read or add entries,
 folder access to find or save files, or Bluetooth access to turn it on or off.
 
-## Speech models and hands-free use
+## Speech and hands-free use
 
-Both shortcuts share one local speech model. Download alternatives in
-**Settings → Setup → Speech models** and switch under **Voice & Speech →
-Recognition → Shortcut speech**. The language counts apply to transcription.
-Use English for the built-in commands.
+Both shortcuts use Fluid Speech Pro, which runs on your Mac. It transcribes 25
+languages, but the built-in commands are in English.
 
 For hands-free commands, turn on **Live listening** and say **“Jarvis, open
 Safari”**. Say **“Jarvis, stop listening”** to turn it off. Live listening
@@ -126,7 +124,7 @@ front** in Assistant behavior skips that prompt.
 - **Setup can’t find the SDK.** In Xcode → Settings → Locations, select
   Xcode 26 or newer under **Command Line Tools**. Rerun `./scripts/setup.zsh`.
 - **A speech download stopped.** Check free space and your connection, then
-  choose **Resume** or **Try again** in **Settings → Setup → Speech models**.
+  choose **Resume** or **Try again** in **Settings → Setup → Speech model**.
 - **Pasting or clicking stopped after a rebuild.** In System Settings →
   Privacy & Security → Accessibility, remove the old Jarvis entry, add the
   current copy from Applications, and turn it on.
@@ -136,7 +134,7 @@ front** in Assistant behavior skips that prompt.
 ```mermaid
 flowchart TD
     App["Swift app"] --> Speech["Rust speech core"]
-    Speech --> Models["Local speech models via C++"]
+    Speech --> Models["Local speech model via C++"]
     App --> Commands["Rust command core"]
     Commands --> Intent["Local intent model"]
     App -.-> Assistant["Optional assistant provider"]
@@ -184,3 +182,8 @@ actions on your Mac.
 - [Windows, tabs, and projects](docs/workspace-commands.md)
 - [Speech diagnostics](docs/speech-diagnostics.md)
 - [Benchmarks](docs/benchmarks-20261230.md)
+
+## License
+
+[Apache License 2.0](LICENSE). The speech, punctuation and command models and the
+bundled libraries keep their own licenses.
