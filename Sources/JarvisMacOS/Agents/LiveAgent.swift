@@ -267,7 +267,7 @@ final class LiveAgent: ObservableObject {
         acted = false
         began = .now
         let model = model(for: kind), effort = effort(for: kind)
-        log("→ \(kind.name) (\(model.isEmpty ? "default model" : model)\(effort.isEmpty ? "" : ", " + effort)), front app \(FrontApp.shared.target?.localizedName ?? "none"): '\(request)'")
+        log("→ \(kind.name) (\(model.isEmpty ? "default model" : model)\(effort.isEmpty ? "" : ", " + effort)), front app \(FrontApp.shared.target?.spokenName ?? "none"): '\(request)'")
         idle?.cancel()
         tools.bind(turn)
         tools.asksForScreenshot = request.range(of: #"(?i)\bscreen ?shot\b"#, options: .regularExpression) != nil
@@ -436,7 +436,7 @@ final class LiveAgent: ObservableObject {
         work = nil
         if writing { agent?.cancel() }
         activity = .idle
-        asksBack = result.success && result.message.hasSuffix("?")
+        asksBack = result.success && result.message.contains("?")
         if !ControlTools.sensitive(result.message) {
             history = history.suffix(5) + [(String(request.prefix(300)), String(result.message.prefix(300)))]
         }

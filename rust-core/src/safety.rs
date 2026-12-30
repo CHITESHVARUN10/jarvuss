@@ -146,9 +146,11 @@ pub fn validate_action(action: &crate::PlannedAction) -> SafetyVerdict {
         // Destructive ones ask on screen before they run.
         A::Desktop { .. } | A::FileTask { .. } | A::App { .. } => SafetyVerdict::Allowed,
         A::OpenUrl { url } => {
-            if url.to_lowercase().starts_with("file://") {
-                let path = &url["file://".len()..];
-                check_path(path)
+            // "file:/etc" is as valid as "file:///etc".
+            if url.trim().to_lowercase().starts_with("file:") {
+                let path = percent_decoded(&url.trim()["file:".len()..]);
+                let path = path.strip_prefix("//localhost").unwrap_or(&path);
+                check_path(&format!("/{}", path.trim_start_matches('/')))
             } else {
                 SafetyVerdict::Allowed
             }
@@ -164,10 +166,37 @@ pub fn validate_action(action: &crate::PlannedAction) -> SafetyVerdict {
     }
 }
 
+fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let (mut out, mut at) = (Vec::with_capacity(bytes.len()), 0);
+    while at < bytes.len() {
+        let pair = bytes.get(at + 1..at + 3).and_then(|pair| std::str::from_utf8(pair).ok());
+        match pair.filter(|_| bytes[at] == b'%').and_then(|pair| u8::from_str_radix(pair, 16).ok()) {
+            Some(byte) => { out.push(byte); at += 3; }
+            None => { out.push(bytes[at]); at += 1; }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Removes "//", "." and "..", so "/tmp/../etc" is judged as "/etc".
+fn plain_path(path: &str) -> String {
+    let mut parts: Vec<&str> = vec![];
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => { parts.pop(); }
+            _ => parts.push(part),
+        }
+    }
+    format!("{}{}", if path.starts_with('/') { "/" } else { "" }, parts.join("/"))
+}
+
 fn check_path(path: &str) -> SafetyVerdict {
-    let lower = path.to_lowercase();
+    let lower = plain_path(&path.trim().to_lowercase());
     for protected in PROTECTED_PATHS {
-        if lower.starts_with(&protected.to_lowercase()) {
+        let root = protected.to_lowercase();
+        if lower == root || lower.starts_with(&format!("{root}/")) {
             return SafetyVerdict::Blocked {
                 reason: format!("Access to '{protected}' is not allowed."),
             };
@@ -227,6 +256,21 @@ mod tests {
             validate_raw("open /System/Library/file"),
             SafetyVerdict::Blocked { .. }
         ));
+    }
+
+    #[test]
+    fn protected_paths_cannot_be_disguised() {
+        use crate::PlannedAction as A;
+        for url in ["file:///etc/passwd", "file:///%65tc/passwd", "file:/etc/passwd", "file://localhost/etc/passwd", "file:////etc", "FILE:///tmp/../etc/passwd", "file:///tmp/%2e%2e/etc"] {
+            assert!(matches!(validate_action(&A::OpenUrl { url: url.into() }), SafetyVerdict::Blocked { .. }), "{url}");
+        }
+        for path in ["/tmp/../etc", "//etc", "/./usr/bin", "/tmp/a/../../var"] {
+            assert!(matches!(validate_action(&A::OpenFolder { path: path.into() }), SafetyVerdict::Blocked { .. }), "{path}");
+        }
+        assert_eq!(validate_action(&A::OpenUrl { url: "file:///Users/me/Notes%20one.txt".into() }), SafetyVerdict::Allowed);
+        // A broken escape is text, not a reason to stop.
+        assert_eq!(percent_decoded("%zz%4"), "%zz%4");
+        assert_eq!(percent_decoded("100%é"), "100%é");
     }
 
     #[test]

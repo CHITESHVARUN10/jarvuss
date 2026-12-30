@@ -31,7 +31,15 @@ final class LiveControl: ObservableObject {
     }
 
     func point(_ spoken: String, noun: String, in app: NSRunningApplication? = nil) async -> ControllerResult {
-        await withTarget(spoken, noun: noun, app: app) { _, item, activity in
+        // The Dock is never the app in front.
+        if spoken.lowercased().hasSuffix("dock"), let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first,
+           let bar = (AX.value(AXUIElementCreateApplication(dock.processIdentifier), kAXChildrenAttribute) as? [AXUIElement])?.first, let frame = AX.frame(bar) {
+            guard isActive else { return Self.disabled }
+            guard await JarvisCursor.shared.glide(to: CGPoint(x: frame.midX, y: frame.midY), activity: UserActivity()) else { return Self.interrupted }
+            JarvisCursor.shared.highlight([frame], seconds: 4)
+            return ControllerResult(message: "The Dock is here.", success: true, verification: .verified)
+        }
+        return await withTarget(spoken, noun: noun, app: app) { _, item, activity in
             let arrived = await JarvisCursor.shared.glide(to: CGPoint(x: item.frame.midX, y: item.frame.midY), activity: activity)
             guard arrived else { return Self.interrupted }
             JarvisCursor.shared.highlight([item.frame], seconds: 4)
@@ -40,31 +48,60 @@ final class LiveControl: ObservableObject {
         }
     }
 
-    /// "Click that": whatever the person's own pointer is resting on.
+    /// "Move the cursor to the top right", "a little up": Jarvis's own cursor, never the person's.
+    func move(_ target: String, in place: String, by pixels: Int) async -> ControllerResult {
+        let cursor = JarvisCursor.shared, height = NSScreen.screens.first?.frame.height ?? 0
+        func flipped(_ frame: CGRect) -> CGRect { CGRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height) }
+        let window = FrontApp.shared.target.flatMap { app -> CGRect? in
+            let root = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(root, 0.3)
+            return (AX.element(root, kAXFocusedWindowAttribute) ?? AX.element(root, kAXMainWindowAttribute)).flatMap(AX.frame)
+        }
+        let screens = NSScreen.screens.map { flipped($0.frame) }
+        func screen(_ point: CGPoint) -> CGRect? { screens.first { $0.contains(point) } }
+        // The display it is on, or the one with the window in front.
+        guard let area = cursor.placed.flatMap(screen) ?? window.flatMap({ screen(CGPoint(x: $0.midX, y: $0.midY)) }) ?? screens.first else { return Self.interrupted }
+        let goal: CGPoint
+        if pixels > 0 {
+            goal = JarvisCursor.step(target, pixels, from: cursor.placed ?? CGPoint(x: area.midX, y: area.midY), in: area)
+        } else {
+            if place == "window", window == nil { return ControllerResult(message: "I can’t find a window in front.", success: false) }
+            guard let point = JarvisCursor.point(target, in: place == "window" ? window?.intersection(area) ?? area : area) else { return ControllerResult(message: "I don’t know that place.", success: false) }
+            goal = point
+        }
+        guard await cursor.glide(to: goal, activity: UserActivity()) else { return Self.interrupted }
+        cursor.stay()
+        return ControllerResult(message: pixels > 0 ? "Moved the cursor \(target)." : "The cursor is at the \(target). Say “click” to click there.", success: true, verification: .verified)
+    }
+
+    /// "Click that": what Jarvis's cursor was sent to, or whatever the person's own pointer rests on.
     func clickPointer() async -> ControllerResult {
         guard isActive else { return Self.disabled }
         guard AXIsProcessTrusted() else { return .needsAccessibility }
         let activity = UserActivity()
-        let mouse = NSEvent.mouseLocation
+        let mouse = NSEvent.mouseLocation, aim = JarvisCursor.shared.aim
         let height = NSScreen.screens.first?.frame.height ?? 0
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 1)
-        var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(mouse.x), Float(height - mouse.y), &hit) == .success, let hit,
+        guard let hit = await ScreenReader.hit(system, at: aim ?? CGPoint(x: mouse.x, y: height - mouse.y)),
               let target = ScreenReader.pressable(hit), let frame = AX.frame(target) else {
-            return ControllerResult(message: "I can’t find a button under your pointer. Point at it, or say its name.", success: false)
+            return ControllerResult(message: "I can’t find a button under \(aim == nil ? "your pointer. Point at it" : "my cursor. Move it a little"), or say its name.", success: false)
         }
         var pid: pid_t = 0
         AXUIElementGetPid(target, &pid)
         guard pid != ProcessInfo.processInfo.processIdentifier, let app = NSRunningApplication(processIdentifier: pid) else {
             return ControllerResult(message: "Point at a button in another app first.", success: false)
         }
-        let label = ScreenReader.name(target).isEmpty ? ScreenReader.name(hit) : ScreenReader.name(target)
-        return await press(ScreenElement(element: target, label: label, role: AX.string(target, kAXRoleAttribute) ?? "", frame: frame), in: app, activity: activity)
+        let name = ScreenReader.name(target)
+        let label = name.isEmpty ? ScreenReader.name(hit) : name
+        let result = await press(ScreenElement(element: target, label: label, role: AX.string(target, kAXRoleAttribute) ?? "", frame: frame), in: app, activity: activity)
+        if aim != nil, result.success { JarvisCursor.shared.stay() }
+        return result
     }
 
     // MARK: - Steps
 
+    private static let terminal = ControllerResult(message: "Jarvis does not control terminals.", success: false)
     private static let disabled = ControllerResult(
         message: "Live control is off. Say “turn on Live control”, or turn it on in Settings.", success: false)
 
@@ -73,8 +110,9 @@ final class LiveControl: ObservableObject {
         guard isActive else { return Self.disabled }
         guard AXIsProcessTrusted() else { return .needsAccessibility }
         guard let app = chosen ?? FrontApp.shared.target else { return ControllerResult(message: "Open the app you want me to use first.", success: false) }
+        guard !DesktopController.isTerminal(app) else { return Self.terminal }
         let activity = UserActivity(), started = session
-        if let known = ScreenMemory.shared.recall(spoken, noun: noun, in: app) { return await body(app, known, UserActivity()) }
+        if let known = ScreenMemory.shared.recall(spoken, noun: noun, in: app) { return await body(app, known, activity) }
         var matches = ScreenReader.match(spoken, noun: noun, in: await ScreenReader.elements(pid: app.processIdentifier))
         if matches.isEmpty {
             // A page that was only just woken needs time to appear.
@@ -95,25 +133,31 @@ final class LiveControl: ObservableObject {
         }
         ScreenMemory.shared.begin()
         ScreenMemory.shared.remember(item, in: app, request: "\(spoken) \(noun)")
-        return await body(app, item, UserActivity())
+        return await body(app, item, activity)
     }
 
     /// Clicks an element found earlier, after checking it is still the same one.
     func press(_ item: ScreenElement, in app: NSRunningApplication, activity first: UserActivity = UserActivity()) async -> ControllerResult {
         guard isActive else { return Self.disabled }
+        guard !DesktopController.isTerminal(app) else { return Self.terminal }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(item.element, &pid) == .success,
+              pid == app.processIdentifier || item.role == "AXMenuBarItem" else { return Self.interrupted }
         let cursor = JarvisCursor.shared, started = session
         let label = String(item.label.prefix(60))
-        var activity = first, asked = false
+        var activity = first, confirmed = false
         // The label may sit inside the control that really receives the click.
-        let row = ScreenReader.pressable(item.element) == nil ? ScreenReader.row(item.element) : nil
-        guard let target = row ?? ScreenReader.pressable(item.element) else {
+        let button = ScreenReader.pressable(item.element)
+        let row = button == nil ? ScreenReader.row(item.element) : nil
+        guard let target = row ?? button else {
             return ControllerResult(message: "‘\(label)’ can’t be clicked this way yet.", success: false)
         }
         let identity = ScreenReader.identity(target), inner = ScreenReader.name(item.element)
         guard await cursor.glide(to: CGPoint(x: item.frame.midX, y: item.frame.midY), activity: activity) else { return Self.interrupted }
         defer { cursor.fade() }
         // An unlabelled control gives no way to know what it does.
-        if label.isEmpty || identity.isRisky || coreIsRiskyControl(label: item.label) {
+        if label.isEmpty || identity.isRisky || coreIsRiskyControl(label: item.label) || coreIsRiskyControl(label: inner) {
+            confirmed = true
             cursor.highlight([item.frame], seconds: ActionConfirmation.seconds)
             let shown = identity.name.isEmpty ? label : String(identity.name.prefix(60))
             guard await ActionConfirmation.shared.ask(shown.isEmpty ? "Click this unnamed button?" : "Click ‘\(shown)’?",
@@ -122,17 +166,17 @@ final class LiveControl: ObservableObject {
             }
             // Answering the question used the mouse, so watching starts again.
             activity = UserActivity()
-            asked = true
         }
+        let check = await EffectCheck(app, target)
+        let state = UndoJournal.switchState(target)
         // The screen may have changed while the cursor moved or the question was open.
         guard let now = AX.frame(item.element), now.distance(to: item.frame) < 6,
               ScreenReader.identity(target) == identity, ScreenReader.name(item.element) == inner else {
             return ControllerResult(message: "‘\(label)’ changed, so I didn’t click. Try again.", success: false)
         }
+        guard isActive, !activity.happened, !Task.isCancelled, session == started, !app.isTerminated else { return Self.interrupted }
         cursor.press()
-        let check = await EffectCheck(app, target)
-        guard !activity.happened, !Task.isCancelled, session == started, !app.isTerminated else { return Self.interrupted }
-        let error: AXError, state = UndoJournal.switchState(target)
+        let error: AXError
         if ScreenReader.isField(identity.role) {
             app.activate()
             error = AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
@@ -146,7 +190,7 @@ final class LiveControl: ObservableObject {
             return ControllerResult(message: "\(app.localizedName ?? "The app") didn’t accept the click on ‘\(label)’.", success: false)
         }
         if state != nil { UndoJournal.shared.pressed(target, label: label, before: state) }
-        else if asked { UndoJournal.shared.cannotUndo(label.isEmpty ? "that click" : "clicking ‘\(label)’") }
+        else if confirmed { UndoJournal.shared.cannotUndo(label.isEmpty ? "that click" : "clicking ‘\(label)’") }
         return await check.changed(within: .milliseconds(700)) ? ControllerResult(message: "Clicked ‘\(label)’.", success: true, verification: .verified)
             : .unchecked("Clicked ‘\(label)’, but nothing visibly changed.")
     }

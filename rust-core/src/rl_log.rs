@@ -61,7 +61,12 @@ fn write_line(line: &str) -> bool {
         }
     }
     let _guard = lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut file = match OpenOptions::new().create(true).append(true).open(&path) {
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    // The log holds spoken words, so only this user may read it.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = match options.open(&path) {
         Ok(f) => f,
         Err(_) => return false,
     };

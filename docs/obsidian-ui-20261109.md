@@ -96,7 +96,7 @@ not rewritten by this change.
 
 Latest installed refinement: source `18fb12981bb9+modified`, UUID
 `96755C88-195A-335A-B44F-EAB96E601D0B`, built `2026-11-10T04:57:25Z`.
-Executable SHA-256 `257eed9e5d35f41dec9f6ad0fa3f52af8cf9e92607438b4161070047698c2a2b`. Previous app: `/Users/chiteshvarun/.Trash/Jarvis-previous-20261110-102809.app`.
+Executable SHA-256 `257eed9e5d35f41dec9f6ad0fa3f52af8cf9e92607438b4161070047698c2a2b`. Previous app: `~/.Trash/Jarvis-previous-20261110-102809.app`.
 
 Verification: 430 Swift tests (14 skipped, zero failures); 123 Rust tests
 passed (one ignored); 42 Python tests (one skipped, zero failures); seven

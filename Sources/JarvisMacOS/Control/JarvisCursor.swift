@@ -14,6 +14,34 @@ final class JarvisCursor {
     private var rings: [CALayer] = []
     private var position: CGPoint?
     private var hideTask: Task<Void, Never>?
+    /// Where the person sent it by voice, while it still shows.
+    private(set) var placed: CGPoint?
+    private var mouse = CGPoint.zero
+    /// What "click" and "scroll here" mean: this cursor, until the person moves their own pointer.
+    var aim: CGPoint? { hypot(NSEvent.mouseLocation.x - mouse.x, NSEvent.mouseLocation.y - mouse.y) < 40 ? placed : nil }
+
+    /// Stays where it is, ready for "click" or "a little up".
+    func stay() {
+        (placed, mouse) = (position, NSEvent.mouseLocation)
+        fade(after: 60)
+    }
+
+    /// The point a spoken place means, in the coordinates of `area`. The arrow hangs
+    /// to the right and below its tip, so it needs room on those sides.
+    nonisolated static func point(_ place: String, in area: CGRect) -> CGPoint? {
+        let words = place.split(separator: " ")
+        guard !words.isEmpty, words.allSatisfy({ ["top", "bottom", "left", "right", "center"].contains($0) }) else { return nil }
+        let x = words.contains("left") ? area.minX + 14 : words.contains("right") ? area.maxX - 74 : area.midX
+        let y = words.contains("top") ? area.minY + 14 : words.contains("bottom") ? area.maxY - 48 : area.midY
+        return CGPoint(x: x, y: y)
+    }
+
+    /// A step in one direction that ends at the edge.
+    nonisolated static func step(_ way: String, _ pixels: Int, from start: CGPoint, in area: CGRect) -> CGPoint {
+        let by = CGFloat(pixels)
+        let moved = CGPoint(x: start.x + (way == "left" ? -by : way == "right" ? by : 0), y: start.y + (way == "up" ? -by : way == "down" ? by : 0))
+        return CGPoint(x: min(max(moved.x, area.minX + 2), area.maxX - 4), y: min(max(moved.y, area.minY + 2), area.maxY - 4))
+    }
     private static let mint = NSColor(srgbRed: 0.45, green: 0.93, blue: 0.84, alpha: 1)
     private static let blue = NSColor(srgbRed: 0.36, green: 0.52, blue: 1, alpha: 1)
 
@@ -155,6 +183,7 @@ final class JarvisCursor {
 
     func stop() {
         hideTask?.cancel()
+        placed = nil
         clearRings()
         body.removeAllAnimations()
         arrow.removeAllAnimations()

@@ -42,6 +42,7 @@ fn alias_map() -> Vec<(&'static str, Vec<&'static str>)> {
         ("Notes", vec!["notes", "apple notes", "note"]),
         ("Music", vec!["music", "apple music"]),
         ("Maps", vec!["maps", "apple maps", "map"]),
+        ("Apps", vec!["applications", "all applications", "all my applications", "all my apps", "all apps", "launchpad", "app launcher"]),
         ("App Store", vec!["app store", "appstore"]),
         ("City", vec!["city"]),
         (

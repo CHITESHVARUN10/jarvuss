@@ -103,6 +103,7 @@ const PHRASES: &[(&str, &str)] = &[
     (r"undo(?: (?:the |that |your )?(?:last )?(?:pasting|paste|typing|text|scrolling|scroll|move|click|drawing|change)| (?:that|this|it|the last (?:change|thing|step|action)|(?:everything|what|all) you(?: just)? did))?|(?:take|put) (?:that|it) back(?: (?:how|the way) it was)?", "edit.undo"),
     (r"redo(?: (?:that|this|it))?", "edit.redo"),
     (r"select (?:all|everything)(?: (?:the )?text)?", "edit.select_all"),
+    (r"(?:open|show|launch|bring up)(?: me)? (?:the )?spotlight(?: search)?", "system.spotlight"),
     (r"save(?: (?:this|it|that|the|my|this file|the file|the document|this document|my work))?", "edit.save"),
     (r"print (?:this|it|the|this page|the page|this document|the document)", "edit.print"),
     (r"zoom in(?: (?:on )?(?:the |this )?(?:page|window))?", "view.zoom_in"),
@@ -140,7 +141,7 @@ fn window_target(raw: &str) -> String {
 fn dragging(text: &str) -> Option<A> {
     let name = r"([\w .'&+-]{1,60}?)";
     let little = r"(a (?:little|bit|little bit)|slightly)";
-    let spot = r"(?:(?:to|towards?|into|in|at|onto|over) )*(?:the |my )?((?:top|bottom|upper|lower)[ -](?:left|right)|left|right|top|bottom|up|down|cent(?:er|re)|middle|around|here|(?:other|next|second) (?:screen|display|monitor))(?: (?:side|edge|corner))?(?: of (?:the |my )?(?:screen|display))?";
+    let spot = r"(?:(?:to|towards?|into|in|at|onto|over) )*(?:the |my )?((?:top|bottom|upper|lower)[ -](?:left|right)|left|right|top|bottom|up|down|cent(?:er|re)|middle|around|here|(?:other|next|second) (?:screen|display|monitor))(?:[- ]hand)?(?: (?:side|edge|corner))?(?: of (?:the |my )?(?:screen|display))?";
     let end = format!(r"(?: {little})? {spot}(?: {little})?$");
     let g = captures(&format!(r"^(?:drag|slide|pull|shift|nudge)(?: and (?:drag|move))? {name}{end}"), text)
         .or_else(|| captures(&format!(r"^(?:hold|grab|take|pick up) (?:on to |onto )?{name} and (?:drag|move|pull|slide)(?: (?:it|that|this))?{end}"), text))
@@ -162,6 +163,8 @@ fn drag_item(text: &str) -> Option<A> {
 }
 
 fn windows(text: &str) -> Option<A> {
+    // Two windows in one request are two steps, never one window with a long name.
+    if has(r"(?i) (?:to|on|onto|in|at) (?:the )?(?:left|right|top|bottom)\b.* and .+", text) { return None; }
     let name = r"([\w .'&+-]{1,40}?)";
     if let Some(g) = captures(&format!(r"^minimi[sz]e(?: {name})?$"), text) {
         return on("window.minimize", &window_target(if g[0].is_empty() { "it" } else { &g[0] }));
@@ -224,8 +227,26 @@ fn scrolling(text: &str) -> Option<A> {
     // Speech recognition often writes "scroll" as one of these.
     let text = &replace(r"(?i)^(?:school|score|screw|scrolls|scrolled|scrawl|crawl|skull|stroll|scroll it) (?=\S)", text, "scroll ");
     if let Some(action) = scroll_on(text).or_else(|| scroll_here(text)) { return Some(action); }
+    // "scroll the right side down", "scroll the sidebar": a part of the window.
+    let part = r"(?:(left|right)(?:[- ]?hand)?[- ]?(?:side ?bar|side|pane|panel|part|column|list|half)|(side ?bar))";
+    if let Some(g) = captures(&format!(r"^(?:keep |start |continue )?scroll(?:ing)? (?:the |this |on the )?{part}((?: .+)?)$"), text) {
+        let place = if g[0].is_empty() { "sidebar".into() } else { g[0].to_lowercase() };
+        let rest = if g[2].trim().is_empty() { "scroll down".to_owned() } else { format!("scroll{}", g[2]) };
+        if let Some(A::Desktop { command }) = scroll_on(&rest).or_else(|| scroll_here(&rest)) { return full(&command.op, &command.target, &place, command.value); }
+    }
+    if let Some(g) = captures(r"^(.*?scroll.*?) (?:right |over |down )?(?:here|there|where (?:my|the) (?:mouse|cursor|pointer) is|under (?:my|the) (?:mouse|cursor|pointer))$", text) {
+        if let Some(A::Desktop { command }) = scroll_on(&g[0]).or_else(|| scroll_here(&g[0])) { return full(&command.op, &command.target, "pointer", command.value); }
+    }
+    // "Scroll the Preview app", "scroll Safari down": the app stands where "the page" would.
+    if let Some(g) = captures(r"^((?:keep |start |continue )?scroll(?:ing)?(?: (?:up|down))?) (?:the |my )?([\w .-]{2,30}?)( app| window)?((?: (?:up|down))?(?: (?:a (?:little|bit|lot|little bit)|slowly|fast))?)$", text) {
+        let known = !g[2].is_empty() || has(r"(?i)^(?:preview|finder|terminal|quicktime(?: player)?)$", &g[1]) || alias::known_name(&g[1]).is_some();
+        if known && !has(r"(?i)^(?:this|that|whole|entire|page|to|until|in|on|up|down|left|right|side)\b", &g[1]) {
+            let rest = format!("{}{}", g[0], g[3]);
+            if let Some(A::Desktop { command }) = scroll_on(&rest).or_else(|| scroll_here(&rest)) { return full(&command.op, &command.target, &if g[1].eq_ignore_ascii_case("preview") { "Preview".to_owned() } else { alias::resolve(&g[1]) }, command.value); }
+        }
+    }
     // "scroll down in Brave". Swift ignores a place that is not an open app.
-    let g = captures(r"^((?:keep (?:on )?|continue |start |slowly |auto[- ]?)?scroll.*?) (?:in|on|inside|within) (?:the |my |this )?([\w .]{2,30}?)(?: app| browser| window| page| tab| screen)?$", text)?;
+    let g = captures(r"^((?:keep (?:on )?|continue |start |slowly |auto[- ]?)?scroll.*?) (?:in|on|inside|within|at) (?:the |my |this )?([\w .-]{2,30}?)(?: app| browser| window| page| tab| screen)?$", text)?;
     match scroll_on(&g[0]).or_else(|| scroll_here(&g[0]))? {
         A::Desktop { command } => full(&command.op, &command.target, &alias::resolve(&g[1]), command.value),
         _ => None,
@@ -263,12 +284,12 @@ fn scroll_here(text: &str) -> Option<A> {
     full(&format!("scroll.{direction}"), "", "", value)
 }
 
-const AMOUNT: &str = r"(\d{1,3}|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|forty five|forty|sixty)[ -]?(second|sec|minute|min|hour|hr)s?";
+const AMOUNT: &str = r"(\d{1,3}|an?|(?:twenty|thirty|forty|fifty)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|sixty|seventy|eighty|ninety)[ -]?(second|sec|minute|min|hour|hr)s?";
 
 fn seconds(amount: &str, unit: &str) -> i32 {
     let n = match amount.to_lowercase().as_str() {
-        "a" | "an" | "one" => 1, "two" => 2, "three" => 3, "four" => 4, "five" => 5, "ten" => 10, "fifteen" => 15,
-        "twenty" => 20, "thirty" => 30, "forty" => 40, "forty five" => 45, "sixty" => 60, digits => digits.parse().unwrap_or(0),
+        "a" | "an" => 1,
+        spoken => spoken.parse().ok().or_else(|| crate::system_volume::number(spoken)).unwrap_or(0),
     };
     n * match unit.chars().next().map(|c| c.to_ascii_lowercase()) { Some('s') => 1, Some('m') => 60, Some('h') => 3600, _ => 0 }
 }
@@ -458,6 +479,124 @@ fn entries(text: &str) -> Option<A> {
     None
 }
 
+/// "Select the fourth and fifth image", "select logo.png and notes.pdf": files or
+/// rows in the list on screen, such as one that asks what to upload.
+fn picking(raw: &str, text: &str) -> Option<A> {
+    let start = r"^(?:(?:yeah|yes|here|now|then|also|and|please|just|okay|ok|so|(?:can|could|would) you|i want (?:you )?to|i would like (?:you )?to|i'd like to) )*";
+    let ends = r"(?: (?:as well|too|also|together|both|there|here|please|(?:in|from) (?:the |this |that )?(?:list|finder|picker|window|dialog|folder|upload window|file picker)))*";
+    let kinds = r"(images?|pictures?|photos?|screenshots?|files?|documents?|pdfs?|videos?|folders?|rows?|items?|ones?)";
+    // Names keep their full stop: "notes.pdf".
+    let whole = replace(r"[.!?]+$", raw.trim(), "");
+    let g = captures(&format!(r"{start}(select|choose|pick|tick|unselect|deselect|add) (.+?){ends}$"), &whole).or_else(|| captures(&format!(r"{start}(select|choose|pick|tick|unselect|deselect) (.+?){ends}$"), text))?;
+    let (verb, mut rest) = (g[0].to_lowercase(), g[1].clone());
+    let adds = verb == "add" || has(r"(?i)\balso\b|\b(?:as well|too)$", &whole);
+    if verb == "add" { rest = captures(r"^(.+?) to (?:the |my )?selection$", &rest)?[0].clone(); }
+    let value = if verb == "unselect" || verb == "deselect" { 2 } else { i32::from(adds) };
+    let which = |kind: &str| replace(r"(?i)s$", &kind.to_lowercase(), "").replace("picture", "image").replace("photo", "image").replace("one", "").replace("item", "");
+    if let Some(g) = captures(&format!(r"^(?:all|every|both|all of)(?: (?:the|these|those|of|my))* {kinds}$"), &rest) { return full("list.select", "all", &which(&g[0]), value); }
+    if let Some(g) = captures(&format!(r"^(?:the )?(first|last) ({CARDINAL}) {kinds}$"), &rest) {
+        let count = place_number(&g[1]).clamp(1, 50);
+        let first = g[0].eq_ignore_ascii_case("first");
+        return full("list.select", &(1..=count).map(|n| format!("#{}", if first { n } else { -n })).collect::<Vec<_>>().join("|"), &which(&g[2]), value);
+    }
+    let split = |text: &str| replace(r"(?i)\s*(?:,\s*(?:and\s+)?|\s(?:and|&|plus)\s)\s*", text, "|").split('|').map(|part| replace(r"(?i)^(?:(?:the|also|then) )+", part.trim(), "")).collect::<Vec<_>>();
+    // "The fourth and the fifth image": the kind is said once, at the end.
+    if let Some(g) = captures(&format!(r"^(.+?) {kinds}$"), &rest) {
+        let parts = split(&replace(&format!(r"(?i) {kinds}(?= and |, )"), &g[0], ""));
+        if parts.iter().all(|part| has(&format!(r"(?i)^(?:{ORDINAL})$"), part)) {
+            // One video or option on a page is opened by its own rule.
+            let places = parts.iter().map(|part| format!("#{}", place_number(part))).collect::<Vec<_>>().join("|");
+            if parts.len() == 1 && has(r"(?i)^(?:videos?|items?|ones?)$", &g[1]) { return None; }
+            return full("list.select", &places, &which(&g[1]), value);
+        }
+    }
+    let file = r"(?i)^[^/:]{1,80}\.(?:jpe?g|png|gif|heic|webp|svg|pdf|docx?|xlsx?|pptx?|txt|md|csv|json|zip|mp[34]|mov|m4a|wav|pages|numbers|key)$";
+    let name = |part: &str| replace(&format!(r"(?i)^(?:{kinds} )?(?:named|called|with the name) "), &replace(r"(?i)\s*(?:\.| dot | point )\s*(?=(?:jpe?g|png|gif|heic|webp|svg|pdf|docx?|xlsx?|pptx?|txt|md|csv|json|zip|mp[34]|mov|m4a|wav)$)", part, "."), "");
+    let parts = split(&rest);
+    let called = parts.iter().any(|part| has(&format!(r"(?i)^{kinds} (?:named|called|with the name) \S"), part));
+    let names = parts.iter().map(|part| name(part)).collect::<Vec<_>>();
+    if names.iter().any(|part| part.is_empty() || part.starts_with('#')) || !(called || names.iter().any(|part| has(file, part))) { return None; }
+    full("list.select", &names.join("|"), "", value)
+}
+
+const FILE_KIND: &str = r"images?|pictures?|photos?|screenshots?|videos?|movies?|pdfs?|documents?|folders?|files?|items?|jpe?gs?|pngs?|csvs?|spreadsheets?|presentations?";
+
+/// "Open the first image that I can see", "highlight the only file under the
+/// movies tag": files the list in front already shows, by place and heading.
+fn shown_files(text: &str) -> Option<A> {
+    let start = r"^(?:(?:yeah|yes|here|now|then|also|and|please|just|okay|ok|so|(?:can|could|would) you|i want (?:you )?to|i would like (?:you )?to|i'd like to) )*";
+    let opens = r"open|launch|play|view|preview|double[- ]?click|show";
+    let selects = r"select|choose|pick|highlight|mark|find|locate|circle|point (?:to|at)|where is|where's";
+    let g = captures(&format!(r"{start}({opens}|{selects})(?: up| out| on| me)? (.+)$"), text)?;
+    let op = if has(&format!(r"(?i)^(?:{opens})$"), &g[0]) { "list.open" } else { "list.select" };
+    let headings = r"images?|pictures?|photos?|movies?|videos?|music|audio|pdf(?: document)?s?|folders?|spreadsheets?|presentations?|others?|developer|screenshots?|documents?";
+    let of = format!(r"((?: files?)?)(?: (?:from|of|among|out of) (?:all )?(?:the|these|those|my) (?:{FILE_KIND})(?= |$))?");
+    // Without the word "section", only a heading Finder uses can follow "under".
+    let tail = format!(r"(?: (?:that|which)(?: is|'s| are)?| is)?(?: (?:right |just )?(?:(?:under|below|beneath|of|in|inside|from|within) (?:the |my |this |that )?([\w &-]{{2,30}}?) (?:section|stack|tag|group|category|heading|headline|header|title|part|area)|(?:under|below|beneath) (?:the |my )?({headings}))(?: here| there)?)?");
+    let rest = &g[1];
+    let (which, kind, extra, heading, seen) = if let Some(g) = captures(&format!(r"^(?:the )?({FILE_KIND}) (?:number |no\.? ?)({CARDINAL}){tail}({SEEN})$"), rest) {
+        (g[1].clone(), g[0].clone(), String::new(), format!("{}{}", g[2], g[3]), g[4].clone())
+    } else {
+        let g = captures(&format!(r"^(?:(?:the|that|this|my) )?(?:very )?(?:({ORDINAL}|only|single|one) )?(?:visible )?({FILE_KIND}){of}{tail}({SEEN})$"), rest)?;
+        (g[0].clone(), g[1].clone(), g[2].clone(), format!("{}{}", g[3], g[4]), g[5].clone())
+    };
+    let numbered = has(&format!(r"(?i)^(?:{ORDINAL}|{CARDINAL})$"), &which) && !which.eq_ignore_ascii_case("one");
+    let kind = kind.to_lowercase();
+    let kind = match kind.trim_end_matches('s') { "picture" | "photo" => "image", "movie" => "video", "jpeg" => "jpg", "file" | "item" => "", other => other }.to_owned();
+    let sees = has(r"(?i)\b(?:see|visible|shown|showing|displayed|screen|here)\b", &seen);
+    if heading.is_empty() {
+        let plural = has(r"(?i)s$", &which) || rest.to_lowercase().starts_with("the files");
+        // "The latest" and "the last" file are about time, and a page has videos too.
+        if plural || kind == "video" && !extra.contains("file") && op == "list.select" { return None; }
+        if numbered {
+            if kind.is_empty() && !sees || kind == "video" && extra.is_empty() || which.eq_ignore_ascii_case("last") && !sees { return None; }
+            if op == "list.select" && !sees { return None; }
+        } else if has(r"(?i)^(?:only|single|one)$", &which) {
+            if kind.is_empty() && !sees && op == "list.select" { return None; }
+        } else if op != "list.open" || !has(r"(?i)^open\b", &g[0]) || !has(r"(?i)^(?:the|that) ", rest) || !(sees && !kind.is_empty() || has(r"(?i)^(?:jpg|png|csv|image|pdf)$|^video$", &kind) && !has(r"(?i) (?:videos?|\w+s)(?: |$)", rest)) { return None; }
+    }
+    let heading = heading.to_lowercase();
+    let target = if numbered { format!("#{}", place_number(&which)) } else { "only".into() };
+    full(op, &if heading.is_empty() { target } else { format!("{target}@{heading}") }, &kind, 0)
+}
+
+/// Jarvis's own cursor goes to a place on screen, or a little further.
+fn cursor(text: &str) -> Option<A> {
+    let start = r"^(?:(?:now|then|also|and|please|just|okay|ok|so|(?:can|could|would) you|i want (?:you )?to) )*";
+    let subject = r"(?:the |your |my |jarvis(?:'s)? )?(?:mouse )?(?:cursor|curser|courser|pointer|mouse)";
+    let little = r"(?:just )?(?:a )?(?:very )?(?:tiny |small |little )?(?:little|bit|tiny bit|tad)|slightly";
+    let much = r"a lot|much|far|way";
+    let amount = format!(r"(?:({little}|{much})(?: more| further)?|more|further|again|by (\d{{1,4}})(?: pixels?| points?)?)");
+    let way = r"(?:(?:to|towards?) (?:the )?)?(up|down|left|right)(?:wards?)?";
+    let nudge = |g: &[String], own: &str| {
+        let said = format!("{}{}", g[0], g[3]);
+        let pixels = format!("{}{}", g[1], g[4]).parse::<i32>().ok();
+        let value = pixels.unwrap_or(if said.is_empty() { 160 } else if has(&format!(r"(?i)^(?:{little})$"), &said) { 50 } else { 420 });
+        full("cursor.move", &g[2].to_lowercase(), own, value.clamp(1, 4000))
+    };
+    if let Some(g) = captures(&format!(r"{start}(?:(?:move|bring|take|put|push|nudge|shift|slide) )?{subject}(?: {amount})?(?: go)? {way}(?: {amount})?$"), text) { return nudge(&g, ""); }
+    // "A little up" goes on moving the cursor when it has just moved.
+    if let Some(g) = captures(&format!(r"{start}(?:(?:move|go|shift|nudge) )?(?:it )?{amount} {way}()()$"), text)
+        .or_else(|| captures(&format!(r"{start}(?:move|go|shift|nudge)(?: it)?()() {way} {amount}$"), text)) { return nudge(&g, "again"); }
+    let g = captures(&format!(r"{start}(?:(?:move|bring|take|put|send|place|point|get|set) )?{subject}(?: (?:go|over|all the way|back|right|straight))* (?:to|at|on|in|into|onto)(?: to)? (.{{2,60}})$"), text)?;
+    let words = replace(r"[-,]", &g[0].to_lowercase(), " ");
+    let window = has(r"\b(?:window|app|page)\b", &words);
+    let known = r"the|my|this|of|on|in|at|to|a|and|very|exact|extreme|far|dead|side|corner|edge|hand|part|half|screen|display|window|app|page|desktop|top|upper|bottom|lower|left|right|center|centre|central|middle|mid";
+    if !words.split_whitespace().all(|word| has(&format!("^(?:{known})$"), word)) { return None; }
+    let down = if has(r"\b(?:top|upper)\b", &words) { "top" } else if has(r"\b(?:bottom|lower)\b", &words) { "bottom" } else { "" };
+    let across = if has(r"\bleft\b", &words) { "left" } else if has(r"\bright\b", &words) { "right" } else { "" };
+    let target = match (down.is_empty(), across.is_empty()) {
+        (false, false) => format!("{down} {across}"),
+        (false, true) => down.into(),
+        (true, false) => across.into(),
+        (true, true) if has(r"\b(?:center|centre|central|middle|mid)\b", &words) => "center".into(),
+        _ => return None,
+    };
+    // "To the right" is a direction; "to the right side" is a place.
+    if down.is_empty() && !across.is_empty() && !has(r"\b(?:side|edge|corner|center|centre|middle|screen|display|window|hand|page|app|part|half)\b", &words) { return full("cursor.move", &target, "", 160); }
+    full("cursor.move", &target, if window { "window" } else { "" }, 0)
+}
+
 /// "Open that link in Brave", "click on the Hugging Face link".
 fn links(text: &str) -> Option<A> {
     let within = r"(?: (?:in|from|inside|on) (?:the|this|that|his|her|their|my) (?:last |latest )?(?:message|chat|e-?mail|mail|page|note|text|conversation))?";
@@ -550,6 +689,9 @@ fn screen(raw: &str, text: &str) -> Option<A> {
     if let Some(g) = captures(r"^(?:press|hit|push)(?: the)? (.+?)(?: (?:key|keys))?$", text) {
         if let Some(keys) = key_combo(&g[0]) { return on("key.press", &keys); }
     }
+    if let Some(g) = captures(r"^(?:move|bring|take|put|point) (?:the |your |jarvis(?:'s)? )?(?:cursor|pointer) (?:to|over|onto|on|at)(?: to)? (?:the |my )?(.{2,60})$", text) { return full("ui.point", &g[0], "", 0); }
+    // Every chat app has a button with this name.
+    if let Some(g) = captures(r"^(?:open|create|make)(?: up)? (?:a |the |another )?new (chat|thread)$", text) { return full("ui.click", &format!("new {}", g[0]), "", 0); }
     if let Some(g) = captures(r"^(?:go|going|get) (?:into|inside)(?: to)? (?:the |my )?(.{2,60}?)(?: (?:page|section|menu))?$", text) {
         return known_folder(&g[0]).map(|folder| A::OpenFolder { path: folder.into() }).or_else(|| full("ui.click", &g[0], "", 0));
     }
@@ -572,9 +714,20 @@ fn screen(raw: &str, text: &str) -> Option<A> {
 
 fn timer(text: &str) -> Option<A> {
     let unit = AMOUNT;
+    let ask = r"^(?:(?:set|start|create|make)(?: me)?(?: an?| the)? )?timer (?:for |of )?";
+    // "A minute and a half" and "two and a half minutes".
+    let halves = captures(&format!(r"{ask}{unit} and a half$"), text).map(|g| (g[0].clone(), g[1].clone()))
+        .or_else(|| captures(&format!(r"{ask}([a-z]+|\d{{1,3}}) and a half (minute|hour)s?$"), text).map(|g| (g[0].clone(), g[1].clone())))
+        .or_else(|| captures(&format!(r"{ask}half an? (minute|hour)$"), text).map(|g| ("0".into(), g[0].clone())));
+    if let Some((amount, unit)) = halves {
+        let one = seconds("1", &unit);
+        let whole = seconds(&amount, &unit);
+        return (one > 1 && (whole > 0 || amount == "0")).then(|| full("timer.set", "", "", (whole + one / 2).min(86_400))).flatten();
+    }
     let g = captures(&format!(r"^(?:set|start|create|make)(?: me)?(?: an?| the)? timer (?:for|of) {unit}(?: and {unit})?$"), text)
         .or_else(|| captures(&format!(r"^(?:set|start|create|make)(?: me)?(?: an?)? {unit}(?: and {unit})? timer$"), text))
-        .or_else(|| captures(&format!(r"^timer (?:for )?{unit}(?: and {unit})?$"), text))?;
+        .or_else(|| captures(&format!(r"^timer (?:for )?{unit}(?: and {unit})?$"), text))
+        .or_else(|| captures(&format!(r"^(?:put |set )?{unit}(?: and {unit})? on (?:the|a) timer$"), text))?;
     let total = seconds(&g[0], &g[1]) + seconds(&g[2], &g[3]);
     (1..=86_400).contains(&total).then(|| full("timer.set", "", "", total)).flatten()
 }
@@ -867,7 +1020,7 @@ pub fn parse(raw: &str) -> Option<A> {
     // Names may contain "and"; a new action after it starts another step.
     if !has(r"(?i)^type\b", &text) && has(&format!(r"(?i)\b(?:and|then|also)\s+(?:(?:then|also|please)\s+)*(?:{}|volume|brightness|switch|go|press|click|type|scroll|copy|paste|cut|save|minimi[sz]e|maximi[sz]e|hide|lock|take|move|put|delete|rename|empty|undo|refresh|reload)\b",
         crate::planner::ACTION_VERBS.join("|")), &text) { return None; }
-    if let Some(action) = screen(raw, &text) { return Some(action); }
+    if let Some(action) = cursor(&text).or_else(|| shown_files(&text)).or_else(|| picking(raw, &text)).or_else(|| screen(raw, &text)) { return Some(action); }
     for (pattern, op) in PHRASES {
         if has(&format!(r"(?i)^(?:{pattern})$"), &text) { return if *op == "mission.close" { on("key.press", "escape") } else { command(op) }; }
     }
@@ -899,7 +1052,11 @@ fn is_direct(action: &A) -> bool { matches!(action, A::Desktop { .. } | A::FileT
 pub fn plan(raw: &str) -> Option<Vec<A>> {
     if crate::command_policy::negated_action(raw) { return None; }
     if let Some(action) = parse(raw) { return Some(vec![action]); }
-    let text = clean_search(raw);
+    let mut text = clean_search(raw);
+    // "Put Safari on the left and Notes on the right": the verb counts for both.
+    if let Some(g) = captures(r"^(move|put|snap|tile|dock) (.+? (?:to|on) the (?:left|right|top|bottom)) and ([\w .'&+-]{1,40}? (?:to|on) the (?:left|right|top|bottom))$", &text) {
+        if !has(r"(?i)^(?:move|put|snap|tile|dock) ", &g[2]) { text = format!("{0} {1} and {0} {2}", g[0], g[1], g[2]); }
+    }
     let separator = crate::text_policy::rx(r"(?i),?\s+(?:and then|and also|and|then)\s+|,\s+");
     let mut clauses: Vec<String> = vec![];
     let mut start = 0;
@@ -1012,6 +1169,8 @@ pub fn is_risky_control(label: String) -> bool {
     const RISKY_CJK: &[&str] = &["发送", "傳送", "删除", "刪除", "支付", "付款", "购买", "回复", "格式化", "送信", "削除", "購入", "返信", "보내기", "삭제", "구매"];
     // The small x in a search field only empties the field.
     if has(r"(?i)^clear(?: (?:the|your))?(?: \w+)? (?:search|text|query|input|field)(?: (?:text|field|query))?$|^clear$", &label) && !has(r"(?i)history", &label) { return false; }
+    // Ending sound or scrolling loses nothing.
+    if has(r"(?i)^stop (?:reading(?: aloud)?|scrolling|playing|speaking|talking|audio|music|video|listening|generating|response|responding|streaming)$", label.trim()) { return false; }
     let spoken = words(&label);
     // Words such as "Don’t Save" lose work even without a listed verb.
     if has(r"(?i)\bdon['’]?t save\b", &label) { return true; }
@@ -1195,6 +1354,25 @@ mod tests {
     }
 
     #[test]
+    fn files_in_a_list_are_selected() {
+        let said = |text: &str| match parse(text) { Some(A::Desktop { command }) => format!("{} {} {}@{}", command.op, command.target, command.value, command.place), other => format!("{other:?}") };
+        for (text, wanted) in [
+            ("select the fourth and the fifth image", "list.select #4|#5 0@image"), ("Select the first, second and third pictures.", "list.select #1|#2|#3 0@image"),
+            ("select pati.jpg and logo-b.png", "list.select pati.jpg|logo-b.png 0@"), ("I want you to select party.JPG", "list.select party.JPG 0@"),
+            ("yeah here I want to select the party.JPG", "list.select party.JPG 0@"), ("select the first three files", "list.select #1|#2|#3 0@file"),
+            ("select the last two photos", "list.select #-1|#-2 0@image"), ("select all the images", "list.select all 0@image"), ("also select notes.pdf", "list.select notes.pdf 1@"),
+            ("deselect the second file", "list.select #2 2@file"), ("select the file named budget and the file named plan", "list.select budget|plan 0@"),
+            ("select the fourth image from the list", "list.select #4 0@image"), ("select logo dot png", "list.select logo.png 0@"),
+            ("scroll down in the right hand side", "scroll.down  3@right hand side"), ("scroll the right side", "scroll.down  3@right"), ("scroll the sidebar up a little", "scroll.up  1@sidebar"),
+            ("scroll down here", "scroll.down  3@pointer"), ("scroll inside the Spotlight", "scroll.down  3@Spotlight"), ("open spotlight", "system.spotlight  0@"),
+            ("move the cursor to the dock", "ui.point dock 0@"), ("open a new chat", "ui.click new chat 0@"), ("drag the window to the right hand side", "window.drag  0@right"),
+        ] { assert_eq!(said(text), wanted, "{text}"); }
+        for text in ["select all", "select Continue", "select the second video", "choose the blue one", "select number 3", "select a good name for my dog", "pick up the kids", "scroll right"] {
+            assert!(!said(text).starts_with("list.select"), "{text}: {}", said(text));
+        }
+    }
+
+    #[test]
     fn scrolling_players_and_chats_need_no_model() {
         let command = |raw: &str| match parse(raw) {
             Some(A::Desktop { command }) => format!("{} {}{}{}", command.op, command.value, command.target, if command.place.is_empty() { String::new() } else { format!("@{}", command.place) }),
@@ -1222,6 +1400,38 @@ mod tests {
             "play video games", "go 10 minutes", "open whatsapp and spotify", "open chat gpt", "search for messages in downloads"] {
             assert!(!matches!(parse(raw), Some(A::Desktop { command }) if command.op.starts_with("media.") || command.op.starts_with("chat.")), "{raw}");
         }
+    }
+
+    #[test]
+    fn files_on_screen_and_the_cursor_need_no_model() {
+        let command = |raw: &str| match parse(raw) {
+            Some(A::Desktop { command }) => format!("{} {}@{} {}", command.op, command.target, command.place, command.value),
+            other => format!("{other:?}"),
+        };
+        for (raw, expected) in [
+            ("open the first image that you can see", "list.open #1@image 0"), ("open the first image from the images that I can currently see", "list.open #1@image 0"),
+            ("open the first image in the images section", "list.open #1@images@image 0"), ("open the only file under movies", "list.open only@movies@ 0"),
+            ("can you highlight the only file that is under the movie stack", "list.select only@movie@ 0"), ("open the video under the movies tag", "list.open only@movies@video 0"),
+            ("find the file under the movies tag", "list.select only@movies@ 0"), ("double click the first image", "list.open #1@image 0"),
+            ("open image number 3", "list.open #3@image 0"), ("open the second image", "list.open #2@image 0"), ("open the third pdf", "list.open #3@pdf 0"),
+            ("select the first image under images", "list.select #1@images@image 0"), ("open the jpg", "list.open only@jpg 0"), ("open the first jpg", "list.open #1@jpg 0"),
+            ("open the last file in the movies section", "list.open #-1@movies@ 0"), ("open the first file on my screen", "list.open #1@ 0"),
+            ("move the cursor to the top right", "cursor.move top right@ 0"), ("move the cursor to the bottom left corner", "cursor.move bottom left@ 0"),
+            ("move the cursor to the center of the screen", "cursor.move center@ 0"), ("move the cursor to the center of the right side", "cursor.move right@ 0"),
+            ("move the cursor to the center of the top", "cursor.move top@ 0"), ("take the mouse to the bottom middle", "cursor.move bottom@ 0"),
+            ("cursor to the top left of the window", "cursor.move top left@window 0"), ("move the cursor up", "cursor.move up@ 160"),
+            ("move the cursor a little bit down", "cursor.move down@ 50"), ("cursor up a little", "cursor.move up@ 50"), ("move the mouse to the left", "cursor.move left@ 160"),
+            ("move the cursor a lot to the right", "cursor.move right@ 420"), ("move the cursor down by 200 pixels", "cursor.move down@ 200"),
+            ("a little up", "cursor.move up@again 50"), ("move a little bit to the left", "cursor.move left@again 50"),
+            ("move the cursor to the save button", "ui.point save button@ 0"), ("move the cursor to the dock", "ui.point dock@ 0"),
+            ("scroll the preview app", "scroll.down @Preview 3"), ("scroll the preview", "scroll.down @Preview 3"), ("scroll safari up a little", "scroll.up @Safari 1"),
+        ] { assert_eq!(command(raw), expected, "{raw}"); }
+        for raw in ["open the first image in downloads", "open the first one", "open the first file", "open the file", "find the file", "open the pdfs", "show the photos",
+            "find photos from yesterday", "open the latest pdf in downloads", "show me the images in downloads", "open the images folder", "play the first video",
+            "select the second video", "scroll the chat", "images and"] {
+            assert!(!matches!(parse(raw), Some(A::Desktop { command }) if command.op.starts_with("list.") || command.op.starts_with("cursor.") || command.place == "chat"), "{raw}");
+        }
+        assert!(crate::local_search::search("images and").is_none());
     }
 
     #[test]
@@ -1303,10 +1513,13 @@ mod tests {
 
     #[test]
     fn timers_read_common_lengths() {
-        for (raw, seconds) in [("set a timer for 10 minutes", 600), ("set a 5 minute timer", 300), ("start a timer for 1 hour and 30 minutes", 5400), ("set a timer for thirty seconds", 30)] {
+        for (raw, seconds) in [("set a timer for 10 minutes", 600), ("set a 5 minute timer", 300), ("start a timer for 1 hour and 30 minutes", 5400), ("set a timer for thirty seconds", 30), ("set a timer for twenty five minutes", 1500), ("set a six minute timer", 360),
+            ("start a timer for a minute and a half", 90), ("set a timer for two and a half minutes", 150), ("set a timer for half an hour", 1800), ("thirty seconds on the timer", 30)] {
             assert!(matches!(parse(raw), Some(A::Desktop { command }) if command.op == "timer.set" && command.value == seconds), "{raw}");
         }
         assert_eq!(parse("set a timer for 0 minutes"), None);
+        let pair = plan("put safari on the left and notes on the right").unwrap();
+        assert!(matches!(&pair[..], [A::Desktop { command: a }, A::Desktop { command: b }] if a.op == "window.left" && a.target == "Safari" && b.op == "window.right" && b.target == "Notes"), "{pair:?}");
     }
 
     #[test]

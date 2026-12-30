@@ -174,17 +174,25 @@ SIGN_IDENTITY="$(
 )"
 
 sign_app() {
-  for helper in "$APP_CONTENTS/Frameworks/JarvisSpeech/"*.dylib "$APP_CONTENTS/Frameworks/JarvisSpeech/"Jarvis*; do
-    codesign --force --sign "${SIGN_IDENTITY:--}" "$helper"
+  local code
+  local -a hardened
+  # The hardened runtime stops other programs from loading code into Jarvis and
+  # using its Accessibility and microphone access. It needs a real certificate,
+  # because every library must come from the same team.
+  if [[ -n "$SIGN_IDENTITY" ]]; then hardened=(--options runtime --timestamp=none); fi
+  # macOS counts every file in these folders as code, licences and scripts included.
+  for code in "$APP_CONTENTS/Frameworks/JarvisSpeech/"*(.) "$APP_RESOURCES/native/"*.dylib "$APP_MACOS/"*(.); do
+    [[ "$code" == "$APP_MACOS/Jarvis" ]] && continue
+    codesign --force --sign "${SIGN_IDENTITY:--}" $hardened "$code"
   done
-if [[ -n "${SIGN_IDENTITY:-}" ]] && codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE" >/dev/null 2>&1; then
-  echo "[Package] Signed $APP_BUNDLE with '$SIGN_IDENTITY' (stable — AX grant survives rebuilds)"
-else
-  codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 \
-    && echo "[Package][WARN] Signed ad-hoc — the Accessibility grant will NOT survive rebuilds (re-add Jarvis in Privacy & Security → Accessibility after each package)" \
-    || echo "[Package][WARN] codesign failed — app launch may be killed by Gatekeeper"
-fi
-
+  if [[ -n "$SIGN_IDENTITY" ]] && codesign --force --sign "$SIGN_IDENTITY" $hardened \
+      --entitlements "$ROOT_DIR/Sources/JarvisMacOS/JarvisMacOS.entitlements" "$APP_BUNDLE"; then
+    echo "[Package] Signed $APP_BUNDLE with '$SIGN_IDENTITY' (stable — AX grant survives rebuilds)"
+  else
+    codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 \
+      && echo "[Package][WARN] Signed ad-hoc — the Accessibility grant will NOT survive rebuilds (re-add Jarvis in Privacy & Security → Accessibility after each package)" \
+      || echo "[Package][WARN] codesign failed — app launch may be killed by Gatekeeper"
+  fi
 }
 python3 "$ROOT_DIR/scripts/check_private_artifacts.py" --bundle "$APP_BUNDLE"
 sign_app
@@ -212,10 +220,18 @@ if (( INSTALL_APP )); then
       exit 1
     fi
   fi
+  # An unsigned build over a signed one would silently lose the granted permissions.
+  if codesign -dvv /Applications/Jarvis.app 2>&1 | grep -q '^Authority=' && ! codesign -dvv "$APP_BUNDLE" 2>&1 | grep -q '^Authority='; then
+    echo "Not installed: this build has no certificate, so macOS would drop Jarvis's permissions. Unlock the login keychain and try again." >&2
+    exit 1
+  fi
+  # Copy first, so a full disk never leaves this Mac without the app.
+  rm -rf /Applications/.Jarvis.new.app
+  ditto "$APP_BUNDLE" /Applications/.Jarvis.new.app
   # Replace, never merge: ditto onto an existing bundle keeps files that were
   # removed from the build (old speech models) and breaks the signature seal.
   rm -rf /Applications/Jarvis.app
-  ditto "$APP_BUNDLE" /Applications/Jarvis.app
+  mv /Applications/.Jarvis.new.app /Applications/Jarvis.app
   codesign --verify --deep /Applications/Jarvis.app
   INSTALLED_UUID="$(xcrun dwarfdump --uuid /Applications/Jarvis.app/Contents/MacOS/Jarvis | awk '{print $2; exit}')"
   if [[ "$INSTALLED_UUID" != "$EXECUTABLE_UUID" ]]; then

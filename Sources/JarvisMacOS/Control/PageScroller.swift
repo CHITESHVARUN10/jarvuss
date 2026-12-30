@@ -11,30 +11,182 @@ enum PageScroller {
     private static let setWindowLocation = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGEventSetWindowLocation")
         .map { unsafeBitCast($0, to: SetWindowLocation.self) }
 
+    /// A part of a window that scrolls by itself, such as a side list or the page beside it.
+    struct Pane: @unchecked Sendable {
+        let frame: CGRect
+        /// Nil when only the window's own frame is known.
+        var element: AXUIElement?
+        var isWeb = false
+        /// Where to turn the wheel, as shares of the width.
+        var places = [0.5, 0.75]
+    }
+
+    enum Side: Equatable { case main, left, right, pointer }
+
+    static func side(_ place: String) -> Side {
+        let place = place.lowercased().replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "-", with: "")
+        return place == "pointer" ? .pointer : place.contains("right") ? .right : place.contains("sidebar") || place.contains("left") ? .left : .main
+    }
+
+    /// The part of the window the user means. Never another part because that one can't move.
+    static func pane(_ side: Side, in window: AXUIElement, _ frame: CGRect) async -> Pane {
+        let mouse = NSEvent.mouseLocation
+        let pointer = JarvisCursor.shared.aim ?? CGPoint(x: mouse.x, y: (NSScreen.screens.first?.frame.height ?? 0) - mouse.y)
+        return choose(side, from: await panes(window, frame), window: frame, pointer: pointer)
+    }
+
+    nonisolated static func choose(_ side: Side, from panes: [Pane], window: CGRect, pointer: CGPoint) -> Pane {
+        func area(_ pane: Pane) -> CGFloat { pane.frame.width * pane.frame.height }
+        let largest = panes.max { area($0) < area($1) } ?? Pane(frame: window)
+        // A strip of filters is not what "the right side" means.
+        let tall = panes.filter { $0.frame.height > window.height * 0.35 }
+        let found: Pane = switch side {
+        case .main: largest
+        case .left: tall.min { $0.frame.minX < $1.frame.minX } ?? largest
+        case .right: tall.max { $0.frame.maxX < $1.frame.maxX } ?? largest
+        case .pointer: panes.filter { $0.frame.contains(pointer) }.min { area($0) < area($1) } ?? largest
+        }
+        // A page is one part here, whatever it shows side by side.
+        guard found.isWeb || found.element == nil else { return found }
+        var page = found
+        switch side {
+        case .main: break
+        case .left: page.places = [0.09, 0.18]
+        case .right: page.places = [0.91, 0.8]
+        case .pointer: if page.frame.contains(pointer) { page.places = [(pointer.x - page.frame.minX) / page.frame.width] }
+        }
+        return page
+    }
+
+    private static func panes(_ window: AXUIElement, _ frame: CGRect) async -> [Pane] {
+        await Task.detached(priority: .userInitiated) {
+            var queue = [window], next = 0, found: [Pane] = []
+            let deadline = ContinuousClock.now + .milliseconds(400)
+            while next < queue.count, next < 900, ContinuousClock.now < deadline {
+                let element = queue[next]
+                next += 1
+                AXUIElementSetMessagingTimeout(element, 0.2)
+                let role = AX.string(element, kAXRoleAttribute) ?? ""
+                if ["AXScrollArea", "AXWebArea"].contains(role), let box = AX.frame(element)?.intersection(frame), box.width > 60, box.height > 60 {
+                    if role == "AXWebArea" { found.removeAll { $0.frame.intersection(box) == $0.frame && $0.frame.height > box.height * 0.9 } }
+                    found.append(Pane(frame: box, element: element, isWeb: role == "AXWebArea"))
+                }
+                // What is inside a page or a list never holds another part of the window.
+                guard !["AXWebArea", "AXOutline", "AXTable", "AXList", "AXRow", "AXCell", "AXToolbar", "AXTextArea"].contains(role) else { continue }
+                queue += AX.value(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            }
+            return found
+        }.value
+    }
+
     /// Positive `down` and `right` move further into the page, in points.
-    static func scroll(_ app: NSRunningApplication, frame: CGRect, down: CGFloat, right: CGFloat, places: [Double] = [0.5, 0.75, 0.25]) async -> Outcome {
+    static func scroll(_ app: NSRunningApplication, frame: CGRect, pane: Pane, down: CGFloat, right: CGFloat) async -> Outcome {
         let pid = app.processIdentifier, activity = UserActivity()
+        if let bar = Bar(pane, isVertical: right == 0) {
+            if bar.isAtEnd(further: down + right > 0) { return .still }
+            show(CGPoint(x: pane.frame.midX, y: pane.frame.midY))
+            if let outcome = await bar.slide(by: down + right, pane: pane, pid, activity) { return outcome }
+        }
         guard let window = number(pid, frame) else { return .unknown }
         // Until a browser describes its page, nothing in it can be seen to move.
         let blind = AX.wake(pid)
         var outcome = Outcome.unknown
-        // The middle first, then the panes on either side of it.
-        for x in places {
-            let point = CGPoint(x: frame.minX + frame.width * x, y: frame.midY)
-            let before = await marks(pid, around: point, in: frame)
+        for x in pane.places {
+            let point = CGPoint(x: pane.frame.minX + pane.frame.width * x, y: pane.frame.midY)
+            let before = await marks(pid, around: point, in: pane.frame)
             guard !Task.isCancelled, !activity.happened else { return .stopped }
-            if LiveControl.shared.isActive {
-                Task { if await JarvisCursor.shared.glide(to: point, activity: UserActivity()) { JarvisCursor.shared.fade(after: 0.9) } }
-            }
+            show(point)
             guard await send(pid, window: window, at: point, in: frame, down: down, right: right, activity) else { return .stopped }
             guard !blind, !before.isEmpty else { return .unknown }
-            for _ in 0..<12 {
+            // The wheel turned for a while, so a page that moves has moved by now.
+            for _ in 0..<6 {
                 if await moved(before) { return .moved }
                 try? await Task.sleep(for: .milliseconds(40))
             }
             outcome = .still
         }
         return outcome
+    }
+
+    private static func show(_ point: CGPoint) {
+        guard LiveControl.shared.isActive else { return }
+        Task { if await JarvisCursor.shared.glide(to: point, activity: UserActivity()) { JarvisCursor.shared.fade(after: 0.9) } }
+    }
+
+    /// A scroll bar. System Settings, file pickers and Spotlight show parts that
+    /// belong to other processes, which ignore a wheel but not their bar.
+    @MainActor
+    final class Bar {
+        private let bar: AXUIElement, track: CGFloat, thumb: CGFloat, view: CGFloat, isVertical: Bool
+        private var value: Double
+        /// How far the bar goes for one point of the page.
+        private var rate: Double
+
+        init?(_ pane: Pane, isVertical: Bool = true) {
+            guard !pane.isWeb, let area = pane.element else { return nil }
+            AXUIElementSetMessagingTimeout(area, 0.3)
+            var canSet = DarwinBoolean(false)
+            guard let bar = AX.element(area, isVertical ? kAXVerticalScrollBarAttribute : kAXHorizontalScrollBarAttribute) else { return nil }
+            AXUIElementSetMessagingTimeout(bar, 0.3)
+            guard AXUIElementIsAttributeSettable(bar, kAXValueAttribute as CFString, &canSet) == .success, canSet.boolValue,
+                  let value = AX.value(bar, kAXValueAttribute) as? Double, let track = AX.frame(bar)?.size,
+                  let thumb = (AX.value(bar, kAXChildrenAttribute) as? [AXUIElement] ?? []).first(where: { AX.string($0, kAXRoleAttribute) == kAXValueIndicatorRole }).flatMap(AX.frame)?.size
+            else { return nil }
+            (self.bar, self.value, self.isVertical) = (bar, value, isVertical)
+            (self.track, self.thumb) = isVertical ? (track.height, thumb.height) : (track.width, thumb.width)
+            view = isVertical ? pane.frame.height : pane.frame.width
+            guard self.thumb > 1, self.track > self.thumb + 1 else { return nil }
+            rate = Self.rate(track: self.track, thumb: self.thumb, view: view)
+        }
+
+        /// The thumb is as large a part of the track as the view is of the page.
+        nonisolated static func rate(track: CGFloat, thumb: CGFloat, view: CGFloat) -> Double { 1 / max(1, view * (track / thumb - 1)) }
+
+        func isAtEnd(further: Bool) -> Bool { further ? value > 0.9995 : value < 0.0005 }
+
+        func jump(toEnd: Bool) -> Bool {
+            value = toEnd ? 1 : 0
+            return AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, value as CFNumber) == .success
+        }
+
+        /// Moves by some points of the page. False when the bar no longer answers.
+        func move(by points: Double) -> Bool {
+            value = min(1, max(0, value + points * rate))
+            return AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, value as CFNumber) == .success
+        }
+
+        /// Long lists have a thumb larger than their share, so one small step shows the real distance.
+        func measure(_ pane: Pane, _ pid: pid_t, further: Bool) async -> Bool {
+            let start = AX.value(bar, kAXValueAttribute) as? Double ?? value
+            let before = await PageScroller.marks(pid, around: CGPoint(x: pane.frame.midX, y: pane.frame.midY), in: pane.frame)
+            guard move(by: further ? 8 : -8) else { return false }
+            for _ in 0..<8 {
+                try? await Task.sleep(for: .milliseconds(12))
+                guard let now = AX.value(bar, kAXValueAttribute) as? Double, abs(now - start) > 0.0000001 else { continue }
+                value = now
+                let steps = before.compactMap { mark in AX.frame(mark.element).map { isVertical ? mark.frame.minY - $0.minY : mark.frame.minX - $0.minX } }
+                // Titles that stay in place do not count.
+                if let far = steps.filter({ abs($0) > 1 && abs($0) < view * 2 && ($0 > 0) == (now > start) }).max(by: { abs($0) < abs($1) }) { rate = abs(now - start) / abs(far) }
+                return true
+            }
+            return false
+        }
+
+        /// Nil when the bar did not move, so the wheel has to do it.
+        func slide(by points: CGFloat, pane: Pane, _ pid: pid_t, _ activity: UserActivity) async -> Outcome? {
+            guard await measure(pane, pid, further: points > 0) else { return nil }
+            let from = value, length = 0.25 + min(0.3, abs(points) / 4000), start = ContinuousClock.now
+            var time = 0.0
+            while time < 1 {
+                guard !Task.isCancelled, !activity.happened else { return .stopped }
+                time = min(1, (ContinuousClock.now - start) / .seconds(length))
+                let eased = 1 - pow(1 - time, 3)
+                value = min(1, max(0, from + points * rate * eased))
+                guard AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, value as CFNumber) == .success else { return .unknown }
+                try? await Task.sleep(for: .milliseconds(12))
+            }
+            return .moved
+        }
     }
 
     private static func send(_ pid: pid_t, window: Int, at point: CGPoint, in frame: CGRect, down: CGFloat, right: CGFloat, _ activity: UserActivity) async -> Bool {
@@ -107,8 +259,9 @@ enum PageScroller {
 
     static func number(_ pid: pid_t, _ frame: CGRect, exact: Bool = false) -> Int? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        let own = list.filter { $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0 }
-        let match = own.first {
+        let all = list.filter { $0[kCGWindowOwnerPID as String] as? pid_t == pid }, own = all.filter { $0[kCGWindowLayer as String] as? Int == 0 }
+        // Spotlight floats above ordinary windows.
+        let match = (own + all).first {
             guard let bounds = $0[kCGWindowBounds as String] as? NSDictionary, let box = CGRect(dictionaryRepresentation: bounds) else { return false }
             return abs(box.minX - frame.minX) < 4 && abs(box.minY - frame.minY) < 4 && abs(box.width - frame.width) < 4 && abs(box.height - frame.height) < 4
         } ?? (exact ? nil : own.first)

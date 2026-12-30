@@ -60,7 +60,7 @@
     },
     "candidate": {
       "identity": {
-        "path": "/Users/chiteshvarun/D-drive/jarvis_code/.build/Jarvis.app",
+        "path": "~/D-drive/jarvis_code/.build/Jarvis.app",
         "uuid": "F3F0764A-B339-3A76-B0DD-8100BEBE4BAC",
         "bytes": 280763168,
         "binary_sha256": "70c9d57d998ffc7d22b55589c70a670cc97addf1f6762a43983ad2a134676f7e",

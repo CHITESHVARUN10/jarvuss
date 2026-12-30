@@ -26,9 +26,7 @@ enum DictationDevLog {
     static func append(_ fields: [String: Any], fileName: String = "dictation_dev.jsonl", directory: URL? = nil) {
         guard let data = line(from: fields) else { return }
         writer.async {
-            guard let dir = directory ?? FileManager.default
-                .urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-                .appendingPathComponent("Jarvis/logs") else { return }
+            let dir = directory ?? RuntimeConfiguration.dataDirectory.appendingPathComponent("logs")
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let url = dir.appendingPathComponent(fileName)
 

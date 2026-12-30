@@ -1,6 +1,14 @@
 //! Single pattern table for instant time/date/day/month/year queries.
 use crate::SystemInfoAction;
 
+/// Whole words only: "the timer" does not ask for the time.
+fn says(text: &str, phrase: &str) -> bool {
+    let edge = |c: Option<char>| !c.is_some_and(char::is_alphanumeric);
+    text.match_indices(phrase).any(|(at, _)| {
+        edge(text[..at].chars().next_back()) && edge(text[at + phrase.len()..].chars().next())
+    })
+}
+
 pub fn match_query(lower: &str) -> Option<SystemInfoAction> {
     if [
         "what is the time",
@@ -16,7 +24,7 @@ pub fn match_query(lower: &str) -> Option<SystemInfoAction> {
         "time please",
     ]
     .iter()
-    .any(|pattern| lower.contains(pattern))
+    .any(|pattern| says(lower, pattern))
     {
         return Some(SystemInfoAction::CurrentTime);
     }
@@ -37,7 +45,7 @@ pub fn match_query(lower: &str) -> Option<SystemInfoAction> {
         "date right now",
     ]
     .iter()
-    .any(|pattern| lower.contains(pattern))
+    .any(|pattern| says(lower, pattern))
     {
         return Some(SystemInfoAction::CurrentDate);
     }
@@ -50,7 +58,7 @@ pub fn match_query(lower: &str) -> Option<SystemInfoAction> {
         "what day",
     ]
     .iter()
-    .any(|pattern| lower.contains(pattern))
+    .any(|pattern| says(lower, pattern))
     {
         return Some(SystemInfoAction::CurrentDay);
     }
@@ -62,13 +70,13 @@ pub fn match_query(lower: &str) -> Option<SystemInfoAction> {
         "current month",
     ]
     .iter()
-    .any(|pattern| lower.contains(pattern))
+    .any(|pattern| says(lower, pattern))
     {
         return Some(SystemInfoAction::CurrentMonth);
     }
     if ["what year is it", "what year", "current year", "which year"]
         .iter()
-        .any(|pattern| lower.contains(pattern))
+        .any(|pattern| says(lower, pattern))
     {
         return Some(SystemInfoAction::CurrentYear);
     }

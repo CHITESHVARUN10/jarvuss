@@ -131,7 +131,11 @@ final class ScreenMarks {
     func clear(named name: String) -> Bool {
         // Whole kinds of marks, so that taking away the numbers leaves the cat.
         if name == "numbers", groups.contains(where: { !$0.numbers.isEmpty }) { remove { !$0.numbers.isEmpty }; return true }
-        if name == "pointers" { if groups.contains(where: { $0.life != .drawing }) { remove { $0.life != .drawing } } else { clear() }; return true }
+        if name == "pointers" {
+            guard groups.contains(where: { $0.life != .drawing }) else { return false }
+            remove { $0.life != .drawing }
+            return true
+        }
         let filler: Set<String> = ["the", "a", "an", "that", "this", "my", "your", "drawing", "drawings", "picture", "sketch", "of"]
         func words(_ text: String) -> Set<String> { Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)).subtracting(filler) }
         let wanted = words(name)

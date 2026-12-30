@@ -114,6 +114,8 @@ pub fn parse(raw: &str) -> Option<WorkspaceRequest> {
     let project = has(r"(?i)\bprojects?\b", &body);
     let followup =
         ["it", "that", "that project", "this project"].contains(&body.to_lowercase().as_str());
+    // "Open the project plan and summarise it" asks for more than a project.
+    if has(r"(?i) and (?:summari[sz]e|tell|explain|show|read|list|write|check|review|compare|fix|run)\b", &body) && !body.contains('"') { return None; }
     if !project
         && !followup
         && !(explicit

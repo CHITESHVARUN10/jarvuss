@@ -22,6 +22,12 @@
     <string>1</string>
     <key>ATSApplicationFontsPath</key>
     <string>Fonts</string>
+    <!-- Gives the memory of an unloaded speech or command model back to macOS. -->
+    <key>LSEnvironment</key>
+    <dict>
+        <key>MallocLargeCache</key>
+        <string>0</string>
+    </dict>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>NSRemindersFullAccessUsageDescription</key>

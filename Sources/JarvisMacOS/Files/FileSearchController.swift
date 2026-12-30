@@ -90,6 +90,16 @@ final class FileSearchController: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     @discardableResult
+    /// A file is a document, never a route to running a script or app. Terminal
+    /// settings and link files can start a command too.
+    nonisolated static func runsCode(_ url: URL) -> Bool {
+        let endings: Set<String> = ["app", "command", "tool", "sh", "bash", "zsh", "fish", "scpt", "scptd", "applescript", "workflow", "action", "shortcut",
+                                    "terminal", "jar", "webloc", "url", "inetloc", "fileloc"]
+        let url = url.resolvingSymlinksInPath()
+        let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
+        return endings.contains(url.pathExtension.lowercased()) || [.executable, .application, .script].contains { type?.conforms(to: $0) == true }
+    }
+
     func act(_ selection: FileResultSelection) -> ControllerResult {
         guard (0...100).contains(selection.index) else { return fail("Choose a numbered result from this list.") }
         guard hasContext, !searching, let contextDate, now().timeIntervalSince(contextDate) < 600 else {
@@ -105,12 +115,7 @@ final class FileSearchController: NSObject, ObservableObject, NSWindowDelegate {
         selectedID = target.id
         switch selection.operation {
         case .open:
-            // A file result is a document, never a route to running a script or app.
-            let executableExtensions: Set<String> = ["app", "command", "sh", "bash", "zsh", "scpt", "workflow", "webloc", "url"]
-            let type = try? target.url.resourceValues(forKeys: [.contentTypeKey]).contentType
-            guard !executableExtensions.contains(target.url.pathExtension.lowercased()),
-                  type?.conforms(to: .executable) != true, type?.conforms(to: .application) != true,
-                  type?.conforms(to: .script) != true else {
+            guard !Self.runsCode(target.url) else {
                 return fail("Use Preview or Show in Finder for executable files and shortcuts.")
             }
             guard openFile(target.url) else { return fail("macOS could not open ‘\(target.name)’. Try Preview or Show in Finder.") }

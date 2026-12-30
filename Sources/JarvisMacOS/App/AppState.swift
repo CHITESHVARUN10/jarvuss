@@ -1374,9 +1374,9 @@ final class AppState: ObservableObject {
     /// In assistant mode, requests go beyond fixed commands. Still a filter,
     /// because the microphone also hears people talking to each other.
     static func isRequest(_ text: String) -> Bool {
-        let words = LiveEndpoint.words(text)
-        guard let first = words.first(where: { !["please", "and", "then", "now", "also", "can", "you", "okay", "ok", "so"].contains($0) })
-        else { return false }
+        let all = LiveEndpoint.words(text), fillers = ["please", "and", "then", "now", "also", "can", "you", "okay", "ok", "so", "yeah", "yes", "here"]
+        let words = all.first.map(fillers.contains) == true ? Array(all.drop(while: fillers.contains)) : all
+        guard let first = words.first else { return false }
         if requestOpeners.contains(first) { return true }
         if first == "i" { return ["want", "need", "would", "like"].contains { words.dropFirst().prefix(2).contains($0) } }
         // "At the top right, can you click on my picture."

@@ -60,7 +60,11 @@ pub fn match_automation(text: &str, keywords: &[AutomationKeywords]) -> Option<A
 
 pub fn automations_path() -> PathBuf {
     let home = dirs::home_dir().unwrap_or_default();
-    home.join("Library/Application Support/Jarvis/automations.json")
+    // The same folder as every other Jarvis file, so test copies stay separate.
+    std::env::var("JARVIS_DATA_DIR")
+        .map(|value| value.strip_prefix("~/").map(|rest| home.join(rest)).unwrap_or_else(|| value.into()))
+        .unwrap_or_else(|_| home.join("Library/Application Support/Jarvis"))
+        .join("automations.json")
 }
 
 /// Raw JSON text of the automations file (Swift decodes it — the Codable
@@ -100,6 +104,8 @@ pub fn write_json(json: &str) -> Result<(), AutomationStoreError> {
     fs::write(&tmp, json).map_err(|e| AutomationStoreError::Io {
         message: e.to_string(),
     })?;
+    #[cfg(unix)]
+    let _ = fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o600));
     fs::rename(&tmp, &path).map_err(|e| AutomationStoreError::Io {
         message: e.to_string(),
     })?;

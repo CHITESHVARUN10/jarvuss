@@ -57,6 +57,8 @@ final class EarlyStart {
             let key = name.lowercased(), known = apps.names.filter { $0.lowercased() == key }
             return known.count == 1 && !apps.names.contains { $0.lowercased().hasPrefix(key + " ") } ? action : nil
         case .desktop(let command):
+            // "Scroll" alone usually goes on: "… down on the right side".
+            guard text.split(separator: " ").count > 1 else { return nil }
             return [.scrollUp, .scrollDown, .scrollLeft, .scrollRight, .scrollStart, .scrollStop].contains(command.op) ? action : nil
         default: return nil
         }

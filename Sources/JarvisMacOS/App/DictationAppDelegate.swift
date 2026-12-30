@@ -18,12 +18,38 @@ final class DictationAppDelegate: NSObject, NSApplicationDelegate {
         // is the first point where SwiftUI's scenes exist to be raised.
         NSApplication.shared.activate(ignoringOtherApps: true)
 
+        // Two copies would both hear the shortcuts and type everything twice.
+        let isTest = CommandLine.arguments.contains("--test-mode")
+        if !isTest, let other = Self.otherCopy() {
+            NSLog("[Jarvis] Another copy is already running, so this one closes.")
+            other.activate()
+            NSApp.terminate(nil)
+            return
+        }
+
         DictationController.shared.launch()
         // Service startup must not depend on a WindowGroup appearing (a
         // second instance or restored windowless launch can have no scene).
         Task { @MainActor in await AppState.shared?.bootstrap() }
+        guard !isTest else { return }
         registerDictationHotkey()
         NSLog("[Jarvis] Dictation ready (⌘⇧D dictate · ⌘⇧A action)")
+    }
+
+    private static func otherCopy() -> NSRunningApplication? {
+        guard let id = Bundle.main.bundleIdentifier else { return nil }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id).first {
+            $0 != .current && !$0.isTerminated && !isTestCopy($0.processIdentifier)
+        }
+    }
+
+    /// Test copies leave the shortcuts alone.
+    private static func isTestCopy(_ pid: pid_t) -> Bool {
+        var name = [CTL_KERN, KERN_PROCARGS2, pid], size = 0
+        guard sysctl(&name, 3, nil, &size, nil, 0) == 0 else { return false }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctl(&name, 3, &bytes, &size, nil, 0) == 0 else { return false }
+        return String(decoding: bytes.prefix(size), as: UTF8.self).contains("--test-mode")
     }
 
     func applicationWillTerminate(_ notification: Notification) {

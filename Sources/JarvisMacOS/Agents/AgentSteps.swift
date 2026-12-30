@@ -2,7 +2,7 @@ import Foundation
 
 /// One line an assistant wrote, such as "@click Continue".
 struct AgentStep: Equatable {
-    enum Verb: String, CaseIterable { case run, click, drag, type, key, scroll, circle, arrow, note, highlight, underline, number, outline, canvas, draw, clear, look, read, see, list, copy, ignore, done }
+    enum Verb: String, CaseIterable { case run, click, open, select, drag, type, key, scroll, circle, arrow, note, highlight, underline, number, outline, canvas, draw, clear, look, read, see, list, copy, ignore, done }
     let verb: Verb
     var target = ""
     var note = ""
@@ -32,7 +32,7 @@ struct AgentStep: Equatable {
             note = halves.count > 1 ? halves[1] : ""
         case .clear: target = rest
         case .look, .read, .see, .ignore: break
-        case .run, .click, .type, .key, .scroll, .highlight, .underline, .number, .outline, .canvas, .draw, .list, .copy, .done:
+        case .run, .click, .open, .select, .type, .key, .scroll, .highlight, .underline, .number, .outline, .canvas, .draw, .list, .copy, .done:
             target = rest
             guard !target.isEmpty else { return nil }
         }
@@ -52,6 +52,8 @@ struct AgentStep: Equatable {
         return switch verb {
         case .run: name.prefix(1).uppercased() + name.dropFirst()
         case .click: point != nil ? "Clicking \(note.prefix(40))" : target.hasPrefix("#") ? "Clicking" : "Clicking \(name)"
+        case .open: target.hasPrefix("#") ? "Opening" : "Opening \(name)"
+        case .select: "Selecting"
         case .drag: "Dragging"
         case .type: "Typing"
         case .key: "Pressing \(name)"
@@ -120,9 +122,11 @@ enum AgentSteps {
     Above the list: "Caret" is the text box the user is typing in; "here", "this text" and "this box" mean that one. "Pointer of the user" is what they point at with the mouse. "Clipboard" is what @key cmd+v would paste.
 
     STEPS
-    @run <phrase>            Only a phrase of these kinds, never one you make up: open Safari · new tab · next tab · switch to the YouTube tab · close the Gmail tab · go back · reload · put this window on the left half · put this window in the top right corner · move this window to the center · full screen · minimize · start scrolling · start scrolling slowly · stop scrolling · skip 10 seconds · pause the video · set volume to 30 · open the chat with Sam in WhatsApp · open the GitHub link · open the GitHub link in Brave Browser · close the settings page · list the running apps · take a screenshot
+    @run <phrase>            Only a phrase of these kinds, never one you make up: open Safari · new tab · next tab · switch to the YouTube tab · close the Gmail tab · go back · reload · put this window on the left half · put this window in the top right corner · move the cursor to the top right · move the cursor a little up (your own cursor, never the user's) · move this window to the center · full screen · minimize · start scrolling · start scrolling slowly · stop scrolling · skip 10 seconds · pause the video · set volume to 30 · open the chat with Sam in WhatsApp · open the GitHub link · open the GitHub link in Brave Browser · close the settings page · list the running apps · take a screenshot
     @click <name>            Click a control, using its exact name from the screen list. If two share a name, use its number: @click #12
     @click <x>,<y> | <what it is>  Click a place that has no name in the list. Only after @see.
+    @open <file>             Open a file or folder shown in the list, by name or number: @open #14. Files say where they are, such as File: photo.jpg [1 under Images]. Use it for "open the first image" or "open the video under Movies". Never use @click to open a file.
+    @select <row> | <row>    Select one or more files or rows in a list, such as Finder or a box that asks what to upload: @select #12 | #15 or @select photo.jpg | notes.pdf. This replaces the selection. Never use @click for two files, and never tell the user to Command-click. Then click Open only if the user wants to open or upload them.
     @drag <from> | <to>      Hold something and move it. Both are names, numbers or places: @drag #12 | #15 or @drag 300,200 | 640,200. For the window itself: @drag window | top right (or left, center, around).
     @type <text>             Type into the focused field. Click the field first. One line only. Selected text is replaced.
     @key <shortcut>          tab, escape, return, up, down, left, right, space, delete, pageup, pagedown, cmd+a, cmd+c, cmd+v, cmd+z, cmd+l, cmd+f, cmd+s
@@ -178,6 +182,8 @@ enum AgentSteps {
     - "Close" the settings, dialog, popup, menu or page means only that part, never the app, window or tab: click its close button (often × at the top right), or write @run close the settings page. If that fails, @key escape.
     - Something in another app or tab: go there yourself with @run open Brave Browser and @run switch to the Gmail tab. Never tell the user to do a step that you can do.
     - "Can you see X?" and other questions want an answer. Do not click or copy anything for them.
+    - "The fourth image" in a list of files counts only pictures (.png, .jpg, .heic and so on), not folders or other files. A file name you heard may be spelled differently on screen: "party.jpg" can be "pati.jpg".
+    - Calculator needs no text box: write the whole sum with @type, such as @type 100+100=
     - "Any", "a thread" or "one of them" means the first that fits. Do not ask which.
     - "That", "it" and "the one you marked" mean what the last request was about.
     - When the user asks where something is or how to do it, show them with @circle, @arrow and @note instead of clicking.

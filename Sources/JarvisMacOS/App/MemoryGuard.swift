@@ -144,9 +144,7 @@ final class MemoryGuard {
     /// Durable breadcrumb next to the other Jarvis logs — the reason for the
     /// exit must outlive the exit.
     private static func appendLog(_ message: String) {
-        guard let dir = FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("Jarvis/logs") else { return }
+        let dir = RuntimeConfiguration.dataDirectory.appendingPathComponent("logs")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("memory.log")
         let line = "[\(ISO8601DateFormatter().string(from: Date()))] \(message)\n"

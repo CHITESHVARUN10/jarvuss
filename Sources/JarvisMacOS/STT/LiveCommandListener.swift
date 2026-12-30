@@ -11,16 +11,26 @@ struct SpeechSegments {
         segments.append(Segment(start: start, end: end, text: text, isFinal: isFinal))
         segments.sort { $0.start < $1.start }
     }
-    /// Hands over the settled words and keeps anything already heard after them.
-    /// Falls back to every word when the engine settled nothing.
-    mutating func takeSettled() -> (text: String, end: Double) {
-        let settled = segments.contains(where: \.isFinal) ? segments.filter(\.isFinal) : segments
-        let end = settled.last?.end ?? 0
-        segments.removeAll { $0.start < end }
-        return (Self.join(settled), end)
+    func isSettled(through end: Double?) -> Bool {
+        guard let end else { return segments.first?.isFinal == true }
+        for segment in segments {
+            if !segment.isFinal { return false }
+            if segment.end >= end { return true }
+        }
+        return false
+    }
+
+    /// Keep the whole phrase, including any words still provisional at timeout.
+    mutating func takeSettled(through end: Double? = nil) -> (text: String, end: Double) {
+        guard let boundary = end ?? segments.last(where: \.isFinal)?.end ?? segments.last?.end else {
+            return ("", 0)
+        }
+        let settled = segments.prefix { $0.start < boundary || $0.end == boundary }
+        segments.removeFirst(settled.count)
+        return (Self.join(settled), settled.last?.end ?? 0)
     }
     var text: String { Self.join(segments) }
-    private static func join(_ segments: [Segment]) -> String {
+    private static func join(_ segments: some Sequence<Segment>) -> String {
         segments.map(\.text).joined(separator: " ")
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
@@ -35,17 +45,17 @@ final class SpeechAudioInput: @unchecked Sendable {
     private var active = true
     private var failed = false
     private let continuation: AsyncStream<AnalyzerInput>.Continuation
-    private let onPCM: ((AVAudioPCMBuffer) -> Void)?
+    // A closing stream can still drain buffers after its replacement starts.
+    let meter = LiveVoiceMeter()
     private let format: AVAudioFormat
     private let failure: @Sendable (String) -> Void
     private var converter: AVAudioConverter?
     let stream: AsyncStream<AnalyzerInput>
 
-    init(format: AVAudioFormat, onPCM: ((AVAudioPCMBuffer) -> Void)? = nil,
-         failure: @escaping @Sendable (String) -> Void) {
+    init(format: AVAudioFormat, failure: @escaping @Sendable (String) -> Void) {
         let pair = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingOldest(2048))
         stream = pair.stream; continuation = pair.continuation
-        self.format = format; self.onPCM = onPCM; self.failure = failure
+        self.format = format; self.failure = failure
     }
 
     func ingest(_ source: AVAudioPCMBuffer) {
@@ -98,7 +108,7 @@ final class SpeechAudioInput: @unchecked Sendable {
                     output = converted
                 }
                 guard output.frameLength > 0 else { return }
-                onPCM?(output)
+                meter.observe(output)
                 if case .dropped = continuation.yield(AnalyzerInput(buffer: output)) {
                     fail("Speech recognition could not keep up with microphone audio. Please try again.")
                 }
@@ -297,7 +307,6 @@ final class LiveCommandListener {
     private var mutes: Set<MuteReason> = []
     private var recentFailures: [TimeInterval] = []
     private var preparation = UUID()
-    private let meter = LiveVoiceMeter()
 
     /// Words the engine should expect, read whenever a stream opens.
     var vocabulary: () -> [String] = { ["Jarvis", "Hey Jarvis"] }
@@ -360,7 +369,7 @@ final class LiveCommandListener {
         let id = UUID()
         let module = Self.transcriber(locale)
         let analyzer = SpeechAnalyzer(modules: [module], options: .init(priority: .userInitiated, modelRetention: .lingering))
-        let input = SpeechAudioInput(format: format, onPCM: { [meter] in meter.observe($0) }) { [weak self] message in
+        let input = SpeechAudioInput(format: format) { [weak self] message in
             Task { @MainActor in self?.fail(message, session: id) }
         }
         segments = SpeechSegments(); deliveredThrough = 0
@@ -435,6 +444,7 @@ final class LiveCommandListener {
 
     private func tick() {
         guard let session, !finishing else { return }
+        let meter = session.input.meter
         let now = Self.now
         guard let phrase else {
             // In a noisy room the engine can sit on its words until asked, so
@@ -460,7 +470,8 @@ final class LiveCommandListener {
 
     private func finish(_ phrase: Phrase, in session: Session, reason: String) {
         finishing = true
-        meter.resetVoiced()
+        let phraseEnd = segments.segments.last?.end
+        session.input.meter.resetVoiced()
         phrase.trace.event("capture_stopped", fields: ["reason": reason])
         // A stuck system service must not end live listening.
         let watchdog = Task { [weak self] in
@@ -475,11 +486,11 @@ final class LiveCommandListener {
             // Final results arrive on the result stream just after finalize returns.
             for _ in 0..<(phrase.text.isEmpty ? 10 : 20) {
                 guard let self, self.session?.id == session.id else { return }
-                if self.segments.segments.first?.isFinal == true { break }
+                if self.segments.isSettled(through: phraseEnd) { break }
                 try? await Task.sleep(for: .milliseconds(10))
             }
             guard let self, self.session?.id == session.id else { return }
-            let settled = self.segments.takeSettled()
+            let settled = self.segments.takeSettled(through: phraseEnd)
             self.deliveredThrough = max(self.deliveredThrough, settled.end)
             self.phrase = nil
             self.finishing = false

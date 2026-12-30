@@ -116,6 +116,56 @@ final class LiveListeningGateTests: XCTestCase {
         XCTAssertEqual(segments.text, "")
     }
 
+    func testDrainingAudioCannotEndAPhraseInTheNextSession() async throws {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false))
+        let old = SpeechAudioInput(format: format) { XCTFail($0) }
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 3200))
+        buffer.frameLength = 3200
+        for frame in 0..<6 {
+            let amplitude = frame < 4 ? 30.0 : 3000.0
+            for i in 0..<3200 {
+                buffer.int16ChannelData![0][i] = Int16(amplitude * sin(2 * .pi * 900 * Double(i) / 16_000))
+            }
+            old.ingest(buffer)
+        }
+        old.finish()
+        let next = SpeechAudioInput(format: format) { XCTFail($0) }
+        defer { next.finish() }
+        for await _ in old.stream {}
+        XCTAssertGreaterThanOrEqual(old.meter.voiced, 0.3)
+        XCTAssertEqual(next.meter.voiced, 0)
+        XCTAssertEqual(next.meter.lastVoiceAt, -.infinity)
+    }
+
+    func testLaterFinalDoesNotDiscardEarlierWords() {
+        var segments = SpeechSegments()
+        segments.update(start: 0, end: 1, text: "Jarvis open")
+        segments.update(start: 1, end: 2, text: "Notes", isFinal: true)
+        XCTAssertEqual(segments.takeSettled().text, "Jarvis open Notes")
+        XCTAssertEqual(segments.text, "")
+    }
+
+    func testFinalPrefixWaitsForTheTargetAndLeavesTheNextCommandAlone() {
+        var segments = SpeechSegments()
+        segments.update(start: 0, end: 1, text: "Jarvis open", isFinal: true)
+        segments.update(start: 1, end: 2, text: "Notes")
+        XCTAssertFalse(segments.isSettled(through: 2))
+        var timedOut = segments
+        XCTAssertEqual(timedOut.takeSettled(through: 2).text, "Jarvis open Notes")
+        segments.update(start: 1, end: 2, text: "Photos", isFinal: true)
+        segments.update(start: 2, end: 3, text: "pause", isFinal: true)
+        XCTAssertTrue(segments.isSettled(through: 2))
+        XCTAssertEqual(segments.takeSettled(through: 2).text, "Jarvis open Photos")
+        XCTAssertEqual(segments.text, "pause")
+    }
+
+    func testZeroDurationFinalIsDeliveredOnlyOnce() {
+        var segments = SpeechSegments()
+        segments.update(start: 1, end: 1, text: "pause", isFinal: true)
+        XCTAssertEqual(segments.takeSettled().text, "pause")
+        XCTAssertEqual(segments.takeSettled().text, "")
+    }
+
     func testMisheardAppNamesResolveOnlyToOneInstalledApp() {
         let apps = SpokenAppMatcher(names: ["Google Chrome", "WhatsApp", "Brave Browser", "Spotify", "Safari", "Docker", "Notes"])
         XCTAssertEqual(apps.repair("Open groom"), "open Google Chrome")

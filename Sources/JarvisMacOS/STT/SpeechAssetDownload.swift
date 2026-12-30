@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// A single file in the model's private staging directory. URLSession serializes
@@ -13,10 +14,14 @@ final class SpeechAssetDownload: NSObject, URLSessionDataDelegate, @unchecked Se
     init(_ file: SpeechModels.Asset, to target: URL, progress: @escaping @Sendable (Int) -> Void) throws {
         self.file = file
         report = progress
-        if !FileManager.default.fileExists(atPath: target.path) {
-            try Data().write(to: target, options: .withoutOverwriting)
+        // A resumed transfer can truncate the file if the server ignores Range.
+        let fd = open(target.path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else {
+            throw SpeechModelError(message: "The speech download needs a private, regular file.")
         }
-        handle = try FileHandle(forWritingTo: target)
         written = Int(try handle.seekToEnd())
         super.init()
     }

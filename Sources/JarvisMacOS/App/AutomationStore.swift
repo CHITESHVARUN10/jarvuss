@@ -155,9 +155,7 @@ final class AutomationStore {
             return
         }
 
-        let baseDir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Jarvis", isDirectory: true)
-        self.fileURL = baseDir.appendingPathComponent("automations.json", isDirectory: false)
+        self.fileURL = RuntimeConfiguration.dataDirectory.appendingPathComponent("automations.json", isDirectory: false)
     }
 
     func load() -> [VoiceAutomation] {

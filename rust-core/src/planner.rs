@@ -150,6 +150,13 @@ pub fn fast_path_route(cleaned: &str) -> Option<Vec<PlannedAction>> {
         }]);
     }
 
+    // "Close WhatsApp open Spotify": without a pause no comma is written.
+    if let Some(g) = crate::text_policy::rx(r"^((?:open|launch|close|quit) (.+?)) ((?:open|launch|close|quit) (.+))$").captures(&lower).ok().flatten() {
+        let part = |index: usize| g.get(index).map_or("", |m| m.as_str());
+        if alias::known_name(part(2)).is_some() && alias::known_name(part(4)).is_some() {
+            if let (Some(first), Some(second)) = (fast_single_app_command(part(1)), fast_single_app_command(part(3))) { return Some(vec![first, second]); }
+        }
+    }
     if !lower.contains(" and ") && !lower.contains(" then ") {
         if let Some(action) = fast_single_app_command(&lower) {
             return Some(vec![action]);
@@ -172,13 +179,15 @@ pub fn fast_path_route(cleaned: &str) -> Option<Vec<PlannedAction>> {
         }
     }
 
-    if let Some(vol) = fast_single_volume(&lower) {
+    // One of several requests must not swallow the others.
+    let single = split_by_conjunction(cleaned).len() < 2;
+    if let Some(vol) = fast_single_volume(&lower).filter(|_| single) {
         return Some(vec![vol]);
     }
-    if let Some(media) = fast_single_media(&lower) {
+    if let Some(media) = fast_single_media(&lower).filter(|_| single) {
         return Some(vec![media]);
     }
-    if let Some(display) = fast_single_display(&lower) {
+    if let Some(display) = fast_single_display(&lower).filter(|_| single) {
         return Some(vec![display]);
     }
 
@@ -198,6 +207,14 @@ pub fn fast_path_route(cleaned: &str) -> Option<Vec<PlannedAction>> {
     None
 }
 
+/// "Close down Slack only" names Slack.
+fn closing(rest: &str) -> &str {
+    let rest = rest.trim();
+    let name = rest.strip_prefix("down ").unwrap_or(rest);
+    let name = name.strip_suffix(" only").unwrap_or(name).trim();
+    if name.is_empty() { rest } else { name }
+}
+
 fn fast_single_app_command(lower: &str) -> Option<PlannedAction> {
     const VERBS: &[(&str, bool)] = &[
         ("open ", false),
@@ -209,8 +226,9 @@ fn fast_single_app_command(lower: &str) -> Option<PlannedAction> {
     ];
     for (prefix, close) in VERBS {
         if let Some(rest) = lower.strip_prefix(prefix) {
-            let target = rest.trim();
-            if target.is_empty() || target.split(' ').count() > 4 {
+            let target = if *close { closing(rest) } else { rest.trim() };
+            // "Close WhatsApp open Spotify" is two requests, not one app.
+            if target.is_empty() || target.split(' ').count() > 4 || target.split(' ').any(|word| ["open", "close", "launch", "quit"].contains(&word)) {
                 return None;
             }
             if let Some(url) = crate::open_target::site_url(target.to_owned()) {
@@ -283,12 +301,14 @@ fn fast_single_volume(lower: &str) -> Option<PlannedAction> {
     }
     if lower.contains("volume up") || lower.contains("sound up") || lower == "louder" {
         return Some(PlannedAction::VolumeControl {
-            action: VolumeAction::Increase { by: 10 },
+            action: target_level(lower).map(|level| VolumeAction::SetLevel { level })
+                .unwrap_or(VolumeAction::Increase { by: extract_volume_amount(lower).unwrap_or(10) }),
         });
     }
     if lower.contains("volume down") || lower.contains("sound down") || lower == "quieter" {
         return Some(PlannedAction::VolumeControl {
-            action: VolumeAction::Decrease { by: 10 },
+            action: target_level(lower).map(|level| VolumeAction::SetLevel { level })
+                .unwrap_or(VolumeAction::Decrease { by: extract_volume_amount(lower).unwrap_or(10) }),
         });
     }
     None
@@ -314,12 +334,14 @@ fn fast_single_media(lower: &str) -> Option<PlannedAction> {
 fn fast_single_display(lower: &str) -> Option<PlannedAction> {
     if lower.contains("brighter") || lower.contains("brightness up") {
         return Some(PlannedAction::DisplayControl {
-            action: DisplayAction::IncreaseBrightness { by: 10 },
+            action: target_level(lower).map(|percent| DisplayAction::SetBrightness { percent })
+                .unwrap_or(DisplayAction::IncreaseBrightness { by: extract_volume_amount(lower).unwrap_or(10) }),
         });
     }
     if lower.contains("dimmer") || lower.contains("brightness down") {
         return Some(PlannedAction::DisplayControl {
-            action: DisplayAction::DecreaseBrightness { by: 10 },
+            action: target_level(lower).map(|percent| DisplayAction::SetBrightness { percent })
+                .unwrap_or(DisplayAction::DecreaseBrightness { by: extract_volume_amount(lower).unwrap_or(10) }),
         });
     }
     None
@@ -383,7 +405,7 @@ pub fn rule_based_plan(cleaned: &str, lower: &str) -> Option<Vec<PlannedAction>>
             }
             if let Some(rest) = part.strip_prefix("close ") {
                 actions.push(PlannedAction::CloseApp {
-                    name: alias::resolve(rest),
+                    name: alias::resolve(closing(rest)),
                 });
                 continue;
             }
@@ -480,7 +502,7 @@ fn parse_system_command(lower: &str) -> Option<PlannedAction> {
     }
     for prefix in ["close ", "quit "] {
         if let Some(target) = trimmed.strip_prefix(prefix) {
-            let target = target.trim();
+            let target = closing(target);
             if !target.is_empty() {
                 return Some(PlannedAction::CloseApp {
                     name: alias::resolve(target),
@@ -576,7 +598,8 @@ fn parse_display_command(lower: &str) -> Option<PlannedAction> {
     if BRIGHT_UP.iter().any(|p| lower.contains(p)) {
         let amount = extract_volume_amount(lower).unwrap_or(10);
         return Some(PlannedAction::DisplayControl {
-            action: DisplayAction::IncreaseBrightness { by: amount },
+            action: target_level(lower).map(|percent| DisplayAction::SetBrightness { percent })
+                .unwrap_or(DisplayAction::IncreaseBrightness { by: amount }),
         });
     }
     // Brightness decrease.
@@ -600,7 +623,8 @@ fn parse_display_command(lower: &str) -> Option<PlannedAction> {
     if BRIGHT_DOWN.iter().any(|p| lower.contains(p)) {
         let amount = extract_volume_amount(lower).unwrap_or(10);
         return Some(PlannedAction::DisplayControl {
-            action: DisplayAction::DecreaseBrightness { by: amount },
+            action: target_level(lower).map(|percent| DisplayAction::SetBrightness { percent })
+                .unwrap_or(DisplayAction::DecreaseBrightness { by: amount }),
         });
     }
     // Contrast set.
@@ -621,7 +645,8 @@ fn parse_display_command(lower: &str) -> Option<PlannedAction> {
     if CONTRAST_UP.iter().any(|p| lower.contains(p)) {
         let amount = extract_volume_amount(lower).unwrap_or(10);
         return Some(PlannedAction::DisplayControl {
-            action: DisplayAction::IncreaseContrast { by: amount },
+            action: target_level(lower).map(|percent| DisplayAction::SetContrast { percent })
+                .unwrap_or(DisplayAction::IncreaseContrast { by: amount }),
         });
     }
     const CONTRAST_DOWN: &[&str] = &[
@@ -633,7 +658,8 @@ fn parse_display_command(lower: &str) -> Option<PlannedAction> {
     if CONTRAST_DOWN.iter().any(|p| lower.contains(p)) {
         let amount = extract_volume_amount(lower).unwrap_or(10);
         return Some(PlannedAction::DisplayControl {
-            action: DisplayAction::DecreaseContrast { by: amount },
+            action: target_level(lower).map(|percent| DisplayAction::SetContrast { percent })
+                .unwrap_or(DisplayAction::DecreaseContrast { by: amount }),
         });
     }
     // List resolutions.
@@ -729,66 +755,28 @@ fn parse_explicit_resolution(lower: &str) -> Option<(i32, i32, Option<f64>)> {
 
 // ── Volume commands ─────────────────────────────────────────────────
 
-fn word_number_value(word: &str) -> Option<i32> {
-    match word {
-        "zero" => Some(0),
-        "one" => Some(1),
-        "two" => Some(2),
-        "three" => Some(3),
-        "four" => Some(4),
-        "five" => Some(5),
-        "six" => Some(6),
-        "seven" => Some(7),
-        "eight" => Some(8),
-        "nine" => Some(9),
-        "ten" => Some(10),
-        "eleven" => Some(11),
-        "twelve" => Some(12),
-        "thirteen" => Some(13),
-        "fourteen" => Some(14),
-        "fifteen" => Some(15),
-        "sixteen" => Some(16),
-        "seventeen" => Some(17),
-        "eighteen" => Some(18),
-        "nineteen" => Some(19),
-        "twenty" => Some(20),
-        "thirty" => Some(30),
-        "forty" => Some(40),
-        "fifty" => Some(50),
-        "sixty" => Some(60),
-        "seventy" => Some(70),
-        "eighty" => Some(80),
-        "ninety" => Some(90),
-        "hundred" => Some(100),
-        _ => None,
-    }
+/// Reads an amount from spoken text: "by 10%", "to twenty five", "up five".
+/// A number after "by" or "to" wins over any other number in the sentence.
+pub fn extract_volume_amount(lower: &str) -> Option<i32> {
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let read = |at: usize| -> Option<i32> {
+        let word = *words.get(at)?;
+        if word.chars().all(|c| c.is_ascii_digit()) {
+            return Some(word.parse::<i32>().unwrap_or(100).clamp(0, 100));
+        }
+        words.get(at + 1).and_then(|next| crate::system_volume::number(&format!("{word} {next}")))
+            .or_else(|| crate::system_volume::number(word))
+    };
+    (1..words.len()).filter(|&at| matches!(words[at - 1], "by" | "to")).find_map(read)
+        // "Make this one brighter" has no amount in it.
+        .or_else(|| (0..words.len()).filter(|&at| words[at] != "one" || words.get(at + 1) == Some(&"percent")).find_map(read))
 }
 
-/// Extract a percentage/amount from spoken text ("by 10%", "by ten", "100").
-pub fn extract_volume_amount(lower: &str) -> Option<i32> {
-    const WORDS: &[&str] = &[
-        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
-        "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
-        "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty",
-        "sixty", "seventy", "eighty", "ninety", "hundred",
-    ];
-    for word in WORDS {
-        for pattern in [
-            format!("by {word} percent"),
-            format!("by {word}"),
-            format!(" {word} percent"),
-            format!(" {word}"),
-        ] {
-            if lower.contains(&pattern) {
-                return word_number_value(word).map(|v| v.clamp(0, 100));
-            }
-        }
-    }
+/// "Down to thirty" names the level itself, not how far to go.
+fn target_level(lower: &str) -> Option<i32> {
     static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r"(?:by\s+)?(\d+)\s*%?").expect("amount regex"));
-    let caps = re.captures(lower)?;
-    let value: i32 = caps.get(1)?.as_str().parse().ok()?;
-    Some(value.clamp(0, 100))
+    let re = RE.get_or_init(|| Regex::new(r"\bto (?:about |around )?([a-z0-9 -]+?)\s*(?:%|percent)?(?: please)?[.!]?$").expect("level regex"));
+    crate::system_volume::number(re.captures(lower)?.get(1)?.as_str())
 }
 
 fn parse_volume_command(lower: &str) -> Option<PlannedAction> {
@@ -853,7 +841,8 @@ fn parse_volume_command(lower: &str) -> Option<PlannedAction> {
     if UP.iter().any(|p| lower.contains(p)) {
         let amount = extract_volume_amount(lower).unwrap_or(10);
         return Some(PlannedAction::VolumeControl {
-            action: VolumeAction::Increase { by: amount },
+            action: target_level(lower).map(|level| VolumeAction::SetLevel { level })
+                .unwrap_or(VolumeAction::Increase { by: amount }),
         });
     }
     const DOWN: &[&str] = &[
@@ -880,7 +869,8 @@ fn parse_volume_command(lower: &str) -> Option<PlannedAction> {
     if DOWN.iter().any(|p| lower.contains(p)) {
         let amount = extract_volume_amount(lower).unwrap_or(10);
         return Some(PlannedAction::VolumeControl {
-            action: VolumeAction::Decrease { by: amount },
+            action: target_level(lower).map(|level| VolumeAction::SetLevel { level })
+                .unwrap_or(VolumeAction::Decrease { by: amount }),
         });
     }
     None
@@ -1321,6 +1311,13 @@ fn drop_connectors(text: &str) -> String {
     }
     result.trim().to_owned()
 }
+/// "Volume up" and "brightness down" have no verb but still ask for something.
+fn is_request(part: &str) -> bool {
+    let lower = part.to_lowercase();
+    has_action(part) || crate::command_policy::file_query(part).is_some()
+        || parse_volume_command(&lower).is_some() || parse_display_command(&lower).is_some()
+}
+
 pub fn split_by_conjunction(text: &str) -> Vec<String> {
     let verbs = ACTION_VERBS.join("|");
     let pattern = format!(r"(?i),\s*(?=(?:also\s+|plus\s+|then\s+)?(?:{verbs})\b)|,?\s+(?:and then|and|then)\s+");
@@ -1335,9 +1332,9 @@ pub fn split_by_conjunction(text: &str) -> Vec<String> {
     if parts.len() <= 1 { return parts; }
     let first_verb = ["open ","close ","launch ","play ","search ","create ","run ","start "].iter().find(|v| parts[0].to_lowercase().starts_with(**v)).copied();
     if let Some(verb) = first_verb {
-        parts = parts.into_iter().map(|p| if has_action(&p) || crate::command_policy::file_query(&p).is_some() { p } else { format!("{verb}{p}") }).collect();
+        parts = parts.into_iter().map(|p| if is_request(&p) { p } else { format!("{verb}{p}") }).collect();
     }
-    parts.into_iter().filter(|p| has_action(p) || crate::command_policy::file_query(p).is_some()).collect()
+    parts.into_iter().filter(|p| is_request(p)).collect()
 }
 
 // ── Single-phrase parser ────────────────────────────────────────────
@@ -1424,7 +1421,7 @@ fn parse_single_phrase(lower: &str, original_raw: &str) -> Vec<PlannedAction> {
     }
     if let Some(target) = lower.strip_prefix("close ") {
         return vec![PlannedAction::CloseApp {
-            name: alias::resolve(target),
+            name: alias::resolve(closing(target)),
         }];
     }
     // Create file / folder.
@@ -1569,6 +1566,36 @@ pub fn strip_trailing_noise(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn amounts_are_read_as_whole_numbers() {
+        for (raw, amount) in [("set brightness to twenty five", Some(25)), ("brightness up by sixty percent", Some(60)), ("brightness down five", Some(5)),
+            ("contrast up fourteen", Some(14)), ("brightness to 80%", Some(80)), ("brightness to 250", Some(100)), ("make this one brighter", None), ("one percent brighter", Some(1)),
+            ("make screen 2 brighter by 30", Some(30))] {
+            assert_eq!(extract_volume_amount(raw), amount, "{raw}");
+        }
+    }
+
+    #[test]
+    fn levels_and_steps_are_different() {
+        let bright = |raw: &str| fast_path_route(raw).map(|mut a| a.remove(0));
+        for (raw, action) in [("bump the brightness down five", DisplayAction::DecreaseBrightness { by: 5 }),
+            ("take my screen brightness up to eighty", DisplayAction::SetBrightness { percent: 80 }),
+            ("turn the brightness down to 30", DisplayAction::SetBrightness { percent: 30 }), ("brightness up", DisplayAction::IncreaseBrightness { by: 10 })] {
+            assert_eq!(bright(raw), Some(PlannedAction::DisplayControl { action }), "{raw}");
+        }
+        assert_eq!(fast_path_route("close whatsapp open spotify"), Some(vec![PlannedAction::CloseApp { name: "WhatsApp".into() }, PlannedAction::OpenApp { name: "Spotify".into() }]));
+        assert_eq!(bright("close down slack only"), Some(PlannedAction::CloseApp { name: "slack".into() }));
+        // Every request in a sentence counts.
+        for (raw, count) in [("open spotify and volume up 20", 2), ("next song and volume up and open notes", 3), ("set brightness to 40 and volume up", 2), ("pause and brightness up", 2)] {
+            assert_eq!(fast_path_route(raw), None, "{raw}");
+            assert_eq!(rule_based_plan(raw, raw).map(|a| a.len()), Some(count), "{raw}");
+        }
+        for raw in ["thirty minutes left until the timer rings", "pause the music when the timer goes off"] {
+            assert!(!matches!(bright(raw), Some(PlannedAction::SystemInfo { .. })), "{raw}");
+        }
+    }
+
 
     #[test]
     fn strips_wake_word() {

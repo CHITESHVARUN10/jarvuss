@@ -331,8 +331,8 @@ $('#answer').onclick = event => { if (event.target.closest('[data-hud="close"]')
 
 /* ------------------------------------------------------------------ dialogs */
 let currentDialog = '', lastFocus;
-function dialog(id, title, body, {pop = false, wide = false} = {}) {
-  if (shade.hidden) lastFocus = document.activeElement;
+function dialog(id, title, body, {pop = false, wide = false, opener = document.activeElement} = {}) {
+  if (shade.hidden) lastFocus = opener;
   delete shade.dataset.kind;
   currentDialog = id; shade.hidden = false; shade.classList.toggle('pop', pop);
   sheetEl.classList.toggle('wide', wide);
@@ -374,7 +374,7 @@ function controls() {
     ${line('Spoken replies', '', switchFor('spoken', 'Spoken replies'))}
     ${line('Hands-free', 'Listen for “Jarvis” while live listening is on.', `<select id="handsFree" aria-label="Hands-free mode"><option value="off">On demand</option><option value="on">Always on</option></select>`)}
     ${line('Workspace folder', '', `<select class="folder-select" aria-label="Workspace folder">${folderOptions(S.scope)}</select>`)}
-    <div class="row-actions"><button class="plain" data-sheet="behavior">Assistant behavior</button></div>`, {pop: true});
+    <div class="row-actions"><button class="plain" data-sheet="behavior">Assistant behavior</button></div>`, {pop: true, opener: $('#quickControls')});
   $('#handsFree').onchange = event => act('handsFree', {enabled: event.target.value === 'on'});
   syncControls();
 }
@@ -405,32 +405,59 @@ document.addEventListener('click', event => {
 function renderAppNotes() {
   const rows = $('#appNotes');
   if (!rows) return;
+  const position = $$('button', rows).indexOf(document.activeElement);
   rows.innerHTML = [...state.appNotes].sort((a, b) => a.app.localeCompare(b.app)).map(note =>
     `<div class="line folder-row"><div style="overflow-wrap:anywhere">${esc(note.app)}<small>${esc(note.text)}</small></div>
       <button class="icon" data-action="removeAppNote" data-args="${esc(JSON.stringify(note))}" aria-label="Remove ${esc(note.app)} note" title="Remove note">${icon('close')}</button></div>`).join('');
   rows.hidden = !state.appNotes.length;
+  if (position >= 0) {
+    const buttons = $$('button', rows);
+    (buttons[position] ?? buttons.at(-1) ?? $('#noteApp')).focus();
+  }
 }
-function behaviorSheet() {
+function behaviorSheet(opener) {
   if (!state) return;
-  dialog('behavior', 'Assistant behavior', `<div class="group">
-    ${line('Spoken replies', 'Read confirmations aloud.', switchFor('spoken', 'Spoken replies'))}
-    ${line('Hands-free mode', 'Listen for the wake word while live listening is on.', switchFor('handsFree', 'Hands-free mode'))}
-    ${line('Live control', 'Say “click Send” or “point to Search”. Jarvis uses its own cursor, stops when you move, and asks before sending, paying or deleting.', switchFor('liveControl', 'Live control'))}
-    <div class="line"><div>Assistant mode<small>Turn it on beside Live listening. It uses the microphone, its own cursor and the program chosen here, on your own subscription. Your words and the names of buttons in the app in front are sent to the company shown. It asks before it sends text or a picture of that app.</small></div></div>
-    <div id="agents"></div>
-    ${line('Always let the assistant see the app in front', 'Skips the question when it needs the text or a picture of that app. Needs Screen Recording permission for pictures.', switchFor('alwaysSee', 'Always let the assistant see the app in front'))}
-    ${line('Turn off assistant mode after', 'Quiet minutes without a request. You can also say “stop listening”.', `<select data-pref="assistantWindow" aria-label="Turn off assistant mode after">${[1, 2, 5, 10, 30].map(m => `<option value="${m}">${m} minute${m > 1 ? 's' : ''}</option>`).join('')}</select>`)}
-    ${line('Follow-up window', 'In live listening, seconds to give the next command without saying “Jarvis”.', '<span class="unit"><input class="field num" type="number" min="1" max="600" data-pref="timeout" aria-label="Follow-up window">sec</span>')}
-    ${line('Memory limit', 'Jarvis quits if it ever uses more than this.', `<select data-pref="memoryLimit" aria-label="Memory limit"><option value="0">Off</option>${[2, 4, 6, 8].map(gb => `<option value="${gb}">${gb} GB</option>`).join('')}</select>`)}
-  </div>
-  <section class="section"><h3>App notes</h3>
-    <p class="note">Shared with the assistant when the app is in front or you name it. Up to five notes per app.</p>
-    <div class="group" id="appNotes"></div>
-    <form class="line folder-row" id="addAppNote"><div>
-      <input class="field" id="noteApp" aria-label="App name" placeholder="App name" maxlength="64" required>
-      <input class="field" id="noteText" aria-label="Note" placeholder="Keep replies short" maxlength="200" required>
-    </div><button type="submit" class="plain">Add note</button></form>
-  </section>`, {wide: true});
+  dialog('behavior', 'Assistant behavior', `
+    <div class="segment" id="behaviorTabs" role="tablist" aria-label="Assistant behavior">
+      <button role="tab" id="assistantTab" aria-controls="assistantPanel" aria-selected="true" autofocus>Assistant</button>
+      <button role="tab" id="voiceTab" aria-controls="voicePanel" aria-selected="false" tabindex="-1">Voice</button>
+      <button role="tab" id="notesTab" aria-controls="notesPanel" aria-selected="false" tabindex="-1">App notes</button>
+    </div>
+    <div role="tabpanel" id="assistantPanel" aria-labelledby="assistantTab">
+      <div id="agents"></div>
+      <div class="group">
+        ${line('See the app in front', 'Skip the prompt for text and pictures.', switchFor('alwaysSee', 'See the app in front'))}
+        ${line('Turn off when quiet', '', `<select data-pref="assistantWindow" aria-label="Turn off when quiet">${[1, 2, 5, 10, 30].map(m => `<option value="${m}">${m} minute${m > 1 ? 's' : ''}</option>`).join('')}</select>`)}
+      </div>
+    </div>
+    <div role="tabpanel" id="voicePanel" aria-labelledby="voiceTab" hidden>
+      <div class="group">
+        ${line('Spoken replies', '', switchFor('spoken', 'Spoken replies'))}
+        ${line('Hands-free mode', 'Say “Jarvis” to start a command.', switchFor('handsFree', 'Hands-free mode'))}
+        ${line('Follow-up window', '', '<span class="unit"><input class="field num" type="number" min="1" max="600" data-pref="timeout" aria-label="Follow-up window in seconds">sec</span>')}
+        ${line('Live control', 'Say “click Send” or “point to Search”.', switchFor('liveControl', 'Live control'))}
+      </div>
+      <p class="note">During the follow-up window, give another command without saying “Jarvis” again.</p>
+    </div>
+    <div role="tabpanel" id="notesPanel" aria-labelledby="notesTab" hidden>
+      <p class="note">The assistant sees these notes when the app is in front or you name it. Add up to five per app.</p>
+      <form id="addAppNote">
+        <input class="field" id="noteApp" aria-label="App name" placeholder="App name" maxlength="64" required>
+        <input class="field" id="noteText" aria-label="Note" placeholder="Keep replies short" maxlength="200" required>
+        <button type="submit" class="plain">Add note</button>
+      </form>
+      <div class="group" id="appNotes"></div>
+    </div>`, {opener});
+  const tabs = $$('#behaviorTabs button');
+  for (const tab of tabs) tab.onclick = () => {
+    for (const item of tabs) {
+      item.setAttribute('aria-selected', item === tab);
+      item.tabIndex = item === tab ? 0 : -1;
+      document.getElementById(item.getAttribute('aria-controls')).hidden = item !== tab;
+    }
+    tab.focus({preventScroll: true});
+    sheetEl.scrollTop = 0;
+  };
   renderAppNotes();
   $('#addAppNote').onsubmit = async event => {
     event.preventDefault();
@@ -440,7 +467,10 @@ function behaviorSheet() {
   renderAgents(state.agents);
   act('agentModels');
 }
-document.addEventListener('click', event => { if (event.target.closest('[data-sheet="behavior"]')) behaviorSheet(); });
+document.addEventListener('click', event => {
+  const opener = event.target.closest('[data-sheet="behavior"]');
+  if (opener) behaviorSheet(opener);
+});
 
 /* ------------------------------------------------------------------ preferences */
 document.addEventListener('click', event => {
@@ -470,21 +500,53 @@ function renderAgents(agents) {
   const list = $('#agents');
   if (!list || !agents) return;
   const option = (value, name, chosen) => `<option value="${esc(value)}"${value === chosen ? ' selected' : ''}>${esc(name)}</option>`;
-  const html = agents.map(agent => {
-    const note = !agent.installed ? 'Not installed on this Mac.' : agent.problem || (agent.loading && !agent.models.length ? 'Looking for models…'
-      : `Sends to ${agent.recipient}.`);
-    return `<div class="line agent-row"><button class="lead" role="radio" data-agent="${esc(agent.id)}" aria-checked="${agent.chosen}" ${agent.installed ? '' : 'disabled'}><span class="agent-dot"></span><div>${esc(agent.name)}<small>${esc(note)}</small></div></button>
-      <span class="agent-picks"><select data-agent="${esc(agent.id)}" data-pick="model" aria-label="${esc(agent.name)} model" ${agent.models.length ? '' : 'disabled'}>${option('', 'Default model', agent.model)}${agent.models.map(model => option(model.id, model.name, agent.model)).join('')}</select>
-      <select data-agent="${esc(agent.id)}" data-pick="effort" aria-label="${esc(agent.name)} reasoning" ${agent.efforts.length ? '' : 'disabled'}>${agent.efforts.length ? agent.efforts.map(level => option(level, `${EFFORTS[level] ?? level[0].toUpperCase() + level.slice(1)} reasoning`, agent.effort)).join('') : '<option>Reasoning</option>'}</select></span></div>`;
+  const chosen = agents.find(a => a.chosen);
+  const entry = chosen?.installed ? chosen : agents.find(a => a.installed);
+  const cards = agents.map(agent => {
+    const status = !agent.installed ? 'Not installed' : agent.problem || agent.signedIn === false ? 'Needs attention' : '';
+    return `<button role="radio" data-agent="${esc(agent.id)}" aria-checked="${agent === chosen}" tabindex="${agent === entry ? 0 : -1}"
+      ${agent.installed ? '' : 'disabled'} ${agent.problem ? `title="${esc(agent.problem)}"` : ''}>
+      <span>${esc(agent.name)}${status ? `<small>${status}</small>` : ''}</span>${agent === chosen ? icon('check') : ''}
+    </button>`;
   }).join('');
+  const html = `<div class="agent-grid" role="radiogroup" aria-label="Assistant">${cards}</div>` + (chosen ? `
+    <div class="line agent-options">
+      <label>Model<select data-agent="${esc(chosen.id)}" data-pick="model" ${chosen.models.length ? '' : 'disabled'}>
+        ${option('', chosen.loading && !chosen.models.length ? 'Loading…' : 'Default model', chosen.model)}
+        ${chosen.models.map(m => option(m.id, m.name, chosen.model)).join('')}
+      </select></label>
+      <label>Reasoning<select data-agent="${esc(chosen.id)}" data-pick="effort" ${chosen.efforts.length ? '' : 'disabled'}>
+        ${chosen.efforts.length ? chosen.efforts.map(level => option(level, EFFORTS[level] ?? level, chosen.effort)).join('') : '<option>Default</option>'}
+      </select></label>
+    </div>
+    <p class="note">Your words and button names in the front app go to ${esc(chosen.recipient)}. It asks before sending text or pictures.</p>` : '');
   if (list.dataset.html === html) return;
-  // Redrawing must not close a menu or lose the keyboard position.
-  const focused = list.contains(document.activeElement) ? document.activeElement : null;
-  const where = focused && `[data-agent="${focused.dataset.agent}"]${focused.dataset.pick ? `[data-pick="${focused.dataset.pick}"]` : '[role="radio"]'}`;
-  list.setAttribute('role', 'radiogroup'); list.setAttribute('aria-label', 'Assistant');
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset : null;
   list.innerHTML = html; list.dataset.html = html;
-  if (where) $(where, list)?.focus({preventScroll: true});
+  if (focused) {
+    const replacement = $$('[data-agent]:enabled', list).find(el =>
+      el.dataset.agent === focused.agent && el.dataset.pick === focused.pick);
+    (replacement ?? $('[tabindex="0"]', list) ?? $('#assistantTab')).focus({preventScroll: true});
+  }
 }
+sheetEl.addEventListener('keydown', event => {
+  const item = event.target.closest('#behaviorTabs button, .agent-grid button');
+  if (!item || event.altKey || event.metaKey || event.ctrlKey) return;
+  const items = $$('button:enabled', item.parentElement);
+  const index = items.indexOf(item);
+  let next;
+  switch (event.key) {
+    case 'Home': next = 0; break;
+    case 'End': next = items.length - 1; break;
+    case 'ArrowLeft': case 'ArrowUp': next = index - 1; break;
+    case 'ArrowRight': case 'ArrowDown': next = index + 1; break;
+    default: return;
+  }
+  event.preventDefault();
+  const target = items[(next + items.length) % items.length];
+  target.focus();
+  if (target !== item) target.click();
+});
 document.addEventListener('click', event => {
   const row = event.target.closest('button[data-agent]');
   if (row && !row.disabled) act('agent', {id: row.dataset.agent, use: true});
@@ -754,6 +816,8 @@ function renderSub() {
       line('Destructive actions', 'Jarvis never deletes files or erases disks.', '<span class="pill bad">Always blocked</span>'),
       line('Privileged commands', 'Actions that need administrator access.', '<span class="pill bad">Always blocked</span>'),
       line('Package installs', 'Jarvis shows the source and installs nothing.', '<span class="pill warn">Preview only</span>')
+    ]) + section('Memory', [
+      line('Memory limit', 'Jarvis quits if it uses more than this.', `<select data-pref="memoryLimit" aria-label="Memory limit"><option value="0">Off</option>${[2, 4, 6, 8].map(gb => `<option value="${gb}">${gb} GB</option>`).join('')}</select>`)
     ]) + section('Diagnostics', [
       line('Dictation diagnostics', 'Development logs for raw input and timings.', switchFor('dictationLog', 'Dictation diagnostics')),
       line('Diagnostics', 'Session logs and crash reports stay on this Mac.', nativeButton('Open logs', 'openLogs'))

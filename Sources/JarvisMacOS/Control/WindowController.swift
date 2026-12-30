@@ -9,7 +9,7 @@ enum WindowController {
         guard AXIsProcessTrusted() else { return .needsAccessibility }
         let app: NSRunningApplication
         if name.isEmpty {
-            guard let front = FrontApp.shared.target else { return ControllerResult(message: "No app window is open.", success: false) }
+            guard let front = FrontApp.shared.window else { return ControllerResult(message: "No app window is open.", success: false) }
             app = front
         } else {
             guard let named = FrontApp.running(named: name) else { return ControllerResult(message: "\(name) isn’t open.", success: false) }
@@ -40,7 +40,9 @@ enum WindowController {
                 app.activate()
                 return await UndoJournal.wait(1.6) { AX.bool(window, kAXMinimizedAttribute) == false }
             }
-            return await confirm("Minimized \(label).") { AX.bool(window, kAXMinimizedAttribute) == true }
+            let result = await confirm("Minimized \(label).") { AX.bool(window, kAXMinimizedAttribute) == true }
+            if result.success { await showNext(after: app, element) }
+            return result
         case .closeWindow:
             guard let button = AX.element(window, kAXCloseButtonAttribute) else {
                 return ControllerResult(message: "This window has no close button.", success: false)
@@ -153,6 +155,19 @@ enum WindowController {
     static func screen(for frame: CGRect) -> NSScreen? {
         let area = flipped(frame)
         return NSScreen.screens.max { $0.frame.intersection(area).area < $1.frame.intersection(area).area }
+    }
+
+    /// An app without windows stays in front, so the next words would go to nothing.
+    private static func showNext(after app: NSRunningApplication, _ element: AXUIElement) async {
+        let left = (AX.value(element, kAXWindowsAttribute) as? [AXUIElement] ?? []).contains {
+            AX.string($0, kAXSubroleAttribute) == kAXStandardWindowSubrole && AX.bool($0, kAXMinimizedAttribute) != true
+        }
+        guard !left, FrontApp.shared.window == app else { return }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let next = list.lazy.filter { $0[kCGWindowLayer as String] as? Int == 0 }.compactMap { $0[kCGWindowOwnerPID as String] as? pid_t }
+            .compactMap(NSRunningApplication.init(processIdentifier:)).first { $0 != app && $0 != .current && $0.activationPolicy == .regular }
+        next?.activate()
+        for _ in 0..<15 where next != nil && FrontApp.shared.window != next { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     private static func confirm(_ done: String, otherwise: String = "macOS didn’t confirm the change.",

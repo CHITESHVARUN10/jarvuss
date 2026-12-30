@@ -58,6 +58,11 @@ final class ActionPlanner {
             logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: [search])
             return [search]
         }
+        // "Not those" changes what was asked before, which no rule can read.
+        if assisted, cleaned.contains(". Correction: ") {
+            logPlanEvent(branch: "assistant", text: cleaned, requestID: requestID, actions: [.aiQuery(cleaned)])
+            return [.aiQuery(cleaned)]
+        }
         if let here = await Self.onScreen(cleaned, preparation.actions.map(RustPipeline.map) ?? []) {
             logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: [here])
             return [here]
@@ -147,12 +152,25 @@ final class ActionPlanner {
     @MainActor private static func onScreen(_ text: String, _ actions: [PlannedAction]) -> PlannedAction? {
         if let place = folder(text, actions) { return place }
         guard actions.count == 1 else { return nil }
-        let hasNumbers = !ScreenMarks.shared.numbers.isEmpty
+        let hasNumbers = !ScreenMarks.shared.numbers.isEmpty, inFinder = FrontApp.shared.target?.bundleIdentifier == "com.apple.finder"
         switch actions[0] {
+        // "Close the preview" is the Preview app when it is open, whatever is in front.
+        case .desktop(let command) where command.op == .closePanel && !isSettings(command.target) && text.range(of: #"(?i)\b(this|that)\b"#, options: .regularExpression) == nil:
+            guard let app = FrontApp.running(named: command.target), app.localizedName?.lowercased() == command.target.lowercased() else { return nil }
+            return .closeApp(app.localizedName ?? command.target)
         case .closeApp(let name):
+            // "The preview app" is called Preview.
+            let bare = name.replacingOccurrences(of: #"(?i)^(the |my )|( app| application)$"#, with: "", options: .regularExpression)
+            if bare != name, let app = FrontApp.running(named: bare) { return .closeApp(app.localizedName ?? bare) }
             guard let front = FrontApp.shared.target, FrontApp.running(named: name) == nil || isSettings(name) && front.bundleIdentifier != "com.apple.systempreferences" && !text.lowercased().contains("system") else { return nil }
             let said = text.replacingOccurrences(of: #"(?i)^.*?\b(close|quit)\b (the |this |that |my )*"#, with: "", options: .regularExpression)
             return .desktop(DesktopCommand(op: .closePanel, target: said.isEmpty ? name : said))
+        case .desktop(let command) where command.op == .openEntry && inFinder && !command.target.isEmpty:
+            return .desktop(DesktopCommand(op: .openItems, target: "#\(command.value)", place: command.target.lowercased().contains("video") ? "video" : ""))
+        // Jarvis's own search results come first while they are open, and a bare "2" is too little to open a file.
+        case .fileResult(let selection) where inFinder && !hasNumbers && !FileSearchController.shared.hasContext && selection.operation == .open && selection.index > 0
+            && text.range(of: #"(?i)^(?!.*\bresult).*\b(open|launch|show)\b"#, options: .regularExpression) != nil:
+            return .desktop(DesktopCommand(op: .openItems, target: "#\(selection.index)"))
         case .fileResult(let selection):
             func says(_ pattern: String) -> Bool { text.range(of: "(?i)\\b(\(pattern))s?\\b", options: .regularExpression) != nil }
             // Without numbers on screen, "number 3" is not a guess about the page.
@@ -210,7 +228,7 @@ final class ActionPlanner {
 
     /// A mark is showing and Jarvis does not know which control it belongs to.
     @MainActor private static var mustLook: Bool {
-        ScreenMarks.shared.isPointing && FrontApp.shared.target.flatMap { ScreenMemory.shared.recall("that", in: $0) } == nil
+        JarvisCursor.shared.aim == nil && ScreenMarks.shared.isPointing && FrontApp.shared.target.flatMap { ScreenMemory.shared.recall("that", in: $0) } == nil
     }
 
     /// "Search Sam" means the search field of the app in front. Browsers search the web.
@@ -236,7 +254,7 @@ final class ActionPlanner {
         case "blocked", "install": "stopped by the safety check"
         default: "direct command (\(branch))"
         }
-        DispatchQueue.main.async { AppState.shared?.appendLog("[Route] \(why). Front app: \(FrontApp.shared.target?.localizedName ?? "none")") }
+        DispatchQueue.main.async { AppState.shared?.appendLog("[Route] \(why). Front app: \(FrontApp.shared.target?.spokenName ?? "none")") }
         PipelineTrace.current?.event("route_selected", fields: ["branch": branch, "steps": String(actions.count)])
         intentLog.append([
             "event": "plan",

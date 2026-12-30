@@ -106,6 +106,44 @@ final class SetupGuideTests: XCTestCase {
         }
     }
 
+    func testResumeCannotOverwriteAnotherFileThroughALink() async throws {
+        for kind in ["hard", "symbolic"] {
+            let destination = folder.appendingPathComponent(kind)
+            let stage = SpeechModels.stagingDirectory(for: destination)
+            let fm = FileManager.default
+            try fm.createDirectory(at: stage, withIntermediateDirectories: true)
+            let original = stage.appendingPathComponent("a")
+            let target = stage.appendingPathComponent("file")
+            try Data("a".utf8).write(to: original)
+            if kind == "hard" {
+                try fm.linkItem(at: original, to: target)
+            } else {
+                try fm.createSymbolicLink(atPath: target.path, withDestinationPath: "a")
+            }
+            do {
+                try await SpeechModels.install(model("full"), at: destination, configuration: ModelResponse.configuration) { _ in }
+                XCTFail("Accepted a linked download target")
+            } catch {
+                XCTAssertEqual(try Data(contentsOf: original), Data("a".utf8))
+            }
+        }
+    }
+
+    func testLinkedStagingFolderCannotRedirectAResume() async throws {
+        let destination = folder.appendingPathComponent("download")
+        let other = folder.appendingPathComponent("unrelated")
+        let original = other.appendingPathComponent("file")
+        let fm = FileManager.default
+        try fm.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data("a".utf8).write(to: original)
+        try fm.createSymbolicLink(at: SpeechModels.stagingDirectory(for: destination), withDestinationURL: other)
+        do {
+            try await SpeechModels.install(model("full"), at: destination, configuration: ModelResponse.configuration) { _ in }
+            XCTFail("Accepted a linked staging directory")
+        } catch {}
+        XCTAssertEqual(try Data(contentsOf: original), Data("a".utf8))
+    }
+
     func testPauseClosesFileBeforeResuming() async throws {
         let destination = folder.appendingPathComponent("paused")
         let stage = SpeechModels.stagingDirectory(for: destination)

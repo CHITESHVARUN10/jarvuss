@@ -57,7 +57,8 @@ enum Dragger {
         // Chromium animates moves, so the last one may need a moment and a second try.
         for _ in 0..<8 {
             try? await Task.sleep(for: .milliseconds(60))
-            guard let now = AX.frame(window), hypot(now.minX - from.x, now.minY - from.y) > 2, !activity.happened else { break }
+            guard !activity.happened, !Task.isCancelled else { return stopped }
+            guard let now = AX.frame(window), hypot(now.minX - from.x, now.minY - from.y) > 2 else { break }
             AX.set(window, position: from)
         }
         guard let end = AX.frame(window) else { return .unchecked("Moved \(label).") }
@@ -108,7 +109,14 @@ enum Dragger {
         guard LiveControl.shared.isActive else { return failed("Live control is off. Say “turn on Live control”, or turn it on in Settings.") }
         guard AXIsProcessTrusted() else { return .needsAccessibility }
         guard let app = await FrontApp.shared.activateTarget(), !DesktopController.isTerminal(app) else { return failed("Open the app you want me to use first.") }
+        let side = place.lowercased().replacingOccurrences(of: #"^(?:the )?(left|right|top|bottom)[ -]?(?:hand)?[ -]?(?:side|corner|edge)?(?: of (?:the |my )?screen)?$"#, with: "$1", options: .regularExpression)
+        // "Drag the calculator to the right" is its window.
+        if ["left", "right", "top", "bottom", "center"].contains(side), let named = FrontApp.running(named: name.replacingOccurrences(of: #"(?i)^(the|my) | (app|window)$"#, with: "", options: .regularExpression)) {
+            return await window(named.localizedName ?? name, to: side, little: false)
+        }
+        let place = side, activity = UserActivity()
         let elements = await ScreenReader.elements(pid: app.processIdentifier)
+        guard FrontApp.shared.hasKeys(app), !activity.happened, !Task.isCancelled else { return stopped }
         func find(_ spoken: String) -> [ScreenElement] {
             let bare = spoken.replacingOccurrences(of: #"(?i) (button|card|item|column|list|slider|folder|file|row)$"#, with: "", options: .regularExpression)
             let found = ScreenReader.match(spoken, noun: "", in: elements)
@@ -118,40 +126,55 @@ enum Dragger {
         guard let item = from.first, from.count == 1 else { return failed(from.isEmpty ? "I can’t find ‘\(name)’ to drag." : "I can’t find one ‘\(name)’. There are \(from.count).") }
         let start = CGPoint(x: item.frame.midX, y: item.frame.midY), ways = ["left": CGSize(width: -160, height: 0), "right": CGSize(width: 160, height: 0), "top": CGSize(width: 0, height: -160), "up": CGSize(width: 0, height: -160), "bottom": CGSize(width: 0, height: 160), "down": CGSize(width: 0, height: 160)]
         let end: CGPoint, label: String
-        if let way = ways[place.lowercased()] { 
+        if let way = ways[place.lowercased()] {
             end = CGPoint(x: start.x + way.width, y: start.y + way.height)
-            var hit: AXUIElement?
-            AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(app.processIdentifier), Float(end.x), Float(end.y), &hit)
-            label = hit.map(ScreenReader.name) ?? ""
+            label = await ScreenReader.hit(AXUIElementCreateApplication(app.processIdentifier), at: end).map(ScreenReader.name) ?? ""
         }
         else {
             let found = find(place)
             guard let goal = found.first, found.count == 1 else { return failed("I can’t find \(found.isEmpty ? "" : "one ")‘\(place)’ to drag it to.") }
             (end, label) = (CGPoint(x: goal.frame.midX, y: goal.frame.midY), goal.label)
         }
-        if risky(label) {
-            guard await ActionConfirmation.shared.ask("Drag ‘\(item.label.prefix(40))’ to ‘\(label.prefix(40))’?", detail: "In \(app.localizedName ?? "this app")", action: "Drag") else { return failed("Didn’t drag it.") }
-        }
-        return await drag(app, from: start, to: end, activity: UserActivity())
+        return await drag(app, from: start, to: end, activity: activity, names: (item.label, label))
     }
 
     /// Dropping something on the Trash deletes it.
     nonisolated static func risky(_ goal: String) -> Bool { coreIsRiskyControl(label: goal) || goal.range(of: #"(?i)\b(trash|bin|delete|send|share|publish)\b"#, options: .regularExpression) != nil }
 
-    static func drag(_ app: NSRunningApplication, from: CGPoint, to: CGPoint, activity: UserActivity) async -> ControllerResult {
+    struct Hit: Equatable {
+        let element: AXUIElement, name: String
+    }
+
+    static func drag(_ app: NSRunningApplication, from: CGPoint, to: CGPoint, activity: UserActivity,
+                     names: (item: String, goal: String)? = nil) async -> ControllerResult {
         let root = AXUIElementCreateApplication(app.processIdentifier), cursor = JarvisCursor.shared
         AXUIElementSetMessagingTimeout(root, 0.4)
         guard let frame = (AX.element(root, kAXFocusedWindowAttribute) ?? AX.element(root, kAXMainWindowAttribute)).flatMap(AX.frame), frame.contains(from), frame.contains(to) else {
             return failed("I can only drag things inside one window.")
         }
-        var hit: AXUIElement?
-        AXUIElementCopyElementAtPosition(root, Float(from.x), Float(from.y), &hit)
+        func hit(_ point: CGPoint) async -> Hit? {
+            guard let item = await ScreenReader.hit(root, at: point) else { return nil }
+            AXUIElementSetMessagingTimeout(item, 0.2)
+            return Hit(element: item, name: ScreenReader.name(item))
+        }
+        var activity = activity
+        guard let source = await hit(from), let goal = await hit(to), !DesktopController.isTerminal(app),
+              FrontApp.shared.hasKeys(app), !activity.happened, !Task.isCancelled else { return stopped }
+        // An unnamed button could be a Trash.
+        let unclear = goal.name.isEmpty && AX.string(goal.element, kAXRoleAttribute) == "AXButton"
+        if let names, risky(names.goal) || risky(goal.name) || unclear {
+            let shown = goal.name.isEmpty ? names.goal : goal.name
+            let destination = shown.isEmpty ? "this unnamed target" : "‘\(shown.prefix(40))’"
+            guard await ActionConfirmation.shared.ask("Drag ‘\(names.item.prefix(40))’ to \(destination)?", detail: "In \(app.localizedName ?? "this app")", action: "Drag") else { return failed("Didn’t drag it.") }
+            activity = UserActivity()
+        }
         guard await cursor.glide(to: from, activity: activity) else { return stopped }
-        let check = await EffectCheck(app, hit)
-        guard app.isActive, !activity.happened, let mouse = PageScroller.Mouse(app, in: frame) else { return stopped }
+        defer { cursor.hold(false); cursor.fade() }
+        let check = await EffectCheck(app, source.element)
+        guard await hit(from) == source, await hit(to) == goal, FrontApp.shared.hasKeys(app), !activity.happened, !Task.isCancelled,
+              let mouse = PageScroller.Mouse(app, in: frame) else { return stopped }
         cursor.press()
         cursor.hold(true)
-        defer { cursor.hold(false); cursor.fade() }
         guard mouse.send(.leftMouseDown, from) else { return failed("I couldn’t hold it.") }
         // The button is always released, even when the request was cancelled.
         var held = true
@@ -164,7 +187,10 @@ enum Dragger {
         guard finished else { return stopped }
         // Lists open a gap for the item a moment after it arrives.
         try? await Task.sleep(for: .milliseconds(180))
-        _ = mouse.send(.leftMouseUp, to)
+        // A sorted list or the item itself may lie there now. Something that deletes or sends may not.
+        let end = await hit(to)?.name ?? ""
+        guard end == goal.name || end == source.name || !risky(end), FrontApp.shared.hasKeys(app), !activity.happened, !Task.isCancelled,
+              mouse.send(.leftMouseUp, to) else { return stopped }
         held = false
         UndoJournal.shared.cannotUndo("dragging")
         return await check.changed(within: .milliseconds(900)) ? ControllerResult(message: "Dragged it.", success: true, verification: .verified) : .unchecked("Dragged it, but nothing visibly changed.")

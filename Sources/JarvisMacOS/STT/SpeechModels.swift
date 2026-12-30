@@ -158,6 +158,9 @@ final class SpeechModels: ObservableObject {
         let fm = FileManager.default
         let stage = stagingDirectory(for: destination)
         try fm.createDirectory(at: stage, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard try fm.attributesOfItem(atPath: stage.path)[.type] as? FileAttributeType == .typeDirectory else {
+            throw SpeechModelError(message: "The speech download folder cannot be a link.")
+        }
         var completed = 0
         for file in model.files {
             try Task.checkCancellation()

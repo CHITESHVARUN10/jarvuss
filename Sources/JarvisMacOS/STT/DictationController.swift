@@ -815,7 +815,7 @@ final class DictationController: ObservableObject {
         // the pair lands when the final text is known (rules-only path
         // immediately, polish path on completion). Each dictation overwrites
         // both keys — the previous pair is unrecoverable, by request.
-        persistLastDictation(original: raw)
+        persistLastDictation(original: raw, polished: "")
 
         partialTranscript = ""
         phase = .TranscriptReady
@@ -961,14 +961,13 @@ final class DictationController: ObservableObject {
     /// history is kept: the previous values are gone the moment new ones
     /// land, which is exactly the contract the user asked for.
     private func persistLastDictation(original: String? = nil, polished: String? = nil) {
-        let defaults = UserDefaults.standard
         if let original {
             lastOriginal = original
-            defaults.set(original, forKey: Self.lastOriginalDefaultsKey)
+            settingsDefaults.set(original, forKey: Self.lastOriginalDefaultsKey)
         }
         if let polished {
             lastPolished = polished
-            defaults.set(polished, forKey: Self.lastPolishedDefaultsKey)
+            settingsDefaults.set(polished, forKey: Self.lastPolishedDefaultsKey)
         }
     }
 

@@ -65,8 +65,8 @@ before sharing. Stopping/cancelling cannot undo completed actions.
 - ⌘⇧D dictation with WISPR-style formatting: deterministic rules (fillers, stutters, self-corrections, punctuation, casing, `25%`, `3pm`) with an optional small-model formatting pass (Voice & speech → Dictation → AI formatting, off by default).
 - **Insert at cursor**: Jarvis checks for an editable field before sending Paste and reads it back when the app exposes its text. A confirmed paste closes the pill immediately. If insertion is disabled, no editable field is focused, Accessibility is missing, or Jarvis can’t confirm the result, the copy card shows the final text. **View original** exposes the raw transcript when enabled. Set **Copy card duration** to 1–10 seconds in **Voice & Speech → Dictation**. You can undo a confirmed paste with **⌘Z** in the destination app.
 - **Last dictation is kept across restarts**: Voice & speech → Dictation shows the latest formatted transcript with the original available on demand — and only that pair. A new dictation immediately and unrecoverably replaces the previous one (no history by design).
-- **Dictation diagnostics (dev)**: Settings → General → Assistant behavior → *Dictation diagnostics* writes one JSONL line per dictation — raw input, rules and final text, and the timing breakdown (wall, speech, STT, rules, polish, insert) to `~/Library/Application Support/Jarvis/logs/dictation_dev.jsonl`.
-- **Live speech**: say "Jarvis" and a command. After it runs, the follow-up window (Assistant behavior → Follow-up window) accepts more commands without "Jarvis". Assistant mode is separate and needs no "Jarvis". Say "Jarvis" alone and Jarvis waits up to eight seconds for the command. "Jarvis, stop listening" turns the microphone off. Live listening always uses Apple Speech on this Mac; set its language in **Voice & Speech → Recognition**, where you also choose the model for ⌘⇧D and ⌘⇧A.
+- **Dictation diagnostics (dev)**: Settings → General → Advanced & safeguards → *Dictation diagnostics* writes one JSONL line per dictation — raw input, rules and final text, and the timing breakdown (wall, speech, STT, rules, polish, insert) to `~/Library/Application Support/Jarvis/logs/dictation_dev.jsonl`.
+- **Live speech**: say "Jarvis" and a command. After it runs, the follow-up window (Assistant behavior → Voice → Follow-up window) accepts more commands without "Jarvis". Assistant mode is separate and needs no "Jarvis". Say "Jarvis" alone and Jarvis waits up to eight seconds for the command. "Jarvis, stop listening" turns the microphone off. Live listening always uses Apple Speech on this Mac; set its language in **Voice & Speech → Recognition**, where you also choose the model for ⌘⇧D and ⌘⇧A.
 - **Display safety and rescue**: Jarvis clamps hardware brightness to at least 10%, external contrast to at least 20%, and software dimming to a nonzero floor. These guards apply to sliders, commands, and legacy combined dimming. They cannot prevent another app from blacking out a screen. With Jarvis running, **⌘⇧R** requests immediate display recovery without a microphone, model, backend, or visible dialog. Alternatively press **⌘⇧A**, say **“Restore my display”** (or **“Screen rescue”**), then press **⌘⇧A** again. Only whole recovery phrases trigger it; ⌘⇧D remains text-only. Recovery restores ColorSync gamma, requests 60% brightness and 50% external contrast on all detected displays, and asks a running BetterDisplay to remove software dimming and suspend software image adjustments. Re-enable those adjustments in BetterDisplay when ready. BetterDisplay is optional: Jarvis builds, launches, and uses native recovery without it. If BetterDisplay is absent or not running, its integration is skipped without launching it or waiting for a response. If you use BetterDisplay, its notification integration must be enabled (Settings → Application → Integration); timeouts/unsupported controls are reported rather than claimed successful. Settings → General → Display safety provides the same recovery button and shortcut status. Jarvis does not change display values automatically at launch.
 
 **Command execution (⌘⇧A or "Jarvis …")**
@@ -149,15 +149,16 @@ before sharing. Stopping/cancelling cannot undo completed actions.
   Jarvis’s own cursor and your AI assistant start together, and you just talk
   without saying “Jarvis”. Requests with a direct command still run at once; the
   rest go to your own subscription.
-  - In Settings → General → Assistant behavior, choose Codex, Claude Code,
+  - In Settings → General → Assistant behavior → Assistant, choose Codex, Claude Code,
     Antigravity or OpenCode, with a model and reasoning level for each. Low
     reasoning answers soonest. Install the program and sign in to it first.
   - The mark at the top of the screen shows the words it hears. Speech that sounds
     like a request is sent, even if you were talking to someone else; other talk is
     ignored. Say “Jarvis” first to send something it ignored.
   - “Stop listening” or “exit assistant mode” ends it. It also ends after five
-    quiet minutes, adjustable from 1 to 30. Live listening then carries on if it was
-    on before, and needs “Jarvis” again.
+    quiet minutes. Set **Turn off when quiet** to 1–30 minutes under Assistant
+    behavior → Assistant. Live listening resumes if it was on before and needs
+    “Jarvis” again.
   - It remembers recent requests. “New conversation” starts again.
   - It works in steps. Each step runs while the next is still being written. If
     one fails, the rest are skipped and the assistant tries another way.
@@ -166,8 +167,8 @@ before sharing. Stopping/cancelling cannot undo completed actions.
     command that finds nothing.
   - It can read the text on screen and look at a picture of the front window, for
     icons without names, images and layout. It asks first; one yes lasts until
-    assistant mode is off. “Always let the assistant see the app in front” in
-    Assistant behavior skips the question. Pictures need the Screen Recording
+    assistant mode is off. “See the app in front” under Assistant
+    behavior → Assistant skips the question. Pictures need the Screen Recording
     permission, are never saved by Jarvis, and are not taken of a screen that
     shows a password field, code or key.
   - The orb at the top centre of the screen shows the words it hears, the step it
@@ -227,6 +228,21 @@ before sharing. Stopping/cancelling cannot undo completed actions.
     around” and “drag it here” hold the title bar with Jarvis’s cursor. “Drag the
     blue card to Done” drags something inside a window; some apps ignore this. Dropping on Trash or
     Send asks first. Your own click, key or scroll stops it.
+  - “Scroll down on the right side”, “scroll the sidebar” and “scroll here” (the part
+    under your pointer) choose the part of the window. A plain “scroll down” moves the
+    main part, never the sidebar. “Scroll more” stays in the part you named.
+  - Files that Finder shows: “open the first image I can see”, “open the video under
+    Movies”, “highlight the only file in the images section”, “open the jpg”. Jarvis
+    counts what is visible in that window and does not search the whole Mac. It asks
+    before opening a script or app.
+  - Jarvis’s cursor: “move the cursor to the top right”, “to the center of the right
+    side”, “to the bottom left of the window”, “a little up”, “move the cursor left by
+    200 pixels”, then “click” or “scroll here”. It waits there for a minute. Move your
+    own mouse and “click” means your pointer again.
+  - Open apps by name: “close the Preview app”, “scroll the Preview app”.
+  - In a file picker, Finder or another list: “select the logo file”, “select the first
+    three images”, “also select notes.txt”, “unselect the second file”. Then “click Open”.
+  - “Open Spotlight”, “scroll down in Spotlight” and “close Spotlight” work too.
   - “Show me all the running apps” opens Mission Control. “List the running apps”
     writes them out.
   - “Go to D Drive” finds a folder with a similar name, such as “D-drive”, in your
@@ -246,9 +262,9 @@ before sharing. Stopping/cancelling cannot undo completed actions.
   clicks. A step such as “open that” is refused, since it depends on the screen.
 - **App notes**: “in Mail, always sign with Best” or “remember for WhatsApp: keep
   replies short”. Up to five notes per app, also in Settings → General → Assistant
-  behavior. The assistant gets a note only when that app is in front or named.
+  behavior → App notes. The assistant gets a note only when that app is in front or named.
   “Forget my notes for Mail” removes them. Never store passwords there.
-- **Live control** (off by default; Settings → General → Assistant behavior, or
+- **Live control** (off by default; Settings → General → Assistant behavior → Voice, or
   “turn on Live control”): “click Continue”, “click that” for whatever is under
   your pointer, “point to Search”. Jarvis draws its own cursor, never moves
   yours, and stops as soon as you click, scroll or type.
@@ -260,13 +276,13 @@ before sharing. Stopping/cancelling cannot undo completed actions.
 **The rest**
 - **First-run guide and Setup**: the guide walks a new user through the microphone, permissions, a speech model and an optional AI assistant. **Settings → Setup** shows the same items afterwards, with Ollama and Spotify under **Extras**.
 - **Recording duration**: Voice & speech → Dictation → *Maximum recording time* accepts 1–60 minutes (default 5). It applies to the next ⌘⇧D or ⌘⇧A recording; the floating panel shows elapsed audio time and the active limit. Capture stops and transcribes automatically at that limit, preserving the beginning and end. The bundled English punctuation model can format long prose. The Qwen pass for lists and self-corrections retains the full rules-formatted text if it reaches its length or time limit.
-- **On-demand local helper (default: Automatic)**: the bundled native helper shares the command model with developer tools on this Mac. Jarvis itself does not need it. It idles out after 2 minutes. Learned intent inference runs inside Jarvis without starting a helper. Settings → General → Assistant behavior → *Backend* offers Automatic / Always running / Off; Off also disables learned parsing. Python is used only by development/training tools. See [native runtime migration and benchmarks](native-runtime-migration.md).
+- **On-demand local helper (default: Automatic)**: the bundled native helper shares the command model with developer tools on this Mac. Jarvis itself does not need it. It idles out after 2 minutes. Learned intent inference runs inside Jarvis without starting a helper. Settings → General → Local services → Local helper → *When to run* offers Automatic / Always running / Off; Off also disables learned parsing. Python is used only by development/training tools. See [native runtime migration and benchmarks](native-runtime-migration.md).
 - **Insights**: local stats on dictation, commands, success rates, LLM usage.
 - **History**: usage totals and spoken requests are kept in one SQLite file, `~/Library/Application Support/Jarvis/jarvis.sqlite`. Turn off **Settings → General → Local services → Save what Jarvis hears** to stop saving spoken requests there. No database server is needed.
 - **Connections**: Spotify (native macOS controls).
 - **rail + panes shell**: Setup, Assistant, Voice, Routines, Connections, Insights, System, About.
-- **Start at login**: Settings → General → Assistant behavior — macOS opens Jarvis for you when you log in (Login Items via `SMAppService`; no helper app).
-- **Memory guard**: if the app's footprint ever exceeds the limit (Settings → General → Assistant behavior, default ~¼ of RAM), it writes the reason to `~/Library/Application Support/Jarvis/logs/memory.log` and terminates itself instead of dragging your Mac into swap.
+- **Start at login**: Settings → General → Open Jarvis at login — macOS opens Jarvis for you when you log in (Login Items via `SMAppService`; no helper app).
+- **Memory guard**: if the app's footprint ever exceeds the limit (Settings → General → Advanced & safeguards → Memory limit, default ~¼ of RAM), it writes the reason to `~/Library/Application Support/Jarvis/logs/memory.log` and terminates itself instead of dragging your Mac into swap.
 - **Rust core (in progress)**: command understanding can route through the Rust pipeline (toggle in About), with shadow-parity logging. Safety, priority and instant information patterns share one Rust policy in both modes. Model HTTP requests use the same cancellable Swift client in both modes.
 
 ---
@@ -633,7 +649,7 @@ After an update the Setup pane still shows every optional item as configured.
 
 ### Start at login
 
-Toggle **Settings → General → Assistant behavior → Start at login** and macOS opens Jarvis for you when you log in. Enable it from the packaged app (`./scripts/package_jarvis_app.zsh`) — a bare `swift run` binary has no bundle identity to register. If macOS wants approval first, the same card shows an **Open Settings** row that lands in System Settings → General → Login Items.
+Toggle **Settings → General → Open Jarvis at login** and macOS opens Jarvis for you when you log in. Enable it from the packaged app (`./scripts/package_jarvis_app.zsh`) — a bare `swift run` binary has no bundle identity to register. If macOS wants approval first, the same card shows an **Open Settings** row that lands in System Settings → General → Login Items.
 
 ### Permissions — read this once
 

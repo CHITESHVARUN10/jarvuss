@@ -30,7 +30,12 @@ final class DesktopController {
         case .dragItem: return await Dragger.item(command.target, to: command.place)
         case .openLink: return await LinkOpener.open(command.target, number: command.value, browser: command.place)
         case .openEntry: return await PageEntries.open(command.value, command.target)
+        case .closePanel where command.target.lowercased().contains("spotlight"): return await closeOverlay()
         case .closePanel: return await PanelCloser.close(command.target)
+        case .openItems: return await ListPicker.open(command.target.split(separator: "|").map(String.init), kind: command.place)
+        case .selectItems: return await ListPicker.select(command.target.split(separator: "|").map(String.init), kind: command.place, .init(rawValue: command.value) ?? .replace)
+        case .spotlight: return await openSpotlight()
+        case .scrollTop, .scrollBottom: return await scrollToEnd(op)
         case .closeNamedTab: return await BrowserTabs.close(command.target.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) })
         case .tabList: return await BrowserTabs.list()
         case .startTyping: return await LiveTyping.shared.start(command.target, mode: .asked)
@@ -49,8 +54,8 @@ final class DesktopController {
         case .minimize, .maximize, .center, .nextDisplay, .fullscreen, .exitFullscreen, .left, .right, .top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight, .closeWindow, .restoreWindow:
             return await WindowController.perform(op, app: command.target)
         case .scrollUp, .scrollDown, .scrollLeft, .scrollRight, .scrollAgain:
-            if op != .scrollAgain { lastScroll = op }
-            return await scroll(lastScroll, amount: command.value, place: command.place)
+            if op != .scrollAgain { (lastScroll, lastPlace) = (op, command.place) }
+            return await scroll(lastScroll, amount: command.value, place: command.place.isEmpty ? lastPlace : command.place)
         case .back, .forward:
             // In a music app "go back" has always meant the previous song.
             if FrontApp.shared.target?.bundleIdentifier == "com.spotify.client" {
@@ -69,9 +74,15 @@ final class DesktopController {
         case .typeText: return await type(command.target, into: command.place, submits: command.value == 1)
         case .click: return await LiveControl.shared.click(command.target, noun: command.place)
         case .point: return await LiveControl.shared.point(command.target, noun: command.place)
+        case .moveCursor:
+            // "A little down" means the page unless the cursor was moved just before.
+            if command.place == "again", JarvisCursor.shared.placed == nil, let way = DesktopOp(rawValue: "scroll.\(command.target)") {
+                return await perform(DesktopCommand(op: way, value: command.value < 100 ? 1 : 3), owner: owner)
+            }
+            return await LiveControl.shared.move(command.target, in: command.place, by: command.value)
         case .clickPointer:
             // "Click that" after Jarvis marked something means the mark.
-            if let app = FrontApp.shared.target, ScreenMarks.shared.isPointing || ScreenMemory.shared.justPointed, let item = ScreenMemory.shared.recall("that", in: app) {
+            if JarvisCursor.shared.aim == nil, let app = FrontApp.shared.target, ScreenMarks.shared.isPointing || ScreenMemory.shared.justPointed, let item = ScreenMemory.shared.recall("that", in: app) {
                 return await LiveControl.shared.press(item, in: app)
             }
             return await LiveControl.shared.clickPointer()
@@ -168,10 +179,12 @@ final class DesktopController {
     /// Sends the app's own shortcut and remembers the one that takes it back.
     private func reversible(_ op: DesktopOp) async -> ControllerResult {
         let app = FrontApp.shared.target, isBrowser = Self.browsers.contains(app?.bundleIdentifier ?? "")
+        let activity = UserActivity()
         var tabs: UndoJournal.Tabs?
         if op == .newTab, isBrowser, let app { tabs = await UndoJournal.tabs(app) }
         let caret = [.cut, .paste].contains(op) ? app.flatMap(UndoJournal.caret) : nil
-        let result = await keys(op.shortcut!, done: op.title)
+        guard !activity.happened, !Task.isCancelled else { return failed("Stopped, because you took over.") }
+        let result = await keys(op.shortcut!, done: op.title, in: app)
         guard result.success, let app else { return result }
         let journal = UndoJournal.shared
         let back: [DesktopOp: (DesktopOp, String)] = [
@@ -189,23 +202,43 @@ final class DesktopController {
         return result
     }
 
-    private func keys(_ combo: String, done title: String, in expected: NSRunningApplication? = nil) async -> ControllerResult {
+    static func pastes(_ combo: String) -> Bool {
+        guard let key = KeySender.parse(combo) else { return false }
+        return key.code == kVK_ANSI_V && key.flags.contains(.maskCommand)
+    }
+
+    private func keys(_ combo: String, done title: String, in expected: NSRunningApplication? = nil,
+                      confirmed: Bool = false, at place: ScreenReader.Focus? = nil) async -> ControllerResult {
         guard AXIsProcessTrusted() else { return .needsAccessibility }
+        var activity = UserActivity()
         guard let app = await FrontApp.shared.activateTarget() else { return failed("Click the app you want to use first.") }
-        guard expected == nil || expected == app else { return failed("A different app came to the front, so I stopped.") }
-        if combo == "cmd+v" {
-            if Self.passwordFieldFocused(app) { return failed("This is a password field, so I didn’t paste. Enter passwords yourself.") }
-            if Self.isTerminal(app), let text = NSPasteboard.general.string(forType: .string) {
+        guard expected == nil || expected == app, !activity.happened else { return failed(Self.moved) }
+        let name = app.localizedName ?? "the front app", clipboard = NSPasteboard.general.changeCount
+        let paste = Self.pastes(combo)
+        var target = place
+        if paste {
+            guard !Self.passwordFieldFocused(app) else { return failed(Self.noPasswords) }
+            if target == nil { target = ScreenReader.focus(app.processIdentifier) }
+            let terminal = Self.isTerminal(app)
+            if terminal, let text = NSPasteboard.general.string(forType: .string) {
                 guard case .allowed = SafetyGuard.validate(request: text) else { return failed("Jarvis does not paste that command into a terminal.") }
             }
-            if expected == nil, Self.isTerminal(app) {
-                guard await ActionConfirmation.shared.ask("Paste into \(app.localizedName ?? "the terminal")?", detail: "Pasted text can run commands.", action: "Paste") else { return failed("Didn’t paste.") }
-                return await keys(combo, done: title, in: app)
+            if terminal, !ControlTools.isPrivate(.general) {
+                guard await ActionConfirmation.shared.ask("Paste into \(name)?", detail: "Pasted text can run commands.", action: "Paste") else { return failed("Didn’t paste.") }
+                activity = UserActivity()
+            }
+            if ControlTools.isPrivate(.general) {
+                guard await ActionConfirmation.shared.ask("Paste what looks like a password or key?", detail: "Into \(name).", action: "Paste") else { return failed("Didn’t paste.") }
+                activity = UserActivity()
             }
         }
-        let name = app.localizedName ?? "the front app", clipboard = NSPasteboard.general.changeCount
         let check = await EffectCheck(app)
-        guard !Task.isCancelled, await KeySender.press(combo) else { return failed("I couldn’t send that key.") }
+        if !Self.isStill(target, in: app) { return failed(Self.moved) }
+        if combo == "return", !confirmed, !Self.returnOnlySearches(app) { return failed(Self.moved) }
+        if paste, NSPasteboard.general.changeCount != clipboard { return failed("The clipboard changed, so I didn’t paste.") }
+        if paste || confirmed || combo == "return" || combo.hasPrefix("shift+"), Self.passwordFieldFocused(app) { return failed(Self.noPasswords) }
+        guard FrontApp.shared.hasKeys(app), !activity.happened, !Task.isCancelled else { return failed(Self.moved) }
+        guard await KeySender.press(combo) else { return failed("I couldn’t send that key.") }
         if ["cmd+c", "cmd+x"].contains(combo) {
             for _ in 0..<20 where NSPasteboard.general.changeCount == clipboard { try? await Task.sleep(for: .milliseconds(25)) }
             return NSPasteboard.general.changeCount == clipboard ? failed("Nothing was copied. Select something first.") : done("\(title) in \(name).", verified: true)
@@ -218,7 +251,17 @@ final class DesktopController {
         "ru.keepcoder.Telegram", "org.telegram.desktop", "com.microsoft.teams2", "com.apple.mail", "org.whispersystems.signal-desktop"]
     private static let terminals: Set<String> = ["com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.mitchellh.ghostty",
         "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm"]
-    static func isTerminal(_ app: NSRunningApplication) -> Bool { terminals.contains(app.bundleIdentifier ?? "") }
+    static func isTerminal(_ app: NSRunningApplication) -> Bool { isTerminal(bundle: app.bundleIdentifier) }
+    static func isTerminal(bundle: String?) -> Bool { terminals.contains { $0.caseInsensitiveCompare(bundle ?? "") == .orderedSame } }
+    private static let moved = "The target changed or you took over, so I stopped."
+
+    /// The caret is where it was before the question. Some apps never say where it is.
+    private static func isStill(_ focus: ScreenReader.Focus?, in app: NSRunningApplication) -> Bool {
+        guard let focus else { return true }
+        guard let now = ScreenReader.focus(app.processIdentifier) else { return false }
+        // A terminal prints on while the question is open.
+        return isTerminal(app) ? now.window == focus.window && now.element == focus.element : now == focus
+    }
 
     /// Shortcuts that only move, select, format or can be undone. Anything else asks.
     static func isHarmless(_ combo: String) -> Bool {
@@ -240,25 +283,27 @@ final class DesktopController {
         AXUIElementSetMessagingTimeout(element, 0.4)
         guard let focus = AX.element(element, kAXFocusedUIElementAttribute), let role = AX.string(focus, kAXRoleAttribute),
               ScreenReader.isField(focus) else { return false }
-        // A web form can use a search field for anything, so its name decides.
-        if role == "AXSearchField" || AX.string(focus, kAXSubroleAttribute) == "AXSearchField", !isInPage(focus) { return true }
-        guard !messaging.contains(app.bundleIdentifier ?? "") else { return false }
         let names = [kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue"].compactMap { AX.string(focus, $0)?.lowercased() }
-        // A page may have a billing address field, where Return pays.
-        let toolbar = browsers.contains(app.bundleIdentifier ?? "") && !isInPage(focus)
+        guard !names.contains(where: { coreIsRiskyControl(label: $0) }) else { return false }
+        let page = isInPage(focus)
+        if role == "AXSearchField" || AX.string(focus, kAXSubroleAttribute) == "AXSearchField", !page { return true }
+        guard !messaging.contains(app.bundleIdentifier ?? "") else { return false }
+        let toolbar = browsers.contains(app.bundleIdentifier ?? "") && !page
         return names.contains { searches($0, toolbar: toolbar) }
     }
 
     static func searches(_ label: String, toolbar: Bool) -> Bool {
-        toolbar ? label.contains("search") || label.contains("address")
-                : label.range(of: #"^search\b(?!.*\b(send|pay|buy|order|address|message|ask)\b)"#, options: .regularExpression) != nil
+        guard !coreIsRiskyControl(label: label) else { return false }
+        if toolbar { return label.range(of: #"\bsearch\b|^address(?: bar)?$"#, options: .regularExpression) != nil }
+        return label.range(of: #"^search\b(?!.*\b(address|message|ask)\b)"#, options: .regularExpression) != nil
     }
 
     private static func isInPage(_ element: AXUIElement) -> Bool {
         var current: AXUIElement? = element
         for _ in 0..<40 {
-            guard let item = current else { return false }
-            if AX.string(item, kAXRoleAttribute) == "AXWebArea" { return true }
+            guard let item = current, let role = AX.string(item, kAXRoleAttribute) else { return true }
+            if role == "AXWindow" { return false }
+            if role == "AXWebArea" { return true }
             current = AX.element(item, kAXParentAttribute)
         }
         return true
@@ -269,16 +314,22 @@ final class DesktopController {
         guard AXIsProcessTrusted() else { return .needsAccessibility }
         guard let app = await FrontApp.shared.activateTarget() else { return failed("Click the app you want to use first.") }
         let name = app.localizedName ?? "this app"
+        let sends = combo.hasSuffix("return") && Self.messaging.contains(app.bundleIdentifier ?? "")
+        var confirmed = false, place: ScreenReader.Focus?
         if !(Self.isHarmless(combo) || (combo == "return" && Self.returnOnlySearches(app))) {
-            let sends = combo.hasSuffix("return") && Self.messaging.contains(app.bundleIdentifier ?? "")
+            guard !Self.passwordFieldFocused(app) else { return failed(Self.noPasswords) }
+            (confirmed, place) = (true, ScreenReader.focus(app.processIdentifier))
             guard await ActionConfirmation.shared.ask(sends ? "Send this message?" : "Press \(spoken)?",
                                                       detail: sends ? "Return sends it in \(name)." : "In \(name). This may send, delete or close something.",
                                                       action: sends ? "Send" : "Press") else {
                 return failed(sends ? "Didn’t send it." : "Didn’t press \(spoken).")
             }
+        }
+        let result = await keys(combo, done: "Pressed \(spoken)", in: app, confirmed: confirmed, at: place)
+        if result.success, confirmed {
             UndoJournal.shared.cannotUndo(sends ? "sending" : "pressing \(spoken)")
         }
-        return await keys(combo, done: "Pressed \(spoken)", in: combo == "cmd+v" ? nil : app)
+        return result
     }
 
     private static let noPasswords = "This is a password field, so I didn’t type. Enter passwords yourself."
@@ -290,38 +341,39 @@ final class DesktopController {
             guard !place.hasPrefix("password") else { return failed(Self.noPasswords) }
             let activity = UserActivity()
             if let problem = await focusField(place, in: app, activity) { return problem }
-            guard !activity.happened, !Task.isCancelled, app.isActive else { return failed("Stopped, because you took over.") }
-        }
-        if Self.passwordFieldFocused(app) {
-            return failed(Self.noPasswords)
-        }
-        if Self.isTerminal(app) {
-            guard case .allowed = SafetyGuard.validate(request: text) else { return failed("Jarvis does not type that command into a terminal.") }
-        }
-        if Self.isTerminal(app) || text.contains(where: \.isNewline) {
-            guard await ActionConfirmation.shared.ask("Type this into \(app.localizedName ?? "the app")?", detail: String(text.prefix(200)), action: "Type"),
-                  await FrontApp.shared.activateTarget() == app else { return failed("Didn’t type it.") }
+            guard !activity.happened, !Task.isCancelled, FrontApp.shared.hasKeys(app) else { return failed("Stopped, because you took over.") }
         }
         // A long text usually goes on after the speaker takes a breath.
-        if place.isEmpty, LiveAgent.shared.isEnabled, !Self.isTerminal(app), !text.contains(where: \.isNewline), LiveEndpoint.words(text).count >= 10, LiveTyping.canType(in: app) {
+        if place.isEmpty, LiveAgent.shared.isEnabled, !text.contains(where: \.isNewline), LiveEndpoint.words(text).count >= 10, LiveTyping.canType(in: app) {
             // Trying again here could type it twice, or into another app.
             return await LiveTyping.shared.start(text, mode: .following)
         }
-        let caret = UndoJournal.caret(in: app)
-        let outcome = await DictationInsertion.insert(text)
-        if outcome == .confirmed { UndoJournal.shared.typed(text, at: caret) }
+        let result = await insert(text, in: app)
         // Only a search field gets Return, because elsewhere it may send or pay.
-        if submits, outcome == .confirmed, FrontApp.shared.target == app, Self.returnOnlySearches(app) {
-            UndoJournal.shared.submitted()
-            return await keys("return", done: "Searched for ‘\(text.prefix(60))’", in: app)
+        if submits, result.success, FrontApp.shared.hasKeys(app), Self.returnOnlySearches(app) {
+            let search = await keys("return", done: "Searched for ‘\(text.prefix(60))’", in: app)
+            if search.success { UndoJournal.shared.submitted() }
+            return search
         }
-        return outcome == .confirmed ? done("Typed it in \(app.localizedName ?? "the front app").", verified: true) : failed(outcome.notice)
+        return result
     }
 
     /// Puts words at the caret of the app in front, for dictation that goes on.
     func insert(_ text: String, in app: NSRunningApplication) async -> ControllerResult {
-        guard app.isActive, !Self.isTerminal(app), !Self.passwordFieldFocused(app) else { return failed(Self.noPasswords) }
-        let caret = UndoJournal.caret(in: app)
+        guard FrontApp.shared.hasKeys(app), !Task.isCancelled else { return failed(Self.moved) }
+        guard !Self.passwordFieldFocused(app) else { return failed(Self.noPasswords) }
+        let terminal = Self.isTerminal(app), sensitive = ControlTools.sensitive(text) || ControlTools.showsSecret(text)
+        if terminal {
+            guard case .allowed = SafetyGuard.validate(request: text) else { return failed("Jarvis does not type that command into a terminal.") }
+        }
+        if terminal || text.contains(where: \.isNewline) || sensitive {
+            let focus = ScreenReader.focus(app.processIdentifier)
+            let detail = sensitive ? "This looks like a password or key." : text
+            guard await ActionConfirmation.shared.ask("Type this into \(app.localizedName ?? "the app")?", detail: detail, action: "Type") else { return failed("Didn’t type it.") }
+            guard FrontApp.shared.hasKeys(app), !Self.passwordFieldFocused(app), Self.isStill(focus, in: app) else { return failed(Self.moved) }
+        }
+        let activity = UserActivity(), caret = UndoJournal.caret(in: app)
+        guard FrontApp.shared.hasKeys(app), !activity.happened, !Task.isCancelled else { return failed(Self.moved) }
         let outcome = await DictationInsertion.insert(text)
         if outcome == .confirmed { UndoJournal.shared.typed(text, at: caret) }
         return outcome == .confirmed ? done("Typed it in \(app.localizedName ?? "the front app").", verified: true) : failed(outcome.notice)
@@ -331,17 +383,22 @@ final class DesktopController {
         if IsSecureEventInputEnabled() { return true }
         let element = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(element, 0.5)
-        return AX.element(element, kAXFocusedUIElementAttribute).flatMap { AX.string($0, kAXSubroleAttribute) } == "AXSecureTextField"
+        guard let field = AX.element(element, kAXFocusedUIElementAttribute) else { return false }
+        AXUIElementSetMessagingTimeout(field, 0.2)
+        return ScreenReader.protected(field)
     }
 
-    private enum Pane { case found(NSRunningApplication, AXUIElement, CGRect, [Double]), missing(ControllerResult) }
+    private enum Pane { case found(NSRunningApplication, AXUIElement, CGRect, PageScroller.Pane), missing(ControllerResult) }
+    /// "Scroll more" stays in the part that was named before.
+    private var lastPlace = ""
 
     /// The app, window and part of it that a scroll is for.
     private func pane(_ place: String) async -> Pane {
         guard AXIsProcessTrusted() else { return .missing(.needsAccessibility) }
-        let side = place.lowercased().replacingOccurrences(of: " ", with: "")
-        let places = side.contains("sidebar") || side.contains("left") ? [0.09, 0.18] : side.contains("right") ? [0.91, 0.8] : [0.5, 0.75, 0.25]
-        if !place.isEmpty, places.count == 3, let named = FrontApp.running(named: place), named != FrontApp.shared.target {
+        let side = PageScroller.side(place)
+        if place.lowercased().contains("spotlight") {
+            guard FrontApp.shared.overlay != nil else { return .missing(failed("Spotlight isn’t open.")) }
+        } else if !place.isEmpty, side == .main, let named = FrontApp.running(named: place), named != FrontApp.shared.target {
             named.activate()
             for _ in 0..<30 where FrontApp.shared.target != named { try? await Task.sleep(for: .milliseconds(20)) }
         }
@@ -350,7 +407,33 @@ final class DesktopController {
         AXUIElementSetMessagingTimeout(element, 0.5)
         guard let window = AX.element(element, kAXFocusedWindowAttribute) ?? AX.element(element, kAXMainWindowAttribute),
               let frame = AX.frame(window) else { return .missing(failed("\(name) has no window to scroll.")) }
-        return .found(app, window, frame, places)
+        return .found(app, window, frame, await PageScroller.pane(side, in: window, frame))
+    }
+
+    /// A scroll bar goes to its end at once. Pages use the keyboard.
+    private func scrollToEnd(_ op: DesktopOp) async -> ControllerResult {
+        guard case .found(let app, _, _, let part) = await pane(""), let bar = PageScroller.Bar(part) else { return await reversible(op) }
+        guard bar.jump(toEnd: op == .scrollBottom) else { return failed("\(app.spokenName ?? "This app") didn’t scroll.") }
+        return done("\(op.title) in \(app.spokenName ?? "this app").", verified: true)
+    }
+
+    private func openSpotlight() async -> ControllerResult {
+        if FrontApp.shared.overlay != nil { return done("Spotlight is open.", verified: true) }
+        _ = await KeySender.press("cmd+space")
+        for _ in 0..<30 {
+            if FrontApp.shared.overlay != nil { return done("Opened Spotlight.", verified: true) }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        return failed("Spotlight didn’t open. Its shortcut may be turned off in System Settings.")
+    }
+
+    private func closeOverlay() async -> ControllerResult {
+        // The first Escape can empty the search or leave a view.
+        for _ in 0..<3 where FrontApp.shared.overlay != nil {
+            _ = await KeySender.press("escape")
+            for _ in 0..<10 where FrontApp.shared.overlay != nil { try? await Task.sleep(for: .milliseconds(40)) }
+        }
+        return FrontApp.shared.overlay == nil ? done("Spotlight is closed.", verified: true) : failed("Spotlight didn’t close.")
     }
 
     /// Goes on until "stop", in the last direction unless one was named.
@@ -359,30 +442,30 @@ final class DesktopController {
         else if lastScroll != .scrollUp { lastScroll = .scrollDown }
         switch await pane(command.place) {
         case .missing(let problem): return problem
-        case .found(let app, let window, let frame, let places):
+        case .found(let app, let window, let frame, let part):
             guard !Task.isCancelled else { return failed("Stopped.") }
-            return AutoScroller.shared.start(app, window: window, frame: frame, places: places, isDown: lastScroll == .scrollDown, level: command.value)
+            return AutoScroller.shared.start(app, window: window, frame: frame, pane: part, isDown: lastScroll == .scrollDown, level: command.value)
         }
     }
 
     private func scroll(_ op: DesktopOp, amount: Int, place: String) async -> ControllerResult {
-        let app: NSRunningApplication, frame: CGRect, places: [Double]
+        let app: NSRunningApplication, frame: CGRect, part: PageScroller.Pane
         switch await pane(place) {
         case .missing(let problem): return problem
-        case .found(let found, _, let box, let shares): (app, frame, places) = (found, box, shares)
+        case .found(let found, _, let box, let piece): (app, frame, part) = (found, box, piece)
         }
-        let name = app.localizedName ?? "This app"
-        // "A little" is a quarter of the window, a plain "scroll" most of it.
+        let name = app.spokenName ?? "This app"
+        // "A little" is a quarter of the part, a plain "scroll" most of it.
         let share = CGFloat(max(1, amount)) * 0.24
         let down = op == .scrollDown ? share : op == .scrollUp ? -share : 0
         let right = op == .scrollRight ? share : op == .scrollLeft ? -share : 0
         func back() {
             UndoJournal.shared.record("scrolling", minor: true) {
-                let outcome = await PageScroller.scroll(app, frame: frame, down: -down * frame.height, right: -right * frame.width, places: places)
+                let outcome = await PageScroller.scroll(app, frame: frame, pane: part, down: -down * part.frame.height, right: -right * part.frame.width)
                 return outcome == .moved || outcome == .unknown
             }
         }
-        switch await PageScroller.scroll(app, frame: frame, down: down * frame.height, right: right * frame.width, places: places) {
+        switch await PageScroller.scroll(app, frame: frame, pane: part, down: down * part.frame.height, right: right * part.frame.width) {
         case .moved: back(); return done("\(op.title) in \(name).", verified: true)
         case .unknown: back(); return .unchecked("\(op.title) in \(name).")
         case .stopped: return failed("Stopped, because you took over.")
@@ -405,14 +488,16 @@ final class DesktopController {
         var fields: [ScreenElement] = []
         for attempt in 0..<(fresh ? 8 : 2) {
             if attempt > 0 { try? await Task.sleep(for: .milliseconds(300)) }
-            guard !Task.isCancelled, !activity.happened, app.isActive else { return failed("Stopped, because you took over.") }
+            guard !Task.isCancelled, !activity.happened, FrontApp.shared.hasKeys(app) else { return failed("Stopped, because you took over.") }
             let all = await ScreenReader.elements(pid: app.processIdentifier)
             fields = all.filter { ScreenReader.isField($0.role) }
             // Some apps show a button that opens the search field.
             if attempt > 0, place == "search", fields.allSatisfy({ !$0.label.lowercased().contains("search") }),
-               let button = all.first(where: { $0.role == "AXButton" && $0.label.lowercased().hasPrefix("search") && Self.sits($0.frame, corner, in: window) }) {
+               let button = all.first(where: { $0.role == "AXButton" && Self.searches($0.label.lowercased(), toolbar: false) && Self.sits($0.frame, corner, in: window) }) {
                 guard await JarvisCursor.shared.glide(to: CGPoint(x: button.frame.midX, y: button.frame.midY), activity: activity) else { break }
                 let before = AX.element(root, kAXFocusedUIElementAttribute)
+                guard !ScreenReader.identity(button.element).isRisky, AX.frame(button.element) == button.frame,
+                      FrontApp.shared.hasKeys(app), !activity.happened, !Task.isCancelled else { return failed(Self.moved) }
                 AXUIElementPerformAction(button.element, kAXPressAction as CFString)
                 for _ in 0..<30 {
                     if let focus = AX.element(root, kAXFocusedUIElementAttribute), ScreenReader.isField(focus), before.map({ !CFEqual($0, focus) }) ?? true { return nil }
@@ -429,15 +514,20 @@ final class DesktopController {
                 let element = AXUIElementCreateApplication(app.processIdentifier)
                 for wait in 0..<50 {
                     if let focus = AX.element(element, kAXFocusedUIElementAttribute), ScreenReader.isSame(focus, as: field.element) { ScreenReader.selectSearch(focus); return nil }
-                    guard !activity.happened, app.isActive else { return failed("Stopped, because you took over.") }
+                    guard !activity.happened, FrontApp.shared.hasKeys(app) else { return failed("Stopped, because you took over.") }
                     // Some fields only listen to a real click.
-                    if wait == 12 { _ = await PageScroller.click(app, at: CGPoint(x: field.frame.midX, y: field.frame.midY), in: window) }
+                    if wait == 12 {
+                        let point = CGPoint(x: field.frame.midX, y: field.frame.midY)
+                        guard let hit = await ScreenReader.hit(root, at: point), hit == field.element || AX.frame(hit).map({ field.frame.insetBy(dx: -4, dy: -4).contains($0) }) == true,
+                              !ScreenReader.protected(field.element), !Task.isCancelled, !activity.happened, FrontApp.shared.hasKeys(app) else { return failed(Self.moved) }
+                        _ = await PageScroller.click(app, at: point, in: window)
+                    }
                     try? await Task.sleep(for: .milliseconds(25))
                 }
                 return failed("The \(place) field didn’t accept the click.")
             }
         }
-        guard !activity.happened, app.isActive else { return failed("Stopped, because you took over.") }
+        guard !activity.happened, FrontApp.shared.hasKeys(app) else { return failed("Stopped, because you took over.") }
         // A new tab has no search box of its own.
         if browser, place == "search", corner.isEmpty { return await focusAddress(app) }
         return failed("I can’t find a \(place) field in \(app.localizedName ?? "this app").")
@@ -488,13 +578,13 @@ final class DesktopController {
             let names = open.compactMap(\.localizedName).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             return done(names.isEmpty ? "No other apps are open." : "\(names.count) open: \(names.joined(separator: ", ")).", verified: true)
         case .hideOthers:
-            guard let front = FrontApp.shared.target else { return failed("No app is in front.") }
+            guard let front = FrontApp.shared.window else { return failed("No app is in front.") }
             let hidden = open.filter { $0.processIdentifier != front.processIdentifier && !$0.isHidden }
             hidden.forEach { $0.hide() }
             UndoJournal.shared.record("hiding apps") { hidden.forEach { $0.unhide() }; return await UndoJournal.bringForward(front) }
             return done("Hid everything except \(front.localizedName ?? "the front app").")
         case .hide:
-            guard let app = command.target.isEmpty ? FrontApp.shared.target : FrontApp.running(named: command.target) else {
+            guard let app = command.target.isEmpty ? FrontApp.shared.window : FrontApp.running(named: command.target) else {
                 return failed("\(command.target) isn’t open.")
             }
             let name = app.localizedName ?? command.target
@@ -535,10 +625,10 @@ final class DesktopController {
     private func system(_ op: DesktopOp) async -> ControllerResult {
         do {
             switch op {
-            case .showDesktop: return try await run("/System/Applications/Mission Control.app/Contents/MacOS/Mission Control", ["1"], "Showing the desktop.")
+            case .showDesktop: return dock("com.apple.showdesktop.awake") ? done("Showing the desktop.") : failed("macOS didn’t show the desktop.")
             case .missionControl:
                 let count = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0 != .current }.count
-                return try await run("/System/Applications/Mission Control.app/Contents/MacOS/Mission Control", [], "\(count) app\(count == 1 ? " is" : "s are") open.")
+                return dock("com.apple.expose.awake") ? done("\(count) app\(count == 1 ? " is" : "s are") open.") : failed("macOS didn’t open Mission Control.")
             case .lock:
                 typealias Lock = @convention(c) () -> Int32
                 if let handle = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY),
@@ -578,14 +668,7 @@ final class DesktopController {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Focus-Settings.extension")!)
                 return failed("macOS doesn’t let apps switch Focus, so I opened its settings.")
             case .emptyTrash:
-                let count = Int(try await MacScript.run("tell application \"Finder\" to return count items of trash")) ?? 0
-                guard count > 0 else { return done("The Trash is already empty.", verified: true) }
-                guard await ActionConfirmation.shared.ask("Empty the Trash?", detail: "\(count) item\(count == 1 ? "" : "s") will be deleted for good.", action: "Empty Trash") else {
-                    return failed("Kept everything in the Trash.")
-                }
-                try await MacScript.run("with timeout of 60 seconds\ntell application \"Finder\" to empty trash without warns before emptying\nend timeout", timeout: 65)
-                UndoJournal.shared.cannotUndo("emptying the Trash")
-                return done("Emptied the Trash.", verified: true)
+                return try await emptyTrash { try await MacScript.run($0, timeout: 65) }
             case .restart, .shutdown, .logout:
                 guard await ActionConfirmation.shared.ask("\(op.title)?", detail: "Apps with unsaved work will ask you to save.", action: op == .restart ? "Restart" : op == .shutdown ? "Shut Down" : "Log Out") else {
                     return failed("Cancelled.")
@@ -601,6 +684,38 @@ final class DesktopController {
             default: return failed("Jarvis can’t do that yet.")
             }
         } catch { return failed(error.localizedDescription) }
+    }
+
+    /// macOS stops Mission Control's own program when another app starts it, so the Dock is asked.
+    private func dock(_ notice: String) -> Bool {
+        typealias Send = @convention(c) (CFString, Int32) -> Int32
+        guard let send = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CoreDockSendNotification") else { return false }
+        return unsafeBitCast(send, to: Send.self)(notice as CFString, 0) == 0
+    }
+
+    func emptyTrash(run: (String) async throws -> String) async throws -> ControllerResult {
+        // An item can be replaced while the question is open, even at the same path.
+        let snapshot = """
+        tell application "Finder"
+            set locations to URL of every item of trash
+            set createdDates to creation date of every item of trash
+            set changedDates to modification date of every item of trash
+        end tell
+        set AppleScript's text item delimiters to linefeed
+        return "Trash " & (count locations) & linefeed & (locations as text) & linefeed & (createdDates as text) & linefeed & (changedDates as text)
+        """
+        let before = try await run(snapshot)
+        let lines = before.split(separator: "\n")
+        guard let header = lines.first, header.hasPrefix("Trash "), let count = Int(header.dropFirst(6)),
+              (0...lines.count).contains(count), lines.count == 1 + 3 * count else { return failed("I couldn’t check the Trash.") }
+        guard count > 0 else { return done("The Trash is already empty.", verified: true) }
+        guard await ActionConfirmation.shared.ask("Empty the Trash?", detail: "\(count) item\(count == 1 ? "" : "s") will be deleted for good.", action: "Empty Trash") else {
+            return failed("Kept everything in the Trash.")
+        }
+        guard try await run(snapshot) == before, !Task.isCancelled else { return failed("The Trash changed, so I left it alone.") }
+        _ = try await run("with timeout of 60 seconds\ntell application \"Finder\" to empty trash without warns before emptying\nend timeout")
+        UndoJournal.shared.cannotUndo("emptying the Trash")
+        return done("Emptied the Trash.", verified: true)
     }
 
     private func run(_ path: String, _ arguments: [String], _ message: String) async throws -> ControllerResult {

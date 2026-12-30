@@ -177,7 +177,12 @@ pub fn search(raw: &str) -> Option<SearchRequest> {
     ) {
         return None;
     }
-    if !explicit && has(r"\b(google|youtube|web|internet)\b", &lower) {
+    // "Images and" was cut off before it said anything to look for.
+    if has(r"\b(?:and|or)$", &lower) {
+        return None;
+    }
+    // Shops, trains and places nearby are not files.
+    if !explicit && has(r"\b(google|youtube|web|internet|nearby|near me|around here|cheapest|reserve)\b", &lower) {
         return None;
     }
     if has(

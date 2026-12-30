@@ -166,6 +166,7 @@ actor IntentModelStorage {
         let versions = root.appendingPathComponent("versions")
         try FileManager.default.createDirectory(at: versions, withIntermediateDirectories: true)
         let destination = versions.appendingPathComponent(directory)
+        let previous = try? readReceipt()
         try FileManager.default.moveItem(at: staging, to: destination)
         let receipt = IntentModelReceipt(commit: release.commit, version: release.manifest.version, directory: directory,
                                          manifestSHA256: intentSHA256(release.manifestData), generation: UUID().uuidString)
@@ -176,6 +177,23 @@ actor IntentModelStorage {
             try? FileManager.default.removeItem(at: destination)
             throw error
         }
+        removeOldVersions(keeping: [receipt.directory, previous?.directory].compactMap { $0 })
         return receipt
+    }
+
+    /// Each version takes about 100 MB. The one before and the last one that
+    /// worked stay, so a bad update can fall back.
+    private func removeOldVersions(keeping recent: [String]) {
+        let files = FileManager.default
+        let good = (try? Data(contentsOf: root.appendingPathComponent("last-good.json"))).flatMap { try? JSONDecoder().decode(IntentModelReceipt.self, from: $0) }
+        let kept = Set(recent + [good?.directory].compactMap { $0 })
+        for folder in (try? files.contentsOfDirectory(at: root.appendingPathComponent("versions"), includingPropertiesForKeys: nil)) ?? []
+            where !kept.contains(folder.lastPathComponent) && folder.lastPathComponent.range(of: "^[0-9a-f]{40}-[0-9a-f]{32}$", options: .regularExpression) != nil {
+            try? files.removeItem(at: folder)
+        }
+        // Downloads that ended with the app.
+        for folder in (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] where folder.lastPathComponent.hasPrefix("download-") {
+            try? files.removeItem(at: folder)
+        }
     }
 }

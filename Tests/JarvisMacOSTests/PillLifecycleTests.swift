@@ -73,6 +73,23 @@ final class PillLifecycleTests: XCTestCase {
         XCTAssertTrue(controller.formattingInProgress)
     }
 
+    func testCancellingPolishCannotPairNewDictationWithOldResult() {
+        defaults.set("Old result.", forKey: "jarvis.dictation.lastPolished")
+        controller.lastPolished = "Old result."
+        controller.aiFormattingEnabled = true
+        controller.toggleDictation()
+        controller.toggleDictation()
+        let raw = "meet Tuesday no wait Wednesday"
+        controller.receiveDictationTranscript(raw, speechSeconds: 2)
+        XCTAssertTrue(controller.formattingInProgress)
+        controller.dismissTranscript()
+        XCTAssertEqual(controller.lastOriginal, raw)
+        XCTAssertTrue(controller.lastPolished.isEmpty)
+        let restored = DictationController(defaults: defaults, presentsUI: false)
+        XCTAssertEqual(restored.lastOriginal, raw)
+        XCTAssertTrue(restored.lastPolished.isEmpty)
+    }
+
     func testShortcutOnFinishedCardClosesWithoutStartingAnotherRecording() {
         controller.toggleDictation()
         controller.phase = .TranscriptReady

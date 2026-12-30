@@ -102,10 +102,10 @@ final class ControlTools {
                 entries[id] = item
                 let label = item.label.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(80)
                 if item.isEntry { entry += 1 }
-                return heading + "#\(id) \(item.role.dropFirst(item.role.hasPrefix("AX") ? 2 : 0).prefix(32)): \(label)"
+                return heading + "#\(id) \(item.isFile ? "File" : item.role.dropFirst(item.role.hasPrefix("AX") ? 2 : 0).prefix(32)): \(label)"
                     + (scale.map { let at = $0.units(CGPoint(x: item.frame.midX, y: item.frame.midY)); return " (\(Int(at.x)),\(Int(at.y)))" } ?? "")
                     + (focus.map { CFEqual($0.element, item.element) } == true ? focusHasText ? " (focused, has text)" : " (focused)" : "")
-                    + (item.isEntry ? " [entry \(entry)]" : "")
+                    + (item.isEntry ? " [entry \(entry)]" : item.place.isEmpty ? "" : " [\(item.place)]")
             }.joined(separator: "\n")
         }
 
@@ -193,7 +193,7 @@ final class ControlTools {
         let filled = focus.map { ScreenReader.isField($0.element) && !(AX.string($0.element, kAXValueAttribute) ?? "").isEmpty } ?? false
         shown = elements.count
         let list = screen.replace(pid: app.processIdentifier, elements: elements, scale: scale, focus: focus, focusHasText: filled)
-        return "Front app: \(app.localizedName ?? "unknown")\(scale.map { ", window \(Int($0.size.width)) by \(Int($0.size.height))" } ?? "")\n" + context(app, scale) + "\n" + list
+        return "Front app: \(app.spokenName ?? "unknown")\(scale.map { ", window \(Int($0.size.width)) by \(Int($0.size.height))" } ?? "")\n" + context(app, scale) + "\n" + list
     }
 
     /// False when the user went to another text box while the assistant was thinking.
@@ -415,11 +415,41 @@ final class ControlTools {
             guard found.count == 1, let item = found.first else { return missing(step.target, found.count) }
             ScreenMemory.shared.remember(item, in: app, request: ScreenMarks.shared.request)
             return await click(item, app, turn)
+        case .select, .open:
+            listedFocus = nil
+            let parts = step.target.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            guard (1...50).contains(parts.count) else { return Self.invalid }
+            let result: ControllerResult, numbers = parts.filter { $0.range(of: #"^#\d+$"#, options: .regularExpression) != nil }
+            // A number means the list of controls here, and a place in the folder everywhere else.
+            guard numbers.isEmpty || numbers.count == parts.count, !parts.contains(where: { $0.contains("@") && $0.hasPrefix("#") }) else { return .refused("Use only numbers or only names.") }
+            if !numbers.isEmpty {
+                let items = parts.compactMap { Int($0.dropFirst()).flatMap { screen[$0] } }
+                guard screen.pid == app.processIdentifier, items.count == parts.count else { return Self.stale }
+                let rows = items.compactMap { ListPicker.row($0.element) }
+                guard rows.count == items.count else { return .refused("That is not a row in a list. Use @click.") }
+                // The same row can hold another file after the folder changed.
+                guard zip(rows, items).allSatisfy({ row, item in
+                    AX.frame(item.element).map { $0.distance(to: item.frame) < 6 } == true
+                        && (!row.isFile || !item.isFile || Self.listed(row.name) == item.label)
+                }) else { return Self.stale }
+                result = step.verb == .open ? await ListPicker.open(rows, in: app) : await ListPicker.set(rows, .replace, in: app)
+            } else { result = step.verb == .open ? await ListPicker.open(parts, kind: "") : await ListPicker.select(parts, kind: "", .replace) }
+            // The names of files stay on this Mac unless the list already gave them.
+            let message = result.success ? step.verb == .open ? "Opened." : "Selected." : result.message.replacingOccurrences(of: "‘.*’", with: "that file", options: .regularExpression)
+            return ToolReply(message, success: result.success, isChecked: result.verification == .verified)
+        case .type where app.bundleIdentifier == "com.apple.calculator" && step.target.range(of: #"^[\d+\-*/x×÷.,()%= ]{1,80}$"#, options: .regularExpression) != nil:
+            let check = await EffectCheck(app)
+            for sign in step.target.replacingOccurrences(of: "x", with: "*").replacingOccurrences(of: "×", with: "*").replacingOccurrences(of: "÷", with: "/") where sign != " " {
+                guard ready(turn), FrontApp.shared.hasKeys(app) else { return Self.stopped }
+                guard KeySender.write(String(sign)) else { return .refused("Typing failed.") }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            return Self.clicked(await check.changed()).success ? ToolReply("Typed.") : .refused("Calculator did not take the keys.")
         case .type:
             guard step.target.utf8.count <= 4096, step.target.rangeOfCharacter(from: .controlCharacters) == nil else { return Self.invalid }
             // Focus often arrives a moment after the click or shortcut before it.
             guard let field = await settled(turn, { Self.focus(app).flatMap { ScreenReader.isField($0) ? $0 : nil } }),
-                  Self.safe(field), !DesktopController.passwordFieldFocused(app), app.isActive, ready(turn)
+                  Self.safe(field), !DesktopController.passwordFieldFocused(app), FrontApp.shared.hasKeys(app), ready(turn)
             else { return .refused("No text field is focused. Click one first.") }
             guard isListed(field) else { return Self.movedOn }
             // DictationInsertion snapshots the clipboard. Never fall back to paste.
@@ -430,6 +460,7 @@ final class ControlTools {
             guard let field = await settled(turn, { Self.focus(app) }), Self.safe(field) else { return .refused("Nothing is focused.") }
             guard isListed(field) else { return Self.movedOn }
             if combo == "cmd+v", !ScreenReader.isField(field) { return .refused("No text box is focused. Click one first.") }
+            let copied = NSPasteboard.general.changeCount
             if combo == "cmd+v", Self.isPrivate(.general) || !asksToPaste {
                 guard await turn.confirm(asksToPaste ? "Paste what looks like a password or key?" : "Paste your clipboard?", detail: "Into \(app.localizedName ?? "this app").", action: "Paste")
                 else { return .refused("Paste cancelled.") }
@@ -442,7 +473,8 @@ final class ControlTools {
                 else { return .refused("Key cancelled.") }
             }
             guard let focus = Self.focus(app), CFEqual(field, focus), Self.safe(focus),
-                  !DesktopController.passwordFieldFocused(app), app.isActive, ready(turn) else { return Self.stopped }
+                  !DesktopController.passwordFieldFocused(app), FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stopped }
+            if combo == "cmd+v", NSPasteboard.general.changeCount != copied { return .refused("The clipboard changed, so nothing was pasted.") }
             if !harmless { UndoJournal.shared.cannotUndo("pressing \(combo)") }
             if combo == "return" { UndoJournal.shared.submitted() }
             let tabs = combo == "cmd+t" ? await UndoJournal.tabs(app) : nil, caret = combo == "cmd+v" ? UndoJournal.caret(in: app) : nil
@@ -464,9 +496,7 @@ final class ControlTools {
                 if let units = AgentStep.point(end) {
                     guard screen.pid == app.processIdentifier, let scale = screen.scale, Self.window(app) == scale.frame, let point = scale.screen(units) else { return Self.stale }
                     points.append(point)
-                    var hit: AXUIElement?
-                    AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(app.processIdentifier), Float(point.x), Float(point.y), &hit)
-                    goal = hit.map(ScreenReader.name) ?? ""
+                    goal = await ScreenReader.hit(AXUIElementCreateApplication(app.processIdentifier), at: point).map(ScreenReader.name) ?? ""
                 } else {
                     let found = await find(end, app, turn, all: true)
                     guard found.count == 1, let item = found.first else { return missing(end, found.count) }
@@ -478,14 +508,14 @@ final class ControlTools {
             if goal.isEmpty || Dragger.risky(goal) {
                 guard await turn.confirm("Drop it here?", detail: "In \(app.localizedName ?? "this app"): \(goal.isEmpty ? "a place without a name" : String(goal.prefix(60)))", action: "Drop") else { return .refused("Drag cancelled.") }
             }
-            guard ready(turn), app.isActive else { return Self.stopped }
+            guard ready(turn), FrontApp.shared.hasKeys(app) else { return Self.stopped }
             let result = await Dragger.drag(app, from: points[0], to: points[1], activity: UserActivity())
             return ToolReply(result.message, success: result.success, isChecked: result.verification == .verified)
         case .scroll:
             let parts = step.target.lowercased().split(separator: " ")
             let directions: [Substring: DesktopOp] = ["up": .scrollUp, "down": .scrollDown, "left": .scrollLeft, "right": .scrollRight]
             guard let op = parts.first.flatMap({ directions[$0] }), let amount = parts.count > 1 ? Int(parts[1]) : 3,
-                  (1...10).contains(amount), ready(turn), app.isActive else { return Self.invalid }
+                  (1...10).contains(amount), ready(turn), FrontApp.shared.hasKeys(app) else { return Self.invalid }
             let result = await DesktopController.shared.perform(DesktopCommand(op: op, place: parts.contains("sidebar") ? "sidebar" : parts.count > 2 && parts[2] == "right" ? "right" : "", value: amount))
             return ToolReply(result.message, success: result.success)
         default: return Self.invalid
@@ -542,7 +572,7 @@ final class ControlTools {
         case .systemInfo, .volumeControl, .displayControl, .openSettings: break
         // Only steps that never need a confirmation of their own.
         case .app(let step) where step.op == "tabs.find": break
-        case .desktop(let step) where [.scrollStart, .scrollStop, .openLink].contains(step.op): break
+        case .desktop(let step) where [.scrollStart, .scrollStop, .openLink, .selectItems, .openItems, .spotlight, .moveCursor].contains(step.op): break
         case .desktop(let step) where ["tab.", "nav.", "view."].contains(where: step.op.rawValue.hasPrefix) && FrontApp.shared.target.map(DesktopController.isTerminal) == true:
             return .refused("Jarvis does not work in terminal apps.")
         case .desktop(let step) where ["window.", "tab.", "nav.", "media.", "chat.", "info.", "view."].contains(where: step.op.rawValue.hasPrefix) || step.op == .closePanel || [.screenshot, .screenshotWindow].contains(step.op) && asksForScreenshot: break
@@ -602,7 +632,7 @@ final class ControlTools {
         if typesKeys {
             var rest = Substring(text)
             while !rest.isEmpty {
-                guard ready(turn), app.isActive, let focus = Self.focus(app), CFEqual(field, focus), Self.safe(focus),
+                guard ready(turn), FrontApp.shared.hasKeys(app), let focus = Self.focus(app), CFEqual(field, focus), Self.safe(focus),
                       !DesktopController.passwordFieldFocused(app) else { return Self.stopped }
                 guard KeySender.write(String(rest.prefix(12))) else { return .refused("Typing failed.") }
                 rest = rest.dropFirst(12)
@@ -636,10 +666,10 @@ final class ControlTools {
                          kAXChildrenAttribute, kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue",
                          kAXPositionAttribute, kAXSizeAttribute]
             func plain(_ text: String) -> String { text.filter { !$0.unicodeScalars.allSatisfy(\.properties.isDefaultIgnorableCodePoint) } }
-            var queue = [(item: window, inHeading: false)], index = 0, found = [ScreenElement](), page: CGRect?
+            var queue = [(item: window, inHeading: false, section: "")], counts: [String: Int] = [:], index = 0, found = [ScreenElement](), page: CGRect?
             let deadline = ContinuousClock.now + .milliseconds(1800)
             while index < queue.count, index < 6000, found.count < limit, ContinuousClock.now < deadline {
-                let (item, inHeading) = queue[index]
+                let (item, inHeading, group) = queue[index]
                 index += 1
                 AXUIElementSetMessagingTimeout(item, 0.3)
                 var raw: CFArray?
@@ -649,11 +679,21 @@ final class ControlTools {
                       values[2] as? Bool != true, values[3] as? Bool != false else { continue }
                 let role = values[1] as? String == "AXSearchField" ? "AXSearchField" : named
                 let children = values[4] as? [AXUIElement] ?? []
-                if !ScreenReader.isField(role) { queue += children.map { ($0, role == "AXHeading") } }
+                if !ScreenReader.isField(role) {
+                    let section = values[1] as? String == "AXSectionList" ? values[5...6].compactMap { $0 as? String }.first { !$0.isEmpty } ?? "" : group
+                    queue += children.map { ($0, role == "AXHeading", section) }
+                 }
                 if role == "AXWebArea", page == nil { page = AX.point(values[8]).flatMap { at in AX.size(values[9]).map { CGRect(origin: at, size: $0) } } }
+                let file = role == "AXImage" ? AX.string(item, kAXFilenameAttribute).flatMap { $0.isEmpty ? nil : $0 } : nil
                 guard ScreenReader.interactive.contains(role), let origin = AX.point(values[8]), let size = AX.size(values[9]),
                       // Browsers squash what is scrolled away into a thin line at the edge.
                       size.width > 2, size.height > 2, bounds.insetBy(dx: 1, dy: 1).intersects(CGRect(origin: origin, size: size)) else { continue }
+                if let file {
+                    if !group.isEmpty { counts[group, default: 0] += 1 }
+                    found.append(ScreenElement(element: item, label: ControlTools.listed(file), role: role,
+                                               frame: CGRect(origin: origin, size: size), isFile: true, place: group.isEmpty ? "" : "\(counts[group]!) under \(group)"))
+                    continue
+                }
                 let labels = values[5...7].compactMap { ($0 as? String).map(plain) }.filter { !$0.isEmpty }
                 guard !labels.contains(where: { ControlTools.sensitive($0) || ControlTools.showsSecret($0) }), let label = labels.first ?? (role == "AXSearchField" ? "Search" : ScreenReader.isField(role) ? unnamed : nil) ?? (nameless || role == "AXRow" ? inner(children) : nil), nameless || !label.isEmpty, label.count <= 160,
                       !label.contains("://") else { continue }
@@ -663,6 +703,13 @@ final class ControlTools {
             if let page { found.removeAll { $0.isEntry && isCovered($0, app, page) } }
             return found + menuBar()
         }.value
+    }
+
+    /// A file's name as the assistant sees it. One that looks like a code or key is only counted.
+    nonisolated static func listed(_ file: String) -> String {
+        guard sensitive(file) || showsSecret(file) else { return String(file.prefix(160)) }
+        let ending = (file as NSString).pathExtension
+        return ending.range(of: "^[A-Za-z0-9]{1,5}$", options: .regularExpression) == nil ? "a file with a private name" : "a \(ending) file with a private name"
     }
 
     /// An icon without a name can still get a number. Clicking it asks first.
@@ -697,7 +744,7 @@ final class ControlTools {
     private func enter(_ field: AXUIElement, _ app: NSRunningApplication, _ turn: Turn) async -> ToolReply {
         AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         for wait in 0..<50 {
-            guard ready(turn), app.isActive else { return Self.stopped }
+            guard ready(turn), FrontApp.shared.hasKeys(app) else { return Self.stopped }
             if let focus = Self.focus(app), ScreenReader.isSame(focus, as: field) { ScreenReader.selectSearch(focus); return ToolReply("Clicked.") }
             // Some fields only listen to a real click.
             if wait == 12, let box = AX.frame(field), let window = Self.window(app) { _ = await PageScroller.click(app, at: CGPoint(x: box.midX, y: box.midY), in: window) }
@@ -712,11 +759,10 @@ final class ControlTools {
             return .refused("That place is outside the window, or the window moved. Use @look.")
         }
         let pid = app.processIdentifier
-        func under() -> (target: AXUIElement?, label: String, risky: Bool, known: Bool) {
+        func under() async -> (target: AXUIElement?, label: String, risky: Bool, known: Bool) {
             let root = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(root, 0.5)
-            var hit: AXUIElement?
-            guard AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit) == .success, let hit else { return (nil, "", false, false) }
+            guard let hit = await ScreenReader.hit(root, at: point) else { return (nil, "", false, false) }
             // Something as large as the page is only the background.
             guard let target = ScreenReader.pressable(hit), let box = AX.frame(target), box.width * box.height < scale.frame.width * scale.frame.height * 0.4 else {
                 // The name of a whole page or drawing area says nothing about this spot.
@@ -726,10 +772,10 @@ final class ControlTools {
             let identity = ScreenReader.identity(target)
             return (target, identity.name.isEmpty ? ScreenReader.name(hit) : identity.name, identity.isRisky, true)
         }
-        let first = under(), cursor = JarvisCursor.shared
+        let first = await under(), cursor = JarvisCursor.shared
         var asked = false
         if let target = first.target, !Self.safe(target) { return Self.invalid }
-        guard await cursor.glide(to: point, activity: UserActivity()), app.isActive, ready(turn) else { return Self.stopped }
+        guard await cursor.glide(to: point, activity: UserActivity()), FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stopped }
         defer { cursor.fade() }
         // The assistant's word for it is not enough when the app gives no name.
         if first.label.isEmpty || !first.known || first.risky || coreIsRiskyControl(label: first.label) || coreIsRiskyControl(label: name) {
@@ -738,13 +784,13 @@ final class ControlTools {
             else { return .refused("Click cancelled.") }
             asked = true
         }
-        let now = under()
+        let now = await under()
         guard now.label == first.label, now.risky == first.risky, now.known == first.known,
               now.target.map({ target in first.target.map { CFEqual($0, target) } ?? false }) ?? (first.target == nil),
-              now.target.map(Self.safe) ?? true, Self.window(app) == scale.frame, !DesktopController.passwordFieldFocused(app), app.isActive, ready(turn) else { return Self.stale }
+              now.target.map(Self.safe) ?? true, Self.window(app) == scale.frame, !DesktopController.passwordFieldFocused(app), FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stale }
         cursor.press()
         let check = await EffectCheck(app, now.target)
-        guard app.isActive, ready(turn) else { return Self.stopped }
+        guard FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stopped }
         if let target = now.target {
             if ScreenReader.isField(target) { return await enter(target, app, turn) }
             let state = UndoJournal.switchState(target)
@@ -765,7 +811,7 @@ final class ControlTools {
         let cursor = JarvisCursor.shared
         var asked = false
         guard await cursor.glide(to: CGPoint(x: item.frame.midX, y: item.frame.midY), activity: UserActivity()),
-              app.isActive, ready(turn) else { return Self.stopped }
+              FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stopped }
         defer { cursor.fade() }
         // The same rule as a spoken click: anything that sends, pays, deletes or can't be identified asks first.
         if !field, item.label.isEmpty || coreIsRiskyControl(label: item.label) || ScreenReader.identity(item.element).isRisky {
@@ -777,11 +823,11 @@ final class ControlTools {
         let current = await Self.controls(app.processIdentifier, limit: 400)
         guard current.contains(where: { CFEqual($0.element, item.element) && $0.frame == item.frame && $0.role == item.role && $0.label == item.label }),
               Self.safe(item.element), !DesktopController.passwordFieldFocused(app),
-              app.isActive, ready(turn) else { return Self.stale }
+              FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stale }
         cursor.press()
         if field { return await enter(item.element, app, turn) }
         let check = await EffectCheck(app, item.element)
-        guard app.isActive, ready(turn) else { return Self.stopped }
+        guard FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stopped }
         let state = UndoJournal.switchState(item.element)
         let row = ScreenReader.pressable(item.element) == nil ? ScreenReader.row(item.element) : nil
         let status = row.map { AXUIElementSetAttributeValue($0, kAXSelectedAttribute as CFString, kCFBooleanTrue) } ?? AXUIElementPerformAction(item.element, kAXPressAction as CFString)

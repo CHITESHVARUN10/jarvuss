@@ -25,15 +25,38 @@ final class FrontApp {
         last = app
     }
 
-    var target: NSRunningApplication? {
+    var target: NSRunningApplication? { overlay ?? window }
+
+    /// The app in front, without a panel that floats above it.
+    var window: NSRunningApplication? {
         remember(NSWorkspace.shared.frontmostApplication)
         return last?.isTerminated == false ? last : nil
     }
 
+    /// Spotlight and launchers take the keyboard but never become the app in front.
+    /// Spotlight belongs to Siri since macOS 27.
+    private static let panels = ["com.apple.campo", "com.apple.Spotlight", "com.raycast.macos", "com.runningwithcrayons.Alfred"]
+
+    var overlay: NSRunningApplication? {
+        let apps = Self.panels.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
+        guard !apps.isEmpty else { return nil }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        // Their menu bar icon is a small window of its own.
+        let open = list.first { window in
+            let box = (window[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .zero
+            return box.width > 300 && box.height > 40 && window[kCGWindowLayer as String] as? Int ?? 0 > 0
+                && apps.contains { $0.processIdentifier == window[kCGWindowOwnerPID as String] as? pid_t }
+        }
+        return open.flatMap { found in apps.first { $0.processIdentifier == found[kCGWindowOwnerPID as String] as? pid_t } }
+    }
+
+    /// Whether keys go to this app now.
+    func hasKeys(_ app: NSRunningApplication) -> Bool { overlay.map { $0 == app } ?? app.isActive }
+
     /// Keyboard shortcuts only reach the active app.
     func activateTarget() async -> NSRunningApplication? {
         guard let app = target else { return nil }
-        if app.isActive { return app }
+        if hasKeys(app) { return app }
         app.activate()
         for _ in 0..<30 {
             if app.isActive { return app }
@@ -49,6 +72,11 @@ final class FrontApp {
                 && AppController.matchesApp(wanted, name: $0.localizedName, bundleURL: $0.bundleURL, identifier: $0.bundleIdentifier)
         }
     }
+}
+
+extension NSRunningApplication {
+    /// The name people use. Spotlight belongs to Siri since macOS 27.
+    var spokenName: String? { bundleIdentifier == "com.apple.campo" ? "Spotlight" : localizedName }
 }
 
 /// Sends keys as the user's keyboard would. The mouse is never touched.

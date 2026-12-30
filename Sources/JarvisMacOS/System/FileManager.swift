@@ -62,6 +62,7 @@ final class JarvisFileManager {
         guard let targetURL = resolveFolderName(name) else {
             return ("Folder not found: \(name)", false)
         }
+        guard !FileSearchController.runsCode(targetURL) else { return ("\(targetURL.lastPathComponent) is an app, not a folder.", false) }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")

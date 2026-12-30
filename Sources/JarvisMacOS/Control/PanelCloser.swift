@@ -21,13 +21,18 @@ enum PanelCloser {
     static func close(_ name: String) async -> ControllerResult {
         guard AXIsProcessTrusted() else { return .needsAccessibility }
         guard let app = await FrontApp.shared.activateTarget() else { return ControllerResult(message: "Open an app first.", success: false) }
+        guard !DesktopController.isTerminal(app) else { return ControllerResult(message: "Jarvis does not control terminals.", success: false) }
         let title = app.localizedName ?? "this app", shown = name.isEmpty ? "that" : "the \(name)"
         AX.wake(app.processIdentifier)
         let activity = UserActivity()
         let before = await read(app)
         let wanted = keywords(name)
         // "Close the settings page" with System Settings in front means the app's own window.
-        if app.bundleIdentifier == "com.apple.systempreferences", !wanted.isEmpty, before.dialogs == 0, wanted.isSubset(of: keywords(title)), app.isActive, !activity.happened {
+        if app.bundleIdentifier == "com.apple.systempreferences", !wanted.isEmpty, before.dialogs == 0, wanted.isSubset(of: keywords(title)), FrontApp.shared.hasKeys(app), !activity.happened {
+            return await WindowController.perform(.closeWindow, app: title)
+        }
+        // "Close it" with only a picture or document in front means its window.
+        if wanted.isEmpty, before.dialogs + before.menus == 0, ["com.apple.Preview", "com.apple.QuickTimePlayerX", "com.apple.finder", "com.apple.systempreferences"].contains(app.bundleIdentifier ?? ""), FrontApp.shared.hasKeys(app), !activity.happened {
             return await WindowController.perform(.closeWindow, app: title)
         }
         // A button called Settings does not mean that the settings are open.
@@ -38,16 +43,19 @@ enum PanelCloser {
         guard isThere || wantsMenu && before.menus > 0 else { return missing }
         for attempt in 0..<3 {
             let now = attempt == 0 ? before : await read(app)
-            guard !activity.happened, !Task.isCancelled, app.isActive, !DesktopController.passwordFieldFocused(app) else { return ControllerResult(message: "Stopped, because you took over.", success: false) }
+            guard !activity.happened, !Task.isCancelled, FrontApp.shared.hasKeys(app), !DesktopController.passwordFieldFocused(app) else { return ControllerResult(message: "Stopped, because you took over.", success: false) }
             // The dialog that was named, or the one on top. Another dialog may ask about unsaved work.
             let dialog = wanted.isEmpty ? now.inside.indices.last : now.inside.lastIndex { words in wanted.allSatisfy { word in words.contains { same($0, word) } } }
             // An open menu lies on top and takes the first Escape.
             if now.menus == 0, let index = choose(now.choices(dialog), for: wanted, in: now.bounds, hasDialog: now.dialogs > 0) {
                 let (element, button, _) = now.buttons[index]
-                guard !ScreenReader.identity(element).isRisky else { return ControllerResult(message: "‘\(button.label)’ may do more than close it, so please click it yourself.", success: false) }
+                let identity = ScreenReader.identity(element)
+                guard !identity.isRisky else { return ControllerResult(message: "‘\(button.label)’ may do more than close it, so please click it yourself.", success: false) }
                 guard await JarvisCursor.shared.glide(to: CGPoint(x: button.frame.midX, y: button.frame.midY), activity: activity) else { return ControllerResult(message: "Stopped, because you took over.", success: false) }
+                defer { JarvisCursor.shared.fade() }
+                guard ScreenReader.identity(element) == identity, AX.frame(element) == button.frame,
+                      FrontApp.shared.hasKeys(app), !activity.happened, !Task.isCancelled else { return missing }
                 JarvisCursor.shared.press()
-                JarvisCursor.shared.fade()
                 AXUIElementPerformAction(element, kAXPressAction as CFString)
             } else {
                 // Escape can also stop something that runs in the app, so without a dialog or menu it is pressed once.
@@ -214,7 +222,7 @@ enum BrowserTabs {
                 if let open = await UndoJournal.tabs(app).selected { ready = CFEqual(open, tab) }
             }
             // Only the tab that was asked for may close.
-            guard ready, app.isActive, title(tab) == titles[index], !activity.happened, await KeySender.press("cmd+w") else { return failed("I couldn’t switch to ‘\(titles[index].prefix(60))’, so I didn’t close it.") }
+            guard ready, FrontApp.shared.hasKeys(app), title(tab) == titles[index], !activity.happened, await KeySender.press("cmd+w") else { return failed("I couldn’t switch to ‘\(titles[index].prefix(60))’, so I didn’t close it.") }
             var gone = false
             for _ in 0..<15 where !gone {
                 try? await Task.sleep(for: .milliseconds(60))

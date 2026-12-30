@@ -910,17 +910,14 @@ fn dedupe_merge(prev_tail: Option<&str>, next: &str) -> String {
     // Check word-boundary: normalized tail words must equal the first N normalized next words.
     let tail_norm_filtered: Vec<&str> =
         tail_norm.iter().map(|s| s.as_str()).filter(|s| !s.is_empty()).collect();
-    let next_norm_filtered: Vec<&str> =
-        next_norm.iter().map(|s| s.as_str()).filter(|s| !s.is_empty()).collect();
-    if !tail_norm_filtered.is_empty()
-        && tail_norm_filtered.len() <= next_norm_filtered.len()
-        && next_norm_filtered[..tail_norm_filtered.len()] == tail_norm_filtered[..]
-    {
-        let skip = tail_words.len();
-        if skip >= next_words.len() {
-            return String::new();
+    // Standalone punctuation may occur on only one side of the overlap.
+    let mut head = next_norm.iter().enumerate().filter(|(_, word)| !word.is_empty());
+    for (matched, word) in tail_norm_filtered.iter().enumerate() {
+        let Some((index, next_word)) = head.next() else { break; };
+        if next_word.as_str() != *word { break; }
+        if matched + 1 == tail_norm_filtered.len() {
+            return next_words[index + 1..].join(" ");
         }
-        return next_words[skip..].join(" ");
     }
 
     let head_limit = next_words.len().min(12);
@@ -960,9 +957,10 @@ fn dedupe_merge(prev_tail: Option<&str>, next: &str) -> String {
             if take == 1 && start > 1 {
                 continue;
             }
-            // For all, cap offset to 3 filler words
-            if start > 3 {
-                continue;
+            // Never discard a new verb or negation before a repeated word.
+            if start > 3 || start > 0 && !matches!(next_norm[start - 1].as_str(),
+                "" | "um" | "uh" | "er" | "erm" | "ah" | "so" | "ok" | "okay") {
+                break;
             }
             let window_norm = &next_norm[start..start + take];
             let matches = window_norm.iter().zip(suffix_norm.iter()).all(|(a, b)| {
@@ -1042,6 +1040,18 @@ mod tests {
         let tail = "timeline and key";
         let next = "timeline and key milestones we need to hit";
         assert_eq!(dedupe_merge(Some(tail), next), "milestones we need to hit");
+    }
+
+    #[test]
+    fn overlap_counts_words_in_the_new_chunk_when_punctuation_changes() {
+        assert_eq!(dedupe_merge(Some("open — settings"), "Open settings now"), "now");
+        assert_eq!(dedupe_merge(Some("open settings"), "Open — settings now"), "now");
+    }
+
+    #[test]
+    fn overlap_does_not_treat_a_new_verb_or_negation_as_filler() {
+        assert_eq!(dedupe_merge(Some("open Spotify"), "close Spotify"), "close Spotify");
+        assert_eq!(dedupe_merge(Some("send the message"), "do not send the message"), "do not send the message");
     }
 
     #[test]

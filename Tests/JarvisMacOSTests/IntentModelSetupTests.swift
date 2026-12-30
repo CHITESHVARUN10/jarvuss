@@ -75,6 +75,26 @@ final class IntentModelSetupTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(IntentModelReceipt.self, from: Data(contentsOf: root.appendingPathComponent("current.json"))), receipt)
     }
 
+    func testUpdatesRemoveVersionsThatNothingNeeds() async throws {
+        let fixture = try Fixture(), storage = IntentModelStorage(root: root), versions = root.appendingPathComponent("versions")
+        func install() async throws -> IntentModelReceipt {
+            let stage = try await storage.createStaging()
+            try fixture.write(to: stage)
+            return try await storage.activate(fixture.release, staging: stage)
+        }
+        let good = try await install()
+        try JSONEncoder().encode(good).write(to: root.appendingPathComponent("last-good.json"))
+        let unused = try await install()
+        try FileManager.default.createDirectory(at: versions.appendingPathComponent("my notes"), withIntermediateDirectories: false)
+        _ = try await storage.createStaging()
+        let previous = try await install(), current = try await install()
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: versions.path)), [good.directory, previous.directory, current.directory, "my notes"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: versions.appendingPathComponent(unused.directory).path))
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: root.path).contains { $0.hasPrefix("download-") })
+        let local = await storage.inspect()
+        XCTAssertEqual(local.receipt, current)
+    }
+
     func testActivationAcceptsEquivalentDirectoryURLsWithOrWithoutTrailingSlash() async throws {
         let fixture = try Fixture()
         let storage = IntentModelStorage(root: URL(fileURLWithPath: root.path, isDirectory: false))

@@ -70,6 +70,7 @@ final class UndoAndScreenTests: XCTestCase {
         XCTAssertEqual(change("Gmail", "designs", "designs", 7), "0:Gmail")
         XCTAssertEqual(change("Dear Sam", "Dear hello Sam", "hello ", 11), "5:")
         XCTAssertEqual(change("one two three", "one 2 three", "2", 5), "4:two")
+        XCTAssertNil(change("unchanged", "unchanged", "changed", 9))
         XCTAssertNil(change("one", "something else", "2", 5))
         XCTAssertNil(change("short", "a much longer text x", "x", 20))
     }
@@ -137,7 +138,8 @@ final class UndoAndScreenTests: XCTestCase {
         defer { unregisterDictationHotkey() }
         for (id, expected) in [(UInt32(1), true), (2, false)] {
             let answer = Task { await ActionConfirmation.shared.ask("Test question?", action: "Allow") }
-            try await Task.sleep(for: .milliseconds(700))
+            // The first question also loads its page.
+            try await Task.sleep(for: .milliseconds(1500))
             var event: EventRef?, key = EventHotKeyID(signature: ActionConfirmation.signature, id: id)
             CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, 0, &event)
             SetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &key)
@@ -184,6 +186,14 @@ final class UndoAndScreenTests: XCTestCase {
         XCTAssertFalse(PanelCloser.changed(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"], ["a", "b", "c", "d", "e", "f", "g", "h", "i"]))
     }
 
+    func testUndoNeverMistakesADifferentWindowsTabsForANewTab() {
+        let first = AXUIElementCreateApplication(1), second = AXUIElementCreateApplication(2), third = AXUIElementCreateApplication(3)
+        let old = UndoJournal.Tabs(all: [first], selected: first)
+        XCTAssertEqual(UndoJournal.Tabs(all: [first, second], selected: second).added(to: old), second)
+        XCTAssertNil(UndoJournal.Tabs(all: [first, second], selected: first).added(to: old))
+        XCTAssertNil(UndoJournal.Tabs(all: [second, third], selected: third).added(to: old))
+    }
+
     func testTabsAreMatchedByName() {
         let titles = ["YouTube Studio", "YouTube", "https – Network error", "New tab", "Inbox - Gmail", "New tab"]
         XCTAssertEqual(BrowserTabs.match(["new tab", "HTTPS", "gmail tab"], in: titles), [3, 2, 4])
@@ -202,6 +212,8 @@ final class UndoAndScreenTests: XCTestCase {
         marks.begin("something else")
         XCTAssertFalse(marks.isPointing)
         XCTAssertEqual(marks.drawings.count, NSScreen.screens.isEmpty ? 0 : 1)
+        XCTAssertFalse(marks.clear(named: "pointers"))
+        XCTAssertEqual(marks.drawings, NSScreen.screens.isEmpty ? [] : ["draw a cat"])
         marks.clear()
         XCTAssertTrue(marks.isEmpty)
     }

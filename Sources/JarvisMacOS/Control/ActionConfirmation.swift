@@ -17,7 +17,7 @@ final class ActionConfirmation {
     /// Tab and Escape belong to the question while it is open; the app in front never sees them.
     private var hotKeys: [EventHotKeyRef] = []
     private var handler: EventHandlerRef?
-    private var asked = ContinuousClock.now
+    private var shown: ContinuousClock.Instant?
     /// For the log.
     private var answeredBy = ""
     static let signature = OSType(0x4A565359)
@@ -33,6 +33,11 @@ final class ActionConfirmation {
         let id = UUID()
         current = id
         show(["id": id.uuidString, "title": title, "text": detail, "action": action, "duration": Self.seconds * 1000])
+        // The page says when it is drawn, but may stay silent while the display is busy.
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            if let self, current == id, isWaiting, shown == nil, panel?.isVisible == true { shown = .now }
+        }
         let approved = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 pending = continuation
@@ -52,14 +57,14 @@ final class ActionConfirmation {
     /// Takes a spoken or typed answer. `named` is false for open-microphone
     /// speech without "Jarvis", where only a refusal counts.
     func answer(_ raw: String, named: Bool = true) -> Bool {
-        guard isWaiting, let reply = Self.reply(raw), named || !reply else { return false }
+        guard isWaiting, let reply = Self.reply(raw), !reply || (named && shown != nil) else { return false }
         answeredBy = "voice"
         finish(reply)
         return true
     }
 
     static func reply(_ raw: String) -> Bool? {
-        let words = raw.lowercased().split { !$0.isLetter && $0 != "'" && $0 != "’" }.map(String.init)
+        let words = raw.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" && $0 != "’" }.map(String.init)
             .filter { !["hey", "jarvis", "ok", "okay", "please"].contains($0) }.joined(separator: " ")
         if ["yes", "yeah", "yep", "confirm", "do it", "yes do it", "go ahead", "yes go ahead", "approve", "yes confirm"].contains(words) { return true }
         if ["no", "nope", "cancel", "stop", "don't", "don’t", "do not", "no don't", "no cancel", "cancel that", "never mind", "nevermind"].contains(words) { return false }
@@ -68,6 +73,7 @@ final class ActionConfirmation {
 
     private func finish(_ approved: Bool, for id: UUID? = nil) {
         guard id == nil || id == current else { return }
+        shown = nil
         timeout?.cancel(); timeout = nil
         hotKeys.forEach { UnregisterEventHotKey($0) }
         hotKeys = []
@@ -100,7 +106,11 @@ final class ActionConfirmation {
             }
             surface.onAction = { [weak self] action in
                 let parts = action.split(separator: ":").map(String.init)
-                if parts.count == 2, let id = UUID(uuidString: parts[1]) { self?.answeredBy = "mouse"; self?.finish(parts[0] == "approve", for: id) }
+                guard let self, parts.count == 2, UUID(uuidString: parts[1]) == current, isWaiting else { return nil }
+                if parts[0] == "shown" { shown = .now; return nil }
+                guard parts[0] == "close" || (parts[0] == "approve" && shown != nil) else { return nil }
+                answeredBy = "mouse"
+                finish(parts[0] == "approve")
                 return nil
             }
             self.surface = surface
@@ -114,7 +124,6 @@ final class ActionConfirmation {
     }
 
     private func listenForKeys() {
-        asked = .now
         var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         // The dispatcher asks the newest handler first, ahead of the dictation shortcuts.
         InstallEventHandler(GetEventDispatcherTarget(), { _, event, _ in
@@ -134,7 +143,8 @@ final class ActionConfirmation {
 
     /// A Tab typed just as the question appears was meant for something else.
     func keyPressed(accepts: Bool) {
-        guard isWaiting, !accepts || ContinuousClock.now - asked > .milliseconds(500) else { return }
+        guard isWaiting else { return }
+        if accepts { guard let shown, ContinuousClock.now - shown > .milliseconds(500) else { return } }
         answeredBy = accepts ? "Tab" : "Escape"
         finish(accepts)
     }

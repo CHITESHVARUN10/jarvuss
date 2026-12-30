@@ -24,7 +24,7 @@ final class IntentRouterLog {
         guard enabled else { return }
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         if !FileManager.default.fileExists(atPath: self.logURL.path) {
-            FileManager.default.createFile(atPath: self.logURL.path, contents: nil)
+            FileManager.default.createFile(atPath: self.logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
         }
     }
 

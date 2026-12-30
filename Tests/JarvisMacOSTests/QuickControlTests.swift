@@ -61,6 +61,14 @@ final class QuickControlTests: XCTestCase {
         XCTAssertTrue(Dragger.risky("Trash") && Dragger.risky("Send") && !Dragger.risky("Done"))
     }
 
+    func testDropMustStillHitTheSameControl() {
+        let first = AXUIElementCreateApplication(1), second = AXUIElementCreateApplication(2)
+        let hit = Dragger.Hit(element: first, name: "Folder")
+        XCTAssertEqual(hit, Dragger.Hit(element: first, name: "Folder"))
+        XCTAssertNotEqual(hit, Dragger.Hit(element: first, name: "Trash"))
+        XCTAssertNotEqual(hit, Dragger.Hit(element: second, name: "Folder"))
+    }
+
     func testAssistantDragSteps() {
         XCTAssertEqual(AgentStep("@drag #12 | #15")?.note, "#15")
         XCTAssertEqual(AgentStep("@drag 300,200 | 640,200").flatMap { AgentStep.point($0.note) }, CGPoint(x: 640, y: 200))
@@ -222,5 +230,50 @@ final class QuickControlTests: XCTestCase {
         let after = try await run(DesktopCommand(op: .openLink, target: "something else"))
         XCTAssertTrue(after.success, after.message)
         XCTAssertEqual(NSEvent.mouseLocation, pointer, "The user’s pointer stays put")
+    }
+
+    /// Times real actions, from the command to the checked result. Writes milliseconds as JSON.
+    func testActionTimes() async throws {
+        guard let output = ProcessInfo.processInfo.environment["JARVIS_BENCH_ACTIONS"] else { throw XCTSkip("Takes over the screen") }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        let page = dir.appendingPathComponent("page.html")
+        try """
+        <title>Bench</title><style>body{font:18px sans-serif;margin:30px;height:9000px}nav{position:fixed;top:20px;background:#fff}</style>
+        <nav><button onclick="document.title='Bench '+(++n)">Continue</button> <button>Later</button> <a href="#a" onclick="document.title='Bench '+(++n)">the guide</a> <input placeholder="Message"></nav><script>n=0</script>
+        """.write(to: page, atomically: true, encoding: .utf8)
+        let chrome = Process()
+        chrome.executableURL = URL(fileURLWithPath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        chrome.arguments = ["--user-data-dir=\(dir.path)/profile", "--no-first-run", "--no-default-browser-check", "--window-size=900,650", "--window-position=300,150", page.absoluteString]
+        chrome.standardError = FileHandle.nullDevice
+        try chrome.run()
+        let control = LiveControl.shared.isEnabled
+        _ = LiveControl.shared.setEnabled(true)
+        defer { ScreenMarks.shared.clear(); _ = LiveControl.shared.setEnabled(control); chrome.terminate(); chrome.waitUntilExit(); try? FileManager.default.removeItem(at: dir) }
+        try await Task.sleep(for: .seconds(3))
+        let app = try XCTUnwrap(NSRunningApplication(processIdentifier: chrome.processIdentifier))
+        app.activate()
+        try await Task.sleep(for: .seconds(1))
+        AX.wake(app.processIdentifier)
+        try await Task.sleep(for: .seconds(2))
+        let actions: [(String, DesktopCommand)] = [
+            ("Click a button by name", .init(op: .click, target: "Continue")), ("Open a link", .init(op: .openLink, target: "the guide")),
+            ("Number every control", .init(op: .markControls)), ("Click a number", .init(op: .openEntry, value: 1)), ("Point at a button", .init(op: .point, target: "Later")),
+            ("Scroll down", .init(op: .scrollDown)), ("Scroll up", .init(op: .scrollUp)), ("Move a window to the left half", .init(op: .left)),
+            ("Drag a window to the right", .init(op: .dragWindow, place: "right"))]
+        var times: [String: [Int]] = [:], checked: [String: Int] = [:]
+        for _ in 0..<6 {
+            for (name, planned) in actions {
+                // Number 1 may be a browser button that asks before it is clicked.
+                let command = planned.op == .openEntry ? DesktopCommand(op: .openEntry, value: (ScreenMarks.shared.numbers.firstIndex { $0.label == "Continue" } ?? 0) + 1) : planned
+                guard NSWorkspace.shared.frontmostApplication == app else { throw XCTSkip("Another app came to the front") }
+                let start = ContinuousClock.now, result = await DesktopController.shared.perform(command)
+                let took = Int((ContinuousClock.now - start) / .milliseconds(1))
+                if result.success { times[name, default: []].append(took) } else { print("BENCH failed \(name): \(result.message)") }
+                if result.verification == .verified { checked[name, default: 0] += 1 }
+                try await Task.sleep(for: .milliseconds(250))
+            }
+        }
+        try JSONSerialization.data(withJSONObject: ["ms": times, "checked": checked, "rounds": 6], options: [.prettyPrinted, .sortedKeys]).write(to: URL(fileURLWithPath: output))
     }
 }

@@ -85,6 +85,7 @@ Spotify for music controls.
   numbers” to number every button, then “click 2”.
 - Open the link inside a message: “open that link in Brave”.
 - Drag windows and items: “drag this window to the left”.
+- Pick files to upload: “select the logo file”, then “click Open”.
 - Take screenshots straight to the clipboard, or say “save a screenshot” for a file.
 - See everything that is open: “show me all the running apps” opens Mission Control.
 - Ask to be told: “tell me when the download is done”.
@@ -111,6 +112,10 @@ In live listening, start with “Jarvis”. In assistant mode, just talk.
 | “Open that link in Chrome” | Opens the link from the message in front |
 | “Go to Downloads” | Opens the folder |
 | “Drag this window to the top right” | Holds the title bar and moves the window |
+| “Open the only file under Movies” | Opens the file Finder shows under that heading |
+| “Move the cursor to the top right”, “a little down”, “click” | Moves Jarvis’s own cursor and clicks there |
+| “Select the first three images” | Selects them in a file picker or Finder |
+| “Scroll down on the right side” | Scrolls that part of the window, not the sidebar |
 | “Take a screenshot” | Copies it, ready to paste |
 | “Show me all the running apps” | Opens Mission Control |
 | “Tell me when this build is done” | Watches the window and tells you |
@@ -174,6 +179,7 @@ For a UI refresh using existing native speech components:
 - [Projects and workspace commands](docs/workspace-commands.md)
 - [Routines](docs/routines.md)
 - [Architecture](docs/architecture.md)
+- [Benchmarks](docs/benchmarks-20261230.md)
 - [Speech diagnostics](docs/speech-diagnostics.md)
 - [UI implementation](docs/obsidian-ui-20261109.md)
 

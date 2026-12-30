@@ -15,6 +15,8 @@ struct DayBucket: Codable, Sendable {
     static func dayString(_ date: Date = Date()) -> String {
         let fmt = DateFormatter()
         fmt.calendar = Calendar(identifier: .iso8601)
+        // Other languages may write their own digits.
+        fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.dateFormat = "yyyy-MM-dd"
         return fmt.string(from: date)
     }

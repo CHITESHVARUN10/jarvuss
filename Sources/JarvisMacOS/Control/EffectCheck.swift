@@ -41,6 +41,17 @@ struct EffectCheck {
             // Only the length: what is in the field is nobody's business.
             marks.append(focus.flatMap { AX.value($0, kAXNumberOfCharactersAttribute) }.map { "\($0)" } ?? "")
             marks.append(focus.flatMap { AX.value($0, kAXSelectedTextRangeAttribute) }.map { "\($0)" } ?? "")
+            // A small app, such as Calculator, answers only with the words it shows.
+            if let window {
+                var queue = [window], next = 0, texts: [String] = []
+                while next < queue.count, queue.count <= 150 {
+                    let item = queue[next]
+                    next += 1
+                    if AX.string(item, kAXRoleAttribute) == kAXStaticTextRole { texts.append(AX.string(item, kAXValueAttribute) ?? "") }
+                    queue += AX.value(item, kAXChildrenAttribute) as? [AXUIElement] ?? []
+                }
+                marks.append(queue.count <= 150 ? "\(texts.joined(separator: "|").hashValue)" : "")
+            }
             if let element = target?.element {
                 AXUIElementSetMessagingTimeout(element, 0.2)
                 marks += [AX.value(element, kAXValueAttribute).map { "\($0)" } ?? "", AX.string(element, kAXTitleAttribute) ?? "",

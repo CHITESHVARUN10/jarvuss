@@ -137,7 +137,7 @@
             "Create folder 'e2e-folder-0322FA7D'"
           ],
           "stepMessages" : [
-            "✓ Created folder: \/Users\/chiteshvarun\/D-drive\/jarvis_code\/e2e-folder-0322FA7D"
+            "✓ Created folder: ~\/D-drive\/jarvis_code\/e2e-folder-0322FA7D"
           ],
           "success" : true
         }
@@ -158,7 +158,7 @@
             "Create file 'e2e-file-0322fa7d.txt'"
           ],
           "stepMessages" : [
-            "✓ Created file: \/Users\/chiteshvarun\/D-drive\/jarvis_code\/e2e-file-0322fa7d.txt"
+            "✓ Created file: ~\/D-drive\/jarvis_code\/e2e-file-0322fa7d.txt"
           ],
           "success" : true
         }
@@ -189,7 +189,7 @@
             "[2026-10-06T15:59:12Z] [Automation] Triggered keyword: 'focus mode 0322FA7D'",
             "[2026-10-06T15:59:12Z] [Automation] Executing 1 actions for 'focus mode 0322FA7D'",
             "[2026-10-06T15:59:12Z] [Automation] ▶ Open folder 'Downloads'",
-            "[2026-10-06T15:59:12Z] [Automation] ✓ Opened folder: \/Users\/chiteshvarun\/Downloads"
+            "[2026-10-06T15:59:12Z] [Automation] ✓ Opened folder: ~\/Downloads"
           ],
           "success" : true
         }
@@ -214,7 +214,7 @@
             "[2026-10-06T15:59:12Z] [Automation] Triggered keyword: 'focus mode 0322FA7D'",
             "[2026-10-06T15:59:12Z] [Automation] Executing 1 actions for 'focus mode 0322FA7D'",
             "[2026-10-06T15:59:12Z] [Automation] ▶ Open folder 'Downloads'",
-            "[2026-10-06T15:59:12Z] [Automation] ✓ Opened folder: \/Users\/chiteshvarun\/Downloads",
+            "[2026-10-06T15:59:12Z] [Automation] ✓ Opened folder: ~\/Downloads",
             "[2026-10-06T15:59:12Z] [Typed] Received: 'focus mode off 0322FA7D'",
             "[2026-10-06T15:59:12Z] [Queue] Enqueued (normal): 'focus mode off 0322FA7D' [queue size: 1]",
             "[2026-10-06T15:59:12Z] [Execution] finished: 'focus mode 0322FA7D'",

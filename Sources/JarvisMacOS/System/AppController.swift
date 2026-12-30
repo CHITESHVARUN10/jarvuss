@@ -11,7 +11,8 @@ final class AppController {
             do {
                 let (finished, terminated) = try await Self.launch(url)
                 try Task.checkCancellation()
-                if terminated {
+                // The Applications view belongs to Spotlight, so its app is gone at once.
+                if terminated, url.lastPathComponent != "Apps.app" {
                     return ControllerResult(message: "\(name) exited during launch.", success: false)
                 }
                 return ControllerResult(message: "Opened \(name).", success: true,

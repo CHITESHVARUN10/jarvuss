@@ -37,8 +37,9 @@ enum DesktopOp: String, CaseIterable {
     case copy = "edit.copy", cut = "edit.cut", paste = "edit.paste", undo = "edit.undo", redo = "edit.redo"
     case selectAll = "edit.select_all", save = "edit.save", printPage = "edit.print"
     case zoomIn = "view.zoom_in", zoomOut = "view.zoom_out", zoomReset = "view.zoom_reset"
+    case selectItems = "list.select", openItems = "list.open", spotlight = "system.spotlight"
     case typeText = "type.text", pressKey = "key.press"
-    case click = "ui.click", clickPointer = "ui.click_pointer", point = "ui.point"
+    case click = "ui.click", clickPointer = "ui.click_pointer", point = "ui.point", moveCursor = "cursor.move"
     case setTimer = "timer.set", cancelTimer = "timer.cancel"
     case createFile = "file.create", createFolder = "folder.create", rename = "file.rename"
     case controlOn = "control.on", controlOff = "control.off", useAgent = "agent.use", clearMarks = "mark.clear", newConversation = "agent.reset"
@@ -192,11 +193,15 @@ enum DesktopOp: String, CaseIterable {
         case .zoomIn: "Zoom in"
         case .zoomOut: "Zoom out"
         case .zoomReset: "Reset zoom"
+        case .selectItems: "Select"
+        case .openItems: "Open"
+        case .spotlight: "Open Spotlight"
         case .typeText: "Type"
         case .pressKey: "Press"
         case .click: "Click"
         case .clickPointer: "Click what you’re pointing at"
         case .point: "Point to"
+        case .moveCursor: "Move the cursor"
         case .setTimer: "Set a timer"
         case .cancelTimer: "Cancel the timer"
         case .createFile: "Create file"
@@ -221,6 +226,14 @@ struct DesktopCommand: Equatable, CustomStringConvertible {
 
     var description: String {
         if op == .mediaSeek { return "\(value < 0 ? "Go back" : "Skip") \(abs(value)) seconds" }
+        if [.selectItems, .openItems].contains(op) {
+            let items = target.split(separator: "|").map { item in
+                let parts = item.split(separator: "@", maxSplits: 1).map(String.init), name = parts.first ?? ""
+                return (name == "only" ? "the \(place.isEmpty ? "file" : place)" : name.hasPrefix("#") ? "\(place.isEmpty ? "file" : place) \(name.dropFirst())" : name) + (parts.count > 1 ? " under \(parts[1])" : "")
+            }
+            return "\(op == .openItems ? "Open" : value == 2 ? "Unselect" : "Select") \(items.joined(separator: ", "))"
+        }
+        if op == .moveCursor { return value > 0 ? "Move the cursor \(target)" : "Move the cursor to the \(target)\(place == "window" ? " of the window" : "")" }
         if op == .openLink { return "Open \(target.isEmpty || target == "this" ? "the link" : "the link ‘\(target)’")\(place.isEmpty ? "" : " in \(place)")" }
         if op == .openEntry, target.isEmpty { return "Click number \(value)" }
         if op == .openEntry { return "Open \(target) \(value < 0 ? "at the end" : "\(value)")" }

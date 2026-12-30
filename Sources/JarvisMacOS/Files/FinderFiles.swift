@@ -264,7 +264,7 @@ struct FinderFiles {
     }
 
     static func savedSearch(_ request: LocalSearchRequest, roots: [URL], now: Date = Date(), directory: URL? = nil) throws -> URL {
-        let folder = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Jarvis/Searches", isDirectory: true)
+        let folder = directory ?? RuntimeConfiguration.dataDirectory.appendingPathComponent("Searches", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let old = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         for url in old where url.pathExtension == "savedSearch" {

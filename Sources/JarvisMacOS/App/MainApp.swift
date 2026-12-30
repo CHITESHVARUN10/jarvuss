@@ -11,6 +11,7 @@ struct MainApp: App {
             SetupGuide.prepareFirstLaunch(defaults: .standard,
                 previousSessions: CrashDiagnostics.shared.directory.appendingPathComponent("sessions"))
         }
+        RuntimeConfiguration.protectData()
         CrashDiagnostics.shared.start()
         // Policy must be set early so the dock icon is correct; raising the
         // window lives in applicationDidFinishLaunching, where the scenes

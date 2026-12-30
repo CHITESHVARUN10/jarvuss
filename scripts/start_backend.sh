@@ -19,6 +19,8 @@ LOG_FILE="$LOG_DIR/backend.log"
 HOST="127.0.0.1"
 PORT="${JARVIS_BACKEND_PORT:-8000}"
 
+# Logs and the access token are for this user only.
+umask 077
 mkdir -p "$PID_DIR" "$LOG_DIR"
 
 export JARVIS_DATA_DIR="$PID_DIR"

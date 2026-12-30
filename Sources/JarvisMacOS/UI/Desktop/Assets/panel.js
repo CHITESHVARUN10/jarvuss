@@ -34,5 +34,8 @@ function askFirst(values) {
     clearInterval(clock);
     question = values.id;
     panel.innerHTML = tideConfirm(values);
+    requestAnimationFrame(() => {
+        if (question === values.id) native(`shown:${values.id}`);
+    });
 }
 window.jarvisUI = {answer:refreshAnswer, confirm:askFirst, appearance:applyTideMaterial};

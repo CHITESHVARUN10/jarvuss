@@ -83,7 +83,7 @@
 - Attempts used: 1
   - Attempt 1: PASS in 214 ms
     - Plan: Create folder 'e2e-folder-0322FA7D'
-    - Steps: ✓ Created folder: /Users/chiteshvarun/D-drive/jarvis_code/e2e-folder-0322FA7D
+    - Steps: ✓ Created folder: ~/D-drive/jarvis_code/e2e-folder-0322FA7D
 
 ### fs-create-file [filesystem]
 
@@ -93,7 +93,7 @@
 - Attempts used: 1
   - Attempt 1: PASS in 213 ms
     - Plan: Create file 'e2e-file-0322fa7d.txt'
-    - Steps: ✓ Created file: /Users/chiteshvarun/D-drive/jarvis_code/e2e-file-0322fa7d.txt
+    - Steps: ✓ Created file: ~/D-drive/jarvis_code/e2e-file-0322fa7d.txt
 
 ### automation-on [automation]
 
@@ -103,7 +103,7 @@
 - Attempts used: 1
   - Attempt 1: PASS in 128 ms
     - Plan: Automation path via AppState.executeTypedCommand
-    - Steps: [2026-10-06T15:59:12Z] [Typed] Received: 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [DDC] Discovered 1 DCPAVServiceProxy entries | [2026-10-06T15:59:12Z] [DDC] Matched display 2 → IOAVService (location: '') | [2026-10-06T15:59:12Z] [DDC] Read VCP 0x10: current=25 max=100 on display 2 | [2026-10-06T15:59:12Z] [DDC] Read VCP 0x12: current=57 max=100 on display 2 | [2026-10-06T15:59:12Z] [Queue] Enqueued (normal): 'focus mode 0322FA7D' [queue size: 1] | [2026-10-06T15:59:12Z] [Execution] started: 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] Triggered keyword: 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] Executing 1 actions for 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] ▶ Open folder 'Downloads' | [2026-10-06T15:59:12Z] [Automation] ✓ Opened folder: /Users/chiteshvarun/Downloads
+    - Steps: [2026-10-06T15:59:12Z] [Typed] Received: 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [DDC] Discovered 1 DCPAVServiceProxy entries | [2026-10-06T15:59:12Z] [DDC] Matched display 2 → IOAVService (location: '') | [2026-10-06T15:59:12Z] [DDC] Read VCP 0x10: current=25 max=100 on display 2 | [2026-10-06T15:59:12Z] [DDC] Read VCP 0x12: current=57 max=100 on display 2 | [2026-10-06T15:59:12Z] [Queue] Enqueued (normal): 'focus mode 0322FA7D' [queue size: 1] | [2026-10-06T15:59:12Z] [Execution] started: 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] Triggered keyword: 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] Executing 1 actions for 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] ▶ Open folder 'Downloads' | [2026-10-06T15:59:12Z] [Automation] ✓ Opened folder: ~/Downloads
 
 ### automation-off [automation]
 
@@ -113,7 +113,7 @@
 - Attempts used: 1
   - Attempt 1: PASS in 125 ms
     - Plan: Automation path via AppState.executeTypedCommand
-    - Steps: [2026-10-06T15:59:12Z] [Execution] started: 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] Triggered keyword: 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] Executing 1 actions for 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] ▶ Open folder 'Downloads' | [2026-10-06T15:59:12Z] [Automation] ✓ Opened folder: /Users/chiteshvarun/Downloads | [2026-10-06T15:59:12Z] [Typed] Received: 'focus mode off 0322FA7D' | [2026-10-06T15:59:12Z] [Queue] Enqueued (normal): 'focus mode off 0322FA7D' [queue size: 1] | [2026-10-06T15:59:12Z] [Execution] finished: 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Execution] started: 'focus mode off 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] Triggered keyword: 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] Off variant matched for 'focus mode 0322FA7D'. | [2026-10-06T15:59:12Z] [Execution] finished: 'focus mode off 0322FA7D'
+    - Steps: [2026-10-06T15:59:12Z] [Execution] started: 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] Triggered keyword: 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] Executing 1 actions for 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] ▶ Open folder 'Downloads' | [2026-10-06T15:59:12Z] [Automation] ✓ Opened folder: ~/Downloads | [2026-10-06T15:59:12Z] [Typed] Received: 'focus mode off 0322FA7D' | [2026-10-06T15:59:12Z] [Queue] Enqueued (normal): 'focus mode off 0322FA7D' [queue size: 1] | [2026-10-06T15:59:12Z] [Execution] finished: 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Execution] started: 'focus mode off 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] Triggered keyword: 'focus mode 0322FA7D' | [2026-10-06T15:59:12Z] [Automation] Off variant matched for 'focus mode 0322FA7D'. | [2026-10-06T15:59:12Z] [Execution] finished: 'focus mode off 0322FA7D'
 
 ## Skipped Scenarios
 

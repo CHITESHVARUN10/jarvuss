@@ -15,7 +15,7 @@ final class Logger {
             try? fileManager.moveItem(at: self.logURL, to: previous)
         }
         if !fileManager.fileExists(atPath: self.logURL.path) {
-            fileManager.createFile(atPath: self.logURL.path, contents: nil)
+            fileManager.createFile(atPath: self.logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
         }
     }
 

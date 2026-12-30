@@ -178,6 +178,28 @@ final class DesktopInterfaceTests: XCTestCase {
     }
 
     @MainActor
+    func testOnlyTheCurrentConfirmationReportsBeingShown() async throws {
+        let web = DesktopWebView(document: "panel", transparent: true)
+        web.frame = NSRect(x: 0, y: 0, width: 380, height: 130)
+        let shown = expectation(description: "Current question rendered")
+        web.handle = { action, _ in
+            XCTAssertNotEqual(action, "shown:old")
+            if action == "shown:new" { shown.fulfill() }
+            return nil
+        }
+        try await waitForDesktop(web)
+        _ = try await web.evaluateJavaScript("""
+            // An offscreen web view does not schedule animation frames.
+            const frames = [];
+            window.requestAnimationFrame = callback => frames.push(callback);
+            window.jarvisUI.confirm({id:'old', title:'First?'});
+            window.jarvisUI.confirm({id:'new', title:'Second?'});
+            frames.forEach(callback => callback());
+            """)
+        await fulfillment(of: [shown], timeout: 2)
+    }
+
+    @MainActor
     func testFloatingQuickAnswerStillRendersPlainTextAndCanClose() async throws {
         let web = DesktopWebView(document: "panel", transparent: true)
         web.frame = NSRect(x: 0, y: 0, width: 440, height: 220)

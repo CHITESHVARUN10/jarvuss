@@ -141,7 +141,7 @@ final class ActionExecutor {
         case .openApp: message.hasPrefix("I couldn’t find an app")
         case .app(let command): command.op == "tabs.find" && (message.hasPrefix("I couldn’t find a match") || message.hasPrefix("Open Safari"))
         case .desktop(let command) where command.op == .openChat: message == "I couldn’t confirm the chat search." || message.hasPrefix("No matching chat")
-        case .desktop(let command): [.click, .point, .clickPointer, .typeText, .clearMarks, .markNumber, .markOutline, .openEntry, .openLink, .closePanel, .closeNamedTab].contains(command.op) && message.hasPrefix("I can’t find ")
+        case .desktop(let command): [.click, .point, .clickPointer, .typeText, .clearMarks, .markNumber, .markOutline, .openEntry, .openItems, .selectItems, .openLink, .closePanel, .closeNamedTab].contains(command.op) && message.hasPrefix("I can’t find ")
         default: false
         }
     }
@@ -160,6 +160,9 @@ final class ActionExecutor {
             if result.success { await Self.opened(name, was: running, front: front) }
             // "Open resume" may mean a file when no app has that name.
             if !result.success, !Task.isCancelled, AppController.applicationURL(AppAliasResolver.resolveSpoken(name)) == nil {
+                if let shown = await ListPicker.openShown(name) {
+                    return ActionResult(action: action, success: shown.success, message: shown.message, verification: shown.verification)
+                }
                 let files = await finderFiles()
                 if let found = await files.open(named: name) {
                     return ActionResult(action: action, success: found.success, message: found.message, verification: found.verification)
@@ -270,6 +273,11 @@ final class ActionExecutor {
             let result = await finderFiles().present(request)
             return ActionResult(action: action, success: result.success, message: result.message, verification: result.verification)
         case .fileTask(let task):
+            // A file that is on screen is meant before one somewhere else on the disk.
+            if task.operation == .open, !task.usesSelection, !task.newest, task.request.date == .any, task.request.scopes.isEmpty,
+               let shown = await ListPicker.openShown(task.request.query, kind: task.request.kind == .any ? "" : task.request.kind.rawValue.lowercased()) {
+                return ActionResult(action: action, success: shown.success, message: shown.message, verification: shown.verification)
+            }
             let result = await finderFiles().perform(task)
             return ActionResult(action: action, success: result.success, message: result.message, verification: result.verification)
         case .app(let command):
@@ -481,6 +489,10 @@ final class ActionExecutor {
             )
         }
 
+        guard !urlObj.isFileURL || !FileSearchController.runsCode(urlObj) else {
+            return ActionResult(action: .openURL(url), success: false, message: "Jarvis doesn’t open scripts or apps from a link.")
+        }
+
         let resolvedBrowser = browser.map { AppAliasResolver.resolveSpoken($0) }
         let action: PlannedAction = resolvedBrowser.map {
             .openURLInBrowser(url: normalized, browser: $0)
@@ -597,6 +609,12 @@ final class ActionExecutor {
         else {
             return ActionResult(action: .openLatestFile(inFolder: folderName), success: false,
                                 message: "No files found in '\(folderName)'.")
+        }
+
+        // The newest download may be a script or an app nobody meant to start.
+        guard !FileSearchController.runsCode(latest) else {
+            return ActionResult(action: .openLatestFile(inFolder: folderName), success: false,
+                                message: "The latest file is \(latest.lastPathComponent), which runs code. Open it yourself if you trust it.")
         }
 
         let process = Process()

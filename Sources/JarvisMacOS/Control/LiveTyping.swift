@@ -138,6 +138,7 @@ final class LiveTyping: ObservableObject {
             let id = session
             if owesStop, count >= 8 { _ = await insert(".") }
             guard mode != nil, session == id else { return }
+            guard isHere else { return stop() }
             stop(quietly: true)
             await then()
         }
@@ -185,7 +186,7 @@ final class LiveTyping: ObservableObject {
 
     /// The same text box is still active, and nobody clicked or typed since the start.
     private var isHere: Bool {
-        guard mode != nil, let app, let field, app.isActive, !tookOver else { return false }
+        guard mode != nil, let app, let field, FrontApp.shared.hasKeys(app), !tookOver else { return false }
         return Self.focus(app).map { ScreenReader.isSame($0, as: field) } ?? false
     }
 
@@ -197,17 +198,14 @@ final class LiveTyping: ObservableObject {
 
     /// Always asks, and only presses Return where the message was typed.
     private static func send(_ field: AXUIElement, in app: NSRunningApplication) async -> ControllerResult {
-        func place() -> [String?] {
-            let window = AX.element(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute)
-            return [window.flatMap { AX.string($0, kAXTitleAttribute) }, AX.string(field, kAXValueAttribute)]
-        }
-        let before = place()
+        guard FrontApp.shared.hasKeys(app), !DesktopController.isTerminal(app), !DesktopController.passwordFieldFocused(app),
+              let before = ScreenReader.focus(app.processIdentifier), ScreenReader.isSame(before.element, as: field), before.value != nil else { return moved }
         guard await ActionConfirmation.shared.ask("Send this message?", detail: "Return sends it in \(app.localizedName ?? "this app").", action: "Send") else {
             return ControllerResult(message: "Didn’t send it.", success: false)
         }
         _ = await FrontApp.shared.activateTarget()
-        guard FrontApp.shared.target == app, app.isActive, !DesktopController.isTerminal(app), !DesktopController.passwordFieldFocused(app),
-              focus(app).map({ ScreenReader.isSame($0, as: field) }) == true, place() == before else {
+        guard FrontApp.shared.target == app, !DesktopController.passwordFieldFocused(app),
+              ScreenReader.focus(app.processIdentifier) == before, FrontApp.shared.hasKeys(app), !Task.isCancelled else {
             return ControllerResult(message: "The message changed or you moved, so I didn’t send it.", success: false)
         }
         guard await KeySender.press("return") else { return ControllerResult(message: "I couldn’t send that key.", success: false) }
@@ -240,7 +238,7 @@ final class LiveTyping: ObservableObject {
             guard !Task.isCancelled else { return }
             if AppState.shared?.livePartial.isEmpty == false { heardAt = Date() }
             guard FrontApp.shared.target == app, !app.isTerminated, !tookOver else { return stop() }
-            let here = Self.focus(app).map { ScreenReader.isSame($0, as: field) } ?? false
+            let here = Self.focus(app).map { CFEqual($0, field) } ?? false
             away = here ? 0 : away + 1
             if away >= 4 { return stop() }
             if Date().timeIntervalSince(heardAt) > (mode == .asked ? 60 : 7) { return finish { } }

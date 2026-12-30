@@ -1,3 +1,4 @@
+import ApplicationServices
 import XCTest
 @testable import JarvisMacOS
 
@@ -93,7 +94,22 @@ final class DesktopControlTests: XCTestCase {
     func testOnlyClearAnswersCount() {
         for yes in ["Yes.", "Jarvis, yes", "confirm", "go ahead"] { XCTAssertEqual(ActionConfirmation.reply(yes), true, yes) }
         for no in ["No", "cancel", "don't", "Jarvis, stop"] { XCTAssertEqual(ActionConfirmation.reply(no), false, no) }
-        for unclear in ["yes I was saying", "no idea about that", "okay", "send"] { XCTAssertNil(ActionConfirmation.reply(unclear), unclear) }
+        for unclear in ["yes I was saying", "no idea about that", "okay", "send", "yes 2", "confirm 123"] { XCTAssertNil(ActionConfirmation.reply(unclear), unclear) }
+    }
+
+    func testEmptyTrashRefusesChangedItemsEvenWithTheSameCount() async throws {
+        ActionConfirmation.shared.override = { _ in true }
+        let original = "Trash 1\nfile:///a\ncreated\nmodified"
+        for changed in ["Trash 2\nfile:///a\nfile:///b\na\nb\na\nb", "Trash 1\nfile:///b\ncreated\nmodified", "Trash 1\nfile:///a\nnew\nmodified"] {
+            var calls = 0
+            let result = try await DesktopController.shared.emptyTrash { script in
+                XCTAssertFalse(script.contains("to empty trash"))
+                calls += 1
+                return calls == 1 ? original : changed
+            }
+            XCTAssertEqual(calls, 2)
+            XCTAssertFalse(result.success)
+        }
     }
 
     func testCancelledCommandsAreNotApproved() async {
@@ -128,6 +144,55 @@ final class DesktopControlTests: XCTestCase {
             XCTAssertFalse(DesktopController.isHarmless(combo), combo)
         }
         for combo in ["cmd+c", "cmd+s", "tab", "down", "shift+tab", "escape", "f5", "cmd+shift+t"] { XCTAssertTrue(DesktopController.isHarmless(combo), combo) }
+    }
+
+    func testConfirmationIsBoundToTheWindowFieldTextAndSelection() {
+        let first = AXUIElementCreateApplication(1), second = AXUIElementCreateApplication(2)
+        func target(window: AXUIElement? = nil, field: AXUIElement? = nil, title: String = "Draft",
+                    text: String = "Hello", start: Int = 0, selection: [AXUIElement]? = nil) -> ScreenReader.Focus {
+            .init(window: window ?? first, title: title, element: field ?? first, role: "AXTextField",
+                  name: "Message", value: text, range: NSRange(location: start, length: 0), selected: selection)
+        }
+        XCTAssertEqual(target(), target())
+        XCTAssertNotEqual(target(), target(window: second))
+        XCTAssertNotEqual(target(), target(field: second))
+        XCTAssertNotEqual(target(), target(title: "Another chat"))
+        XCTAssertNotEqual(target(), target(text: "Other"))
+        XCTAssertNotEqual(target(), target(start: 1))
+        XCTAssertNotEqual(target(selection: [first]), target(selection: [second]))
+    }
+
+    func testSameLabelWithADifferentLinkIsADifferentControl() {
+        func link(_ path: String) -> ScreenReader.Identity {
+            .init(role: "AXLink", name: "Order", labels: ["Order"], url: URL(string: "https://example.com/" + path))
+        }
+        XCTAssertNotEqual(link("one"), link("two"))
+        XCTAssertTrue(link("one").isRisky)
+    }
+
+    func testProtectedFieldsAndTerminalIdentifiers() {
+        XCTAssertTrue(ScreenReader.protected("AXTextField", subrole: "AXSecureTextField", content: nil))
+        XCTAssertTrue(ScreenReader.protected("AXSecureTextField", subrole: nil, content: nil))
+        XCTAssertTrue(ScreenReader.protected("AXTextArea", subrole: nil, content: true))
+        XCTAssertFalse(ScreenReader.protected("AXTextField", subrole: "AXSearchField", content: false))
+        for id in ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "org.alacritty", "com.github.wez.wezterm", "NET.KOVIDGOYAL.KITTY"] {
+            XCTAssertTrue(DesktopController.isTerminal(bundle: id), id)
+        }
+        XCTAssertFalse(DesktopController.isTerminal(bundle: "com.apple.TextEdit"))
+    }
+
+    func testPasteChecksIncludeModifiedPasteShortcuts() {
+        for combo in ["cmd+v", "cmd+shift+v", "alt+shift+cmd+v"] { XCTAssertTrue(DesktopController.pastes(combo), combo) }
+        for combo in ["v", "shift+v", "cmd+c"] { XCTAssertFalse(DesktopController.pastes(combo), combo) }
+    }
+
+    func testSearchLabelsDoNotOverrideRiskyActions() {
+        for label in ["search and delete", "search and submit", "search and pay", "search or send a message"] {
+            XCTAssertFalse(DesktopController.searches(label, toolbar: true), label)
+            XCTAssertFalse(DesktopController.searches(label, toolbar: false), label)
+        }
+        XCTAssertFalse(DesktopController.searches("billing address", toolbar: true))
+        XCTAssertTrue(DesktopController.searches("address and search bar", toolbar: true))
     }
 
     func testARefusedStepStopsTheRest() async {
