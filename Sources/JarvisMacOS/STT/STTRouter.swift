@@ -20,7 +20,7 @@ final class STTRouter {
         case command
     }
 
-    private(set) var owner: Owner = .none
+    private(set) var owner: Owner = .none { didSet { muteLiveListening() } }
 
     /// Either push-to-talk pill owns the core (dictate or action).
     var isModalOwner: Bool { owner == .pill || owner == .action }
@@ -30,7 +30,13 @@ final class STTRouter {
     /// DictationController.startDictation, cleared by dismissTranscript.
     /// Level metering keeps running; only begin/endUtterance claims are
     /// suppressed. The controller and router share MainActor isolation.
-    var pillSuppressesCommandVAD = false
+    var pillSuppressesCommandVAD = false { didSet { muteLiveListening() } }
+
+    /// A shortcut recording must never also run as a live command.
+    private func muteLiveListening() {
+        guard self === Self.shared else { return }
+        LiveCommandListener.shared.setMuted(isModalOwner || pillSuppressesCommandVAD, for: .shortcut)
+    }
 
     /// Set when the pill preempts a command utterance: the in-flight
     /// command audio is abandoned and its result (if any) is dropped.
@@ -104,8 +110,6 @@ final class STTRouter {
     /// Pill wants to start. Returns true when ownership was granted.
     func claimForPill() -> Bool {
         guard owner == .none else { return false }
-        AppleStreamingRecognizer.shared.cancel()
-        MoonshineStreamingRecognizer.shared.cancelSegment()
         owner = .pill
         return true
     }
@@ -128,8 +132,6 @@ final class STTRouter {
     /// Action pill wants to start. Returns true when ownership was granted.
     func claimForAction() -> Bool {
         guard owner == .none else { return false }
-        AppleStreamingRecognizer.shared.cancel()
-        MoonshineStreamingRecognizer.shared.cancelSegment()
         owner = .action
         return true
     }

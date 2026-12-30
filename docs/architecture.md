@@ -42,23 +42,27 @@ continues. Voice inference runs in a bounded, separate Rust helper.
 
 ## Live speech and dictation
 
-Live listening defaults to Apple `SpeechAnalyzer`/`SpeechTranscriber`, using a
-supported configured locale (default en-IN). macOS manages on-device language
-assets. Preparation and recognition have separate cancellation generations.
-`MicManager` supplies the existing tap: copied buffers go through a bounded
-serial format-conversion queue to a bounded analyzer stream. Unsupported audio
-layouts fail before entering Apple's trapping initializer. Pre-roll is queued
-before tap delivery. Partial results replace overlapping hypotheses. The live
-endpoint waits 650 ms by default. A stable, complete transport command with
-wake context can end at 250 ms. A trailing connector extends the wait to at
-least 850 ms. Finalization drains accepted audio and results before command
-handoff. Continuous speech is bounded at 45 seconds; failed or
-stuck sessions produce an error rather than partial command execution.
+`LiveCommandListener` runs one Apple `SpeechAnalyzer` stream with a
+`DictationTranscriber` for as long as live listening is on (locale default
+en-IN). The model runs in a macOS service, not in Jarvis. `AnalysisContext`
+strings bias it toward the wake word, common commands, routine names, and
+running and installed apps.
 
-Voice & Speech → Recognition has independent live and shortcut model settings. Restart
-live listening to switch between Apple Speech, Whisper Turbo and Moonshine v2
-Medium. Moonshine uses the existing mic tap and pre-roll, with a local streaming
-helper for partials and finalization. The Whisper option uses its VAD path.
+Audio is never gated, so no speech is lost before or between phrases.
+`LiveVoiceMeter` tracks the 200–2000 Hz level against the room only to decide
+when a phrase has ended. `LiveEndpoint` ends it after 550 ms of silence, 1.3 s
+when the last word is a verb or connector, or 1.2 s of unchanged text when the
+room stays loud. Complete transport commands end sooner. `finalize(through:)`
+then settles the words without closing the stream.
+
+Shortcut recordings and spoken replies mute the stream. It is replaced every
+ten minutes during silence, reconnects after a recognition failure, and stops
+with an error after more than three failures in a minute. An audio-device
+change restarts live listening.
+
+Only words after "Jarvis" are commands. After a command the follow-up window
+accepts phrases that read as commands; "Jarvis" alone accepts the next phrase.
+"Jarvis, stop listening" turns the microphone off.
 
 Both shortcuts share one model setting. Rust owns microphone capture, silence
 detection and recording generations for all four shortcut models. The decoder

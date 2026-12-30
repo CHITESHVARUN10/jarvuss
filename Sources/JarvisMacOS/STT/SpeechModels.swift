@@ -11,16 +11,6 @@ enum ShortcutSpeechModel: String, CaseIterable {
     }
 }
 
-enum LiveSpeechModel: String {
-    case apple, moonshine
-
-    static var selected: Self {
-        let value = ProcessInfo.processInfo.environment["JARVIS_LIVE_SPEECH"]
-            ?? UserDefaults.standard.string(forKey: "jarvis.liveSpeech.engine")
-        return value.flatMap(Self.init(rawValue:)) ?? .apple
-    }
-}
-
 struct SpeechModelError: LocalizedError {
     let message: String
     var errorDescription: String? { message }

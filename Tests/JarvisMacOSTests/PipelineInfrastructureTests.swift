@@ -103,29 +103,61 @@ final class PipelineInfrastructureTests: XCTestCase {
         XCTAssertTrue(try JSONDecoder().decode(AutomationAction.self, from: JSONEncoder().encode(action)).requiresPreviousSuccess)
     }
 
+    /// Plays every WAV in a folder through the live listener in real time. Each
+    /// file is named after its phrase, for example `Jarvis open Chrome.wav`.
     @MainActor
-    func testAppleStreamingFromSyntheticFileWhenRequested() async throws {
-        guard let path = ProcessInfo.processInfo.environment["JARVIS_APPLE_SPEECH_TEST_WAV"] else {
-            throw XCTSkip("Set JARVIS_APPLE_SPEECH_TEST_WAV for the opt-in Apple service integration test.")
+    func testLiveListenerHearsSpokenCommandsWhenRequested() async throws {
+        guard let path = ProcessInfo.processInfo.environment["JARVIS_LIVE_SPEECH_WAVS"] else {
+            throw XCTSkip("Set JARVIS_LIVE_SPEECH_WAVS to a folder of recordings for the opt-in Apple speech test.")
         }
-        let recognizer = AppleStreamingRecognizer.shared
-        let finished = expectation(description: "Apple streaming final")
-        var transcript = ""
-        recognizer.onFinal = { text, _, _ in transcript = text; finished.fulfill() }
-        recognizer.onError = { error in XCTFail(error); finished.fulfill() }
-        defer { recognizer.cancel(); recognizer.onFinal = nil; recognizer.onError = nil }
-        try await recognizer.prepare()
-        recognizer.begin()
-        let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 512))
-        while file.framePosition < file.length {
-            try file.read(into: buffer)
-            LiveSpeechAudioBridge.shared.ingest(buffer)
-            try await Task.sleep(nanoseconds: UInt64(Double(buffer.frameLength) / file.processingFormat.sampleRate * 1_000_000_000))
+        let noise = Float(ProcessInfo.processInfo.environment["JARVIS_LIVE_SPEECH_NOISE"] ?? "") ?? 0.003
+        let files = try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: path), includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "wav" }.sorted { $0.path < $1.path }
+        let listener = LiveCommandListener.shared
+        var heard: [(text: String, at: TimeInterval)] = []
+        listener.vocabulary = { SpokenAppMatcher.installed().vocabulary(routines: []) }
+        listener.onFinal = { text, _, _ in heard.append((text, ProcessInfo.processInfo.systemUptime)) }
+        listener.onLog = { print("LIVE log", $0) }
+        listener.onError = { XCTFail($0) }
+        defer { listener.stop(); listener.onFinal = nil; listener.onError = nil; listener.onLog = nil }
+        try await listener.start()
+        // A shortcut recording takes the microphone away and gives it back.
+        listener.setMuted(true, for: .shortcut)
+        listener.setMuted(false, for: .shortcut)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        var due = ProcessInfo.processInfo.systemUptime
+        func play(_ samples: [Float]) async throws {
+            for start in stride(from: 0, to: samples.count, by: 800) {
+                let chunk = samples[start..<min(start + 800, samples.count)]
+                let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 800))
+                buffer.frameLength = AVAudioFrameCount(chunk.count)
+                for (index, sample) in chunk.enumerated() {
+                    buffer.floatChannelData![0][index] = sample + .random(in: -noise...noise)
+                }
+                LiveSpeechAudioBridge.shared.ingest(buffer)
+                due += Double(chunk.count) / 16_000
+                try await Task.sleep(for: .seconds(max(0, due - ProcessInfo.processInfo.systemUptime)))
+            }
         }
-        recognizer.end()
-        await fulfillment(of: [finished], timeout: 12)
-        XCTAssertTrue(transcript.lowercased().contains("portfolio"), transcript)
-        XCTAssertTrue(transcript.lowercased().contains("brave"), transcript)
+        try await play([Float](repeating: 0, count: 16_000))
+        var correct = 0
+        for file in files {
+            let audio = try AVAudioFile(forReading: file)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: AVAudioFrameCount(audio.length)))
+            try audio.read(into: buffer)
+            var samples = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength))).map { $0 * 0.3 }
+            while let last = samples.last, abs(last) < 0.002 { samples.removeLast() }
+            heard = []
+            try await play(samples)
+            let ended = ProcessInfo.processInfo.systemUptime
+            try await play([Float](repeating: 0, count: 24_000))
+            let expected = LiveEndpoint.words(file.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "forty", with: "40"))
+            let matched = heard.count == 1 && LiveEndpoint.words(heard[0].text) == expected
+            if matched { correct += 1 }
+            print("LIVE", matched ? "ok  " : "MISS", expected.joined(separator: " "), "=>",
+                  heard.map { "\($0.text) [+\(String(format: "%.2f", $0.at - ended))s]" })
+        }
+        print("LIVE \(correct)/\(files.count) exact")
+        XCTAssertGreaterThanOrEqual(Double(correct), Double(files.count) * 0.8)
     }
 }

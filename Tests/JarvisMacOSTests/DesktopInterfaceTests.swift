@@ -16,18 +16,16 @@ final class DesktopInterfaceTests: XCTestCase {
         let speech = try await web.callAsyncJavaScript("""
             return {
                 shortcuts: Array.from(document.getElementById('shortcutModel').options, option => option.value),
-                live: Array.from(document.getElementById('liveModel').options, option => option.value),
                 catalog: Array.from(document.getElementById('speechModels').children, row => row.id)
             };
             """, arguments: [:], in: nil, contentWorld: .page) as? [String: [String]]
         XCTAssertEqual(speech?["shortcuts"], ["fluid", "moonshine"])
-        XCTAssertEqual(speech?["live"], ["apple", "moonshine"])
         XCTAssertEqual(speech?["catalog"], ["speech-model-moonshine", "speech-model-fluid"])
 
         let badges = try await web.callAsyncJavaScript("""
             const {state} = await native('ready');
             window.jarvisUI.state({...state, preferences: {...state.preferences, shortcutEngine: 'fluid', modelIdle: 0},
-                assistant: {...state.assistant, live: true, liveEngine: 'moonshine'}});
+                assistant: {...state.assistant, live: true, liveEngine: 'apple'}});
             const input = document.querySelector('[data-pref="modelIdle"]');
             const result = {shortcut:document.querySelector('#engShortcut').textContent,
               live:document.querySelector('#engStatus').textContent, value:input.value, min:input.min, max:input.max,
@@ -35,7 +33,7 @@ final class DesktopInterfaceTests: XCTestCase {
             window.jarvisUI.state(state);
             return result;
             """, arguments: [:], in: nil, contentWorld: .page) as? [String: String]
-        XCTAssertEqual(badges, ["shortcut": "Fluid Speech Pro", "live": "Live · Moonshine v2 Medium",
+        XCTAssertEqual(badges, ["shortcut": "Fluid Speech Pro", "live": "Live · Apple Speech",
                                "value": "0", "min": "0", "max": "1440", "label": "Speech model idle timeout in minutes",
                                "toggle": "true"])
 

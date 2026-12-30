@@ -905,7 +905,7 @@ function renderSetup(setup,model) {
     ${m.installed && !m.busy ? `<span class="badge ok">${icon('check')}Installed</span>` : `<span class="kv" role="status">${esc(m.status)}</span>`}
     ${m.busy ? button('Cancel','cancelSpeechModel',{id:m.id}) : !m.installed && m.available ? button('Download','installSpeechModel',{id:m.id}) : ''}</div></div>`).join('');
   for (const m of setup.speechModels) {
-    for (const option of $$('#shortcutModel option, #liveModel option').filter(option => option.value === m.id)) {
+    for (const option of $$('#shortcutModel option').filter(option => option.value === m.id)) {
       option.disabled = !m.installed; option.textContent = (names[m.id] ?? m.name) + (m.installed ? '' : ' (not installed)');
     }
   }

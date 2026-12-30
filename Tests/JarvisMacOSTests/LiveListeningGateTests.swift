@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import JarvisMacOS
 
@@ -37,8 +38,8 @@ final class LiveListeningGateTests: XCTestCase {
         var gate = AdaptiveVoiceGate()
         var voice = false
         _ = run(&gate, levels: Array(repeating: -70, count: 30), voice: &voice)
-        XCTAssertEqual(gate.startThresholdDB, AdaptiveVoiceGate.minimumStartDB)
-        XCTAssertEqual(gate.continueThresholdDB, AdaptiveVoiceGate.minimumContinueDB)
+        XCTAssertEqual(gate.startThresholdDB, gate.minimumStartDB)
+        XCTAssertEqual(gate.continueThresholdDB, gate.minimumContinueDB)
         XCTAssertFalse(run(&gate, levels: [-45], voice: &voice)[0])
         XCTAssertTrue(run(&gate, levels: [-38], voice: &voice)[0])
     }
@@ -52,17 +53,89 @@ final class LiveListeningGateTests: XCTestCase {
         XCTAssertFalse(gate.isCalibrating)
     }
 
-    func testStreamingRecordingEndsOnStableTranscriptOrLimit() {
-        func reason(silence: Double = 0, partial: String = "", stable: Double = 0, length: Double = 1) -> String? {
-            AppState.streamingEndReason(silence: silence, silenceNeeded: 0.65, partial: partial,
-                                        partialStableFor: stable, recordingFor: length)
+    func testPhraseEndsOnSilenceSettledWordsOrLimit() {
+        func reason(_ text: String, quiet: Double = 0, stable: Double = 0.3, lasting: Double = 2, inSession: Bool = false) -> String? {
+            LiveEndpoint.reason(text: text, inSession: inSession, quietFor: quiet, stableFor: stable, lasting: lasting)
         }
-        XCTAssertEqual(reason(silence: 0.7), "silence detected")
-        XCTAssertEqual(reason(partial: "Jarvis open Chrome", stable: 1.5), "speech finished")
-        XCTAssertNil(reason(partial: "Jarvis open", stable: 0.6))
-        XCTAssertNil(reason(partial: "", stable: 5, length: 5))
-        XCTAssertEqual(reason(partial: "", length: 6), "no speech heard")
-        XCTAssertEqual(reason(partial: "Jarvis open the", stable: 0.5, length: 15), "recording limit reached")
+        XCTAssertNil(reason("", quiet: 9, stable: 9, lasting: 99))
+        XCTAssertNil(reason("Jarvis open Chrome", quiet: 0.4))
+        XCTAssertEqual(reason("Jarvis open Chrome", quiet: 0.6), "silence")
+        XCTAssertNil(reason("Jarvis open Chrome", quiet: 0.6, stable: 0.1), "words are still arriving")
+        // A trailing verb or preposition is mid-command.
+        XCTAssertNil(reason("Jarvis open", quiet: 0.9, stable: 0.9))
+        XCTAssertEqual(reason("Jarvis open", quiet: 1.3, stable: 1.3), "silence")
+        // A room that never goes quiet still ends the phrase.
+        XCTAssertEqual(reason("Jarvis open Chrome", stable: 1.2), "speech finished")
+        XCTAssertEqual(reason("words over music", stable: 0.1, lasting: 15), "phrase limit")
+        // Whole one-shot commands run early, but only when Jarvis is addressed.
+        XCTAssertEqual(reason("Jarvis, pause.", quiet: 0.25), "complete command")
+        XCTAssertEqual(reason("some lyrics Jarvis pause", stable: 0.6), "complete command")
+        XCTAssertEqual(reason("next song", quiet: 0.3, inSession: true), "complete command")
+        XCTAssertNil(reason("pause", quiet: 0.3))
+        XCTAssertNil(reason("Jarvis pause notifications", quiet: 0.3))
+    }
+
+    func testMeterHearsAVoiceOverLouderLowFrequencyRumble() throws {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false))
+        let meter = LiveVoiceMeter()
+        var frame = 0
+        func feed(seconds: Double, voice: Float) throws {
+            for _ in 0..<Int(seconds * 100) {
+                let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 160))
+                buffer.frameLength = 160
+                for index in 0..<160 {
+                    let time = Float(frame) / 16_000; frame += 1
+                    let sample = 0.02 * sin(2 * .pi * 60 * time) + Float.random(in: -0.001...0.001) + voice * sin(2 * .pi * 900 * time)
+                    buffer.int16ChannelData![0][index] = Int16(sample * 32767)
+                }
+                meter.observe(buffer)
+            }
+        }
+        try feed(seconds: 2, voice: 0)
+        XCTAssertEqual(meter.lastVoiceAt, -.infinity, "rumble alone is not speech")
+        try feed(seconds: 0.5, voice: 0.01)
+        XCTAssertTrue(meter.lastVoiceAt.isFinite, "a voice quieter than the rumble must register")
+        let ended = meter.lastVoiceAt
+        try feed(seconds: 0.3, voice: 0) // decay
+        let decayed = meter.lastVoiceAt
+        try feed(seconds: 1, voice: 0)
+        XCTAssertEqual(meter.lastVoiceAt, decayed, "speech must read as finished once only rumble remains")
+        XCTAssertGreaterThanOrEqual(decayed, ended)
+    }
+
+    func testSettledWordsAreHandedOverOnceAndLaterSpeechIsKept() {
+        var segments = SpeechSegments()
+        segments.update(start: 0, end: 1, text: "Jarvis open", isFinal: false)
+        segments.update(start: 0, end: 2, text: "Jarvis open Chrome", isFinal: true)
+        segments.update(start: 2.5, end: 3, text: "pause", isFinal: false)
+        let settled = segments.takeSettled()
+        XCTAssertEqual(settled.text, "Jarvis open Chrome")
+        XCTAssertEqual(settled.end, 2)
+        XCTAssertEqual(segments.text, "pause")
+        XCTAssertEqual(segments.takeSettled().text, "pause", "unsettled words are still delivered")
+        XCTAssertEqual(segments.text, "")
+    }
+
+    func testMisheardAppNamesResolveOnlyToOneInstalledApp() {
+        let apps = SpokenAppMatcher(names: ["Google Chrome", "WhatsApp", "Brave Browser", "Spotify", "Safari", "Docker", "Notes"])
+        XCTAssertEqual(apps.repair("Open groom"), "open Google Chrome")
+        XCTAssertEqual(apps.repair("closed chrome"), "close chrome")
+        for unchanged in ["open chrome", "open Safari", "open youtube", "open downloads", "play chrome hearts", "open room", "take me to downloads"] {
+            XCTAssertEqual(apps.repair(unchanged), unchanged)
+        }
+    }
+
+    func testOnlyTheWordsAddressedToJarvisAreCommands() {
+        func commands(_ text: String) -> [String] {
+            AppState.commandsAddressedToJarvis(text) { $0.lowercased().hasPrefix("open") }
+        }
+        XCTAssertEqual(commands("Jarvis open Chrome"), ["open Chrome"])
+        XCTAssertEqual(commands("so I told him Jarvis open Chrome"), ["open Chrome"])
+        XCTAssertEqual(commands("Jarvis open Chrome Jarvis pause"), ["open Chrome", "pause"])
+        XCTAssertEqual(commands("open Chrome Jarvis"), ["open Chrome"])
+        XCTAssertEqual(commands("I was talking about Jarvis"), [])
+        XCTAssertEqual(commands("Jarvis."), [])
+        XCTAssertEqual(commands("Open Jarvis"), [])
     }
 
     func testMisheardWakeWordsBecomeJarvis() {

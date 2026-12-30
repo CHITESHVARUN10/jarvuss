@@ -114,6 +114,37 @@ final class AppCommandOutcomeTests: XCTestCase {
         XCTAssertEqual(executor.calls, 2)
     }
 
+    func testFollowUpsWithoutVerificationNeedNoWakeWordAndIgnoreConversation() async {
+        let previous = UserDefaults.standard.object(forKey: "jarvis.voiceModeRequiresVerify")
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: "jarvis.voiceModeRequiresVerify") }
+            else { UserDefaults.standard.removeObject(forKey: "jarvis.voiceModeRequiresVerify") }
+        }
+        app.voiceModeRequiresVerify = false
+        app.voiceModeEnabled = true
+        app.handleTranscript("Jarvis open Safari", isFinal: true)
+        XCTAssertTrue(app.acceptsFollowUp)
+        await runs(1)
+        app.handleTranscript("yeah I will call you after lunch", isFinal: true)
+        app.handleTranscript("close Safari", isFinal: true)
+        app.handleTranscript("Jarvis stop listening", isFinal: true)
+        await runs(2)
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertFalse(app.acceptsFollowUp, "a finishing command must not reopen the follow-up window")
+        app.handleTranscript("Jarvis open Safari Jarvis mute", isFinal: true)
+        await runs(4)
+        // A pause between the verb and its target is still one command.
+        app.handleTranscript("Jarvis open", isFinal: true)
+        app.handleTranscript("Safari", isFinal: true)
+        await runs(5)
+        XCTAssertEqual(app.recentCommands.first?.lowercased(), "open safari")
+    }
+
+    private func runs(_ count: Int) async {
+        for _ in 0..<300 where executor.calls < count { await Task.yield() }
+        XCTAssertEqual(executor.calls, count)
+    }
+
     func testMisheardWakeWordAndWakeThenPauseBothRunTheCommand() async {
         let previous = UserDefaults.standard.object(forKey: "jarvis.voiceModeRequiresVerify")
         defer {

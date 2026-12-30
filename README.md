@@ -14,7 +14,7 @@ or keyboard. Speech and intent recognition run on your Mac.
   list and self-correction formatting.
 - Control apps, browser tabs, files, projects, Spotify, volume, and displays.
 - Combine commands into routines triggered by a phrase.
-- Use Apple Speech, Moonshine v2 Medium, or Whisper Turbo for live listening.
+- Turn on live listening and say “Jarvis, …”. Follow-up commands need no wake word.
 - Choose a dark theme, accent color, orb style, glass finish, and readable text size.
 - Review command activity and correct misunderstood requests locally.
 
@@ -46,26 +46,20 @@ by Homebrew PostgreSQL or libpq.
 
 Install alternatives under **Settings → Setup → Optional speech models**.
 Under **Voice & Speech → Recognition**, choose a **Shortcut speech model** for both
-**⌘⇧A** and **⌘⇧D**, and choose **Live speech** separately. Restart live
-listening after changing its model. Set **Whisper idle timeout** on the same
-screen to release the loaded model after 15 minutes by default. Enter 0 to
-disable timed unloading. The three alternatives release memory at the end of
-each shortcut recording.
+**⌘⇧A** and **⌘⇧D**. Set **Unload when idle** on the same screen to release
+the loaded model after 15 minutes by default. Enter 0 to disable timed
+unloading.
 
 | Model | Shortcuts | Live listening |
 | --- | --- | --- |
-| Whisper Large v3 Turbo | Yes, default | Yes |
-| Moonshine v2 Medium | Yes | Yes |
-| SpeedASR v1 65M | Yes | |
-| Fluid Speech Pro | Yes | |
-| Apple Speech | | Yes, default |
+| Fluid Speech Pro | Yes, default | |
+| Moonshine v2 Medium | Yes | |
+| Apple Speech | | Yes |
 
-Moonshine and SpeedASR use English. Fluid Speech Pro by FluidVoice uses a
-multilingual ONNX model. The alternatives run locally on Apple silicon.
-Shortcut models can decode during breath pauses. Whisper caps new audio at
-four seconds per chunk. The alternatives cap it at 20 seconds and use one
-second of overlap.
-Moonshine also provides partial transcripts during live listening.
+Live listening always uses Apple Speech, which macOS runs outside Jarvis.
+Moonshine uses English. Fluid Speech Pro by FluidVoice uses a multilingual
+ONNX model. Both run locally on Apple silicon and can decode during breath
+pauses, with new audio capped at 20 seconds and one second of overlap.
 
 ## Build
 

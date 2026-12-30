@@ -212,16 +212,10 @@ final class AppState: ObservableObject {
     private let displayController = DisplayController()
     let commandQueue = CommandQueueManager()
 
-    private var previousVoiceDetected = false
-    private var lastVoiceTimestamp = Date.distantPast
     private var smoothedAudioLevelDB: Float = -160.0
     /// False until the first real level arrives after a mic (re)start — the
     /// seed replaces the -160 dB cold start that delayed VAD onset ~250 ms.
     private var smoothedAudioLevelSeeded = false
-    /// Room-relative start/stop thresholds (see AdaptiveVoiceGate).
-    private var voiceGate = AdaptiveVoiceGate()
-    private var lastAudioLevelAt: Date?
-    private var recordingStartedAt = Date.distantPast
     /// Last text spoken aloud by TTS — used to suppress echo capture.
     private var lastSpokenResponseText: String = ""
     private var lastSpokenResponseAt: Date = .distantPast
@@ -236,19 +230,22 @@ final class AppState: ObservableObject {
     private var isStoppingMicrophone = false
     var lastEnrollmentAcceptedAt = Date.distantPast
 
-    private let minimumRecordingDuration: TimeInterval = 0.8
-    private let requiredSilenceDuration: TimeInterval = 1.2
     private var warmedVoiceForUtterance = false
-    private var endpointPartial = ""
-    private var endpointPartialChangedAt = Date.distantPast
-    private var partialPlan: (text: String, steps: [PlannedAction])?
+    private var livePartial = ""
+    /// The wake word was said alone, so the next phrase is the command.
+    private var awaitingCommandAfterWake = false
+    /// A verb said without its target, kept for the next phrase.
+    private var danglingVerb: String?
+    private var lastLiveResult: DesktopCommandResult?
+    /// Counts exit phrases, so a command still finishing cannot reopen the window.
+    private var sessionExits = 0
+    private var spokenApps = SpokenAppMatcher(names: [])
+    private var liveListenerPreparing = false
+    private var interruptionResumes: [Date] = []
+    private var interruptionToken: UUID?
     var voiceProfileGeneration = UUID()
     private var nativeVoiceEvidence: (generation: UInt64, evidence: UtteranceVerification)?
     private let smoothingFactor: Float = 0.35
-    /// Longest unbroken voiced run before the utterance is force-segmented
-    /// (see handleAudioLevel). Sits just past Rust chunk_seconds=6 so each
-    /// segment carries a live partial before the split fires.
-    private static let maxContinuousSpeechSeconds: TimeInterval = 8.0
     let enrollmentAcceptCooldown: TimeInterval = 1.4
     @Published var voiceVerificationThreshold = (UserDefaults.standard.object(forKey: "jarvis.voice.threshold") as? Double)
         .map { $0.isFinite ? min(0.95, max(0.50, $0)) : 0.70 } ?? 0.70 {
@@ -256,7 +253,7 @@ final class AppState: ObservableObject {
     }
     /// How long after hearing "Jarvis" a follow-up without the wake word is
     /// still accepted as its command ("Jarvis" … pause … "open Spotify").
-    private static let pendingWakeWordGraceSeconds: TimeInterval = 4.0
+    private static let pendingWakeWordGraceSeconds: TimeInterval = 8.0
     static let verifyAudioSeconds = 3.5
     static let enrollAudioSeconds = 3.5
     /// Minimum RMS of the verify clip — below this the buffer is silence and
@@ -324,10 +321,12 @@ final class AppState: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let pillActive = self.presentsUI && DictationController.shared.hasModalSession
+                let wasLive = self.isLiveListening && !self.enrollmentActive
                 self.stopMicrophone(cancelPill: false)
                 self.microphoneError = message
                 self.appendLog(message)
                 if pillActive { DictationController.shared.presentCaptureFailure(message) }
+                else if self.presentsUI, wasLive { self.resumeListeningAfterInterruption() }
                 else if self.presentsUI {
                     self.popupManager.show(message: message, icon: "mic.slash", duration: 6)
                 }
@@ -364,45 +363,45 @@ final class AppState: ObservableObject {
         STTRouter.shared.onLog = { [weak self] msg in
             Task { @MainActor in self?.appendLog(msg) }
         }
-        AppleStreamingRecognizer.shared.onPartial = { [weak self] text in
-            guard let self, self.isLiveListening, !self.isStoppingMicrophone,
-                  !STTRouter.shared.pillSuppressesCommandVAD else { return }
+        let listener = LiveCommandListener.shared
+        listener.vocabulary = { [weak self] in
+            guard let self else { return ["Jarvis"] }
+            return self.spokenApps.vocabulary(routines: self.automations.filter { $0.isDisabled != true }.map(\.keyword))
+        }
+        listener.inSession = { [weak self] in self?.acceptsFollowUp ?? false }
+        listener.onLog = { [weak self] in self?.appendLog($0) }
+        listener.onPartial = { [weak self] text in
+            guard let self, self.isLiveListening, !self.isStoppingMicrophone else { return }
             self.handleTranscript(text, isFinal: false)
         }
-        AppleStreamingRecognizer.shared.onFinal = { [weak self] text, trace, evidence in
-            guard let self, self.isLiveListening, !self.isStoppingMicrophone,
-                  !STTRouter.shared.pillSuppressesCommandVAD else {
+        listener.onFinal = { [weak self] text, trace, evidence in
+            guard let self, self.isLiveListening, !self.isStoppingMicrophone else {
                 evidence?.pending?.cancel()
                 return
             }
-            self.appendLog("[Speech][\(self.activeLiveSpeechModel.rawValue)] FINAL: '\(text)'")
-            CommandTestHarness.shared.finishSpeechTrial(mode: "live", model: self.activeLiveSpeechModel.rawValue, transcript: text)
+            self.appendLog("[Speech][live] FINAL: '\(text)'")
+            CommandTestHarness.shared.finishSpeechTrial(mode: "live", model: "apple", transcript: text)
             PipelineTrace.$current.withValue(trace) {
                 self.handleTranscript(text, isFinal: true, evidence: evidence)
             }
         }
-        AppleStreamingRecognizer.shared.onError = { [weak self] message in
+        listener.onError = { [weak self] message in
             guard let self else { return }
-            CommandTestHarness.shared.finishSpeechTrial(mode: "live", model: self.activeLiveSpeechModel.rawValue, error: message)
+            CommandTestHarness.shared.finishSpeechTrial(mode: "live", model: "apple", error: message)
             self.stopMicrophone(cancelPill: false)
-            self.appendLog("[Speech][\(self.activeLiveSpeechModel.rawValue)] \(message)")
+            self.appendLog("[Speech][live] \(message)")
             self.microphoneError = message
+            self.popupManager.show(message: "Live listening stopped. \(message)", icon: "mic.slash", duration: 6)
         }
-        MoonshineStreamingRecognizer.shared.onPartial = AppleStreamingRecognizer.shared.onPartial
-        MoonshineStreamingRecognizer.shared.onFinal = AppleStreamingRecognizer.shared.onFinal
-        MoonshineStreamingRecognizer.shared.onError = AppleStreamingRecognizer.shared.onError
-        let captureVoiceAudio: (TimeInterval, PipelineTrace?) -> UtteranceVerification? = { [weak self] duration, trace in
+        listener.captureVoiceAudio = { [weak self] duration, trace in
             guard let self, self.voiceModeEnabled, self.voiceModeRequiresVerify, !self.enrollmentActive,
                   let audio = try? self.micManager.exportRecentAudioSample(
                     durationSeconds: min(Self.verifyAudioSeconds, duration + 0.5), targetSampleRate: Self.voiceSampleRate)
             else { return nil }
             let shouldScore = self.voiceProfileReady && !self.isTTSSpeaking &&
-                (TranscriptSanitizer.containsWakeWord(self.endpointPartial) ||
-                 (self.voiceSessionState == .active && (self.sessionExpiresAt ?? .distantPast) >= Date()))
+                (TranscriptSanitizer.containsWakeWord(self.livePartial) || self.acceptsFollowUp)
             return self.voiceEvidence(audio, scoreEarly: shouldScore, trace: trace)
         }
-        AppleStreamingRecognizer.shared.captureVoiceAudio = captureVoiceAudio
-        MoonshineStreamingRecognizer.shared.captureVoiceAudio = captureVoiceAudio
         // Wire TTS echo suppression: track every text we speak so the mic
         // ignores transcripts that mirror our own output.
         // Also set isTTSSpeaking flag to block all command processing during speech.
@@ -411,11 +410,13 @@ final class AppState: ObservableObject {
                 self?.lastSpokenResponseText = spokenText
                 self?.lastSpokenResponseAt   = Date()
                 self?.isTTSSpeaking = true
+                LiveCommandListener.shared.setMuted(true, for: .speaking)
             }
         }
         ResponseEngine.shared.onSpeakEnd = { [weak self] in
             Task { @MainActor in
                 self?.isTTSSpeaking = false
+                LiveCommandListener.shared.setMuted(false, for: .speaking)
             }
         }
 
@@ -503,13 +504,16 @@ final class AppState: ObservableObject {
         voiceSessionState = newState
         if newState == .idle {
             sessionExpiresAt = nil
+            awaitingCommandAfterWake = false
+            danglingVerb = nil
         }
         appendLog("[VoiceSession] State transition: \(oldState.rawValue) → \(newState.rawValue) (\(reason))")
     }
 
     func extendSessionTimeout(forCommand command: String) {
         let newExpiry = Date().addingTimeInterval(sessionTimeout)
-        sessionExpiresAt = newExpiry
+        // A command never shortens the longer window "Jarvis" alone opened.
+        sessionExpiresAt = max(newExpiry, sessionExpiresAt ?? .distantPast)
         let timeStr = newExpiry.formatted(date: .omitted, time: .standard)
         if voiceSessionState != .active {
             transitionToSessionState(.active, reason: "verified speaker command: '\(command)'")
@@ -526,8 +530,6 @@ final class AppState: ObservableObject {
         pendingWakeWordDetected      = false
         pendingWakeWordDetectedAt    = .distantPast
         smoothedAudioLevelSeeded     = false
-        voiceGate.reset()
-        lastAudioLevelAt             = nil
         appendLog("[Voice] Pipeline state hard-reset.")
     }
 
@@ -681,6 +683,11 @@ final class AppState: ObservableObject {
     @Published private(set) var microphoneError: String?
 
     func startMicrophone() async {
+        if micActive, isLiveListening, !LiveCommandListener.shared.isRunning {
+            // A shortcut borrowed the microphone first; the user now wants it live.
+            await startLiveListener()
+            return
+        }
         guard !micActive, !microphoneStartPending else { return }
         let sessionID = UUID()
         microphoneSessionID = sessionID
@@ -696,21 +703,8 @@ final class AppState: ObservableObject {
             // Speech recognition is fully offline (bundled speech models) —
             // no Speech permission needed, mic permission only.
             resetVoicePipelineState()
-                AppleStreamingRecognizer.shared.cancel()
-            MoonshineStreamingRecognizer.shared.stop()
+            LiveCommandListener.shared.stop()
             micManager.stopListening()
-
-            activeLiveSpeechModel = LiveSpeechModel.selected
-            if presentsUI {
-                switch activeLiveSpeechModel {
-                case .apple:
-                    appendLog("Preparing Apple on-device speech…")
-                    try await AppleStreamingRecognizer.shared.prepare()
-                case .moonshine:
-                    appendLog("Preparing Moonshine v2 Medium…")
-                    try await MoonshineStreamingRecognizer.shared.prepare()
-                }
-            }
             guard microphoneSessionID == sessionID, !Task.isCancelled else { return }
 
             try await micManager.startListeningWithPermission(
@@ -722,9 +716,6 @@ final class AppState: ObservableObject {
                     }
                 },
                 onAudioBuffer: { buffer in
-                    // Acoustic wake-word engine (inert without SDK + key):
-                    // tap-thread ingest, internally locked.
-                    WakeWordDetector.shared.ingest(buffer: buffer)
                     LiveSpeechAudioBridge.shared.ingest(buffer)
                 }
             )
@@ -739,25 +730,19 @@ final class AppState: ObservableObject {
                 return
             }
 
-            // Detection anchors the pre-roll window and arms the command —
-            // the follow-up utterance is then accepted even if "Jarvis"
-            // never survives transcription (Phase 3.3).
-            WakeWordDetector.shared.onDetection = { [weak self] in
-                self?.handleAcousticWakeWord()
-            }
-
             micActive = true
             assistantState = .listening
-            appendLog("Microphone started with \(activeLiveSpeechModel.rawValue) recognition.")
+            appendLog(micTransientAutoStart ? "Microphone started for a shortcut." : "Microphone started. Live listening is on.")
             // Surface the auto-paste grant in the app's own log: a stale
             // grant (toggle ON, binary replaced by a rebuild) reads as
             // "paste does nothing" with no other clue.
             appendLog(has_accessibility_permission()
                 ? "[AX] Auto-paste permission: granted."
                 : "[AX] Auto-paste permission: MISSING — dictation will copy instead. Remove + re-add Jarvis in Privacy & Security → Accessibility.")
+            if isLiveListening { await startLiveListener() }
         } catch {
             guard microphoneSessionID == sessionID else { return }
-            MoonshineStreamingRecognizer.shared.stop()
+            LiveCommandListener.shared.stop()
             micManager.stopListening()
             micActive = false
             micTransientAutoStart = false
@@ -770,7 +755,47 @@ final class AppState: ObservableObject {
         }
     }
 
+    private func startLiveListener() async {
+        guard presentsUI, !liveListenerPreparing else { return }
+        liveListenerPreparing = true
+        defer { liveListenerPreparing = false }
+        spokenApps = await Task.detached { SpokenAppMatcher.installed() }.value
+        guard isLiveListening else { return }
+        do {
+            try await LiveCommandListener.shared.start()
+            if !isLiveListening { LiveCommandListener.shared.stop() }
+        } catch is CancellationError {
+        } catch {
+            guard isLiveListening else { return }
+            stopMicrophone(cancelPill: false)
+            appendLog("[Speech][live] \(error.localizedDescription)")
+            microphoneError = error.localizedDescription
+            popupManager.show(message: error.localizedDescription, icon: "mic.slash", duration: 6)
+        }
+    }
+
+    /// Plugging in headphones or an app changing the audio device interrupts the
+    /// input. The user asked for live listening, so bring it back.
+    private func resumeListeningAfterInterruption() {
+        let now = Date()
+        interruptionResumes = interruptionResumes.filter { now.timeIntervalSince($0) < 60 } + [now]
+        guard interruptionResumes.count <= 4 else {
+            popupManager.show(message: microphoneError ?? "Microphone stopped.", icon: "mic.slash", duration: 6)
+            return
+        }
+        let token = UUID(); interruptionToken = token
+        appendLog("Audio input changed. Resuming live listening…")
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, self.interruptionToken == token, !self.micActive else { return }
+            self.interruptionToken = nil
+            self.noteManualMicStart()
+            await self.startMicrophone()
+        }
+    }
+
     func stopMicrophone(cancelPill: Bool = true) {
+        interruptionToken = nil
         microphoneSessionID = nil
         microphoneStartPending = false
         isStoppingMicrophone = true
@@ -780,15 +805,12 @@ final class AppState: ObservableObject {
         }
         micTransientAutoStart = false
         pendingWakeWordDetected = false
-        previousVoiceDetected = false
-        endpointPartial = ""
+        livePartial = ""
         warmedVoiceForUtterance = false
-        partialPlan = nil
         // Stopping a transient pill mic leaves its separate Rust capture
         // alive until the sealed audio is handed off.
         if cancelPill || STTRouter.shared.owner == .command { discardNativeVoiceEvidence() }
-        AppleStreamingRecognizer.shared.cancel()
-        MoonshineStreamingRecognizer.shared.stop()
+        LiveCommandListener.shared.stop()
         micManager.stopListening()
         micActive = false
         if enrollmentActive { stopEnrollment() }
@@ -806,8 +828,6 @@ final class AppState: ObservableObject {
     /// True when the USER has listening on — not when a one-shot hotkey pill
     /// (⌘⇧D / ⌘⇧A) borrowed the mic for its recording. The main-window orb
     /// and stage text key off this, so a pill never lights up the live UI.
-    private(set) var activeLiveSpeechModel: LiveSpeechModel = .apple
-
     var isLiveListening: Bool { micActive && !micTransientAutoStart }
 
     /// Called by the hotkey path right before it starts the mic for a pill.
@@ -861,7 +881,7 @@ final class AppState: ObservableObject {
         guard interested, voiceProfileReady, !isTTSSpeaking, nativeVoiceEvidence?.generation != generation,
               let audio = Self.takeCommandAudio() else { return }
         discardNativeVoiceEvidence()
-        let scoreEarly = isAction || TranscriptSanitizer.containsWakeWord(endpointPartial) ||
+        let scoreEarly = isAction || TranscriptSanitizer.containsWakeWord(livePartial) ||
             (voiceSessionState == .active && (sessionExpiresAt ?? .distantPast) >= Date())
         nativeVoiceEvidence = (generation, voiceEvidence(audio, scoreEarly: scoreEarly, trace: trace))
     }
@@ -901,7 +921,8 @@ final class AppState: ObservableObject {
             return
         }
         let cleaned = TranscriptSanitizer.collapseRepeatedPhrases(spokenWords)
-        guard let command = CommandValidator.validate(cleaned) else {
+        if presentsUI, spokenApps.names.isEmpty { spokenApps = .installed() }
+        guard let command = CommandValidator.validate(cleaned).map(repairSpokenCommand) else {
             appendLog("[Action] Invalid command skipped: '\(cleaned)'")
             return
         }
@@ -1041,15 +1062,14 @@ final class AppState: ObservableObject {
         // asked for visible speech→text while talking). Command execution
         // still waits for the final below.
         guard isFinal else {
-            if previousVoiceDetected, endpointPartial != transcript {
-                endpointPartial = transcript
-                endpointPartialChangedAt = Date()
-                partialPlan = nil
-            }
+            if livePartial.isEmpty, assistantState == .listening { assistantState = .recording }
+            livePartial = transcript
+            warmVoiceDuringUtterance()
             return
         }
-        let candidate = partialPlan
-        partialPlan = nil
+        livePartial = ""
+        warmedVoiceForUtterance = false
+        if assistantState == .recording { assistantState = .listening }
         PipelineTrace.current?.event("transcript_received", fields: ["characters": String(transcript.count)], text: transcript)
         if !enrollmentActive && recoverDisplayIfRequested(transcript) { return }
 
@@ -1072,9 +1092,7 @@ final class AppState: ObservableObject {
         }
 
         // ── Single entry point ───────────────────────────────────
-        // Whisper delivers discrete finals per VAD-segmented utterance.
-        // The batch path below is the SOLE command entry (the old Apple
-        // streaming dual-path was removed with SFSpeechRecognizer).
+        // LiveCommandListener delivers one final per spoken phrase.
         // (isFinal is guaranteed here by the early return above.)
 
         dbManager.saveEvent(
@@ -1112,7 +1130,12 @@ final class AppState: ObservableObject {
         let lowerTranscript = transcript.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         if Self.sessionExitPhrases.contains(where: { lowerTranscript.contains($0) }) {
             appendLog("[VoiceSession] Explicit exit phrase detected: '\(transcript)'")
+            sessionExits += 1
             transitionToSessionState(.idle, reason: "exit phrase detected")
+            if voiceModeEnabled, TranscriptSanitizer.containsWakeWord(transcript) {
+                stopMicrophone(cancelPill: false)
+                showLiveFeedback("Live listening is off.", icon: "mic.slash")
+            }
             return
         }
 
@@ -1158,13 +1181,7 @@ final class AppState: ObservableObject {
         }
 
         if hasWakeWord {
-            rawSegments = transcriptForCommand
-                .replacingOccurrences(of: "(?i)\\bjarvis\\b", with: "|",
-                                       options: [.regularExpression, .caseInsensitive])
-                .split(separator: "|", omittingEmptySubsequences: true)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                // "Jarvis." splits into "." — punctuation is not a command.
-                .filter { $0.contains { $0.isLetter || $0.isNumber } }
+            rawSegments = Self.commandsAddressedToJarvis(transcriptForCommand, isActionable: isActionable)
             appendLog("[Voice] segments count: \(rawSegments.count) (from wake-word split)")
             NSLog("[Voice] split into %d raw segments", rawSegments.count)
 
@@ -1174,12 +1191,16 @@ final class AppState: ObservableObject {
                 // follow-up utterance is accepted WITHOUT a second "Jarvis".
                 // The old code cleared the flag at the end of this same call
                 // and dropped the transcript — exactly why wake + pause failed.
-                extendSessionTimeout(forCommand: "wake word only")
+                armFollowUp()
                 appendLog("[Voice] wake word alone — session armed, listening for the follow-up command.")
                 return
             }
             // Consumed by this transcript's command segments.
             pendingWakeWordDetected = false
+        } else if isSessionValid, !awaitingCommandAfterWake, !isActionable(transcriptForCommand) {
+            // The window after a command also hears ordinary conversation.
+            appendLog("[VoiceSession] Ignored: '\(transcriptForCommand)' is not a command.")
+            return
         } else if isSessionValid {
             rawSegments = [transcriptForCommand]
             pendingWakeWordDetected = false
@@ -1201,11 +1222,25 @@ final class AppState: ObservableObject {
             return
         }
 
+        awaitingCommandAfterWake = false
+        if let verb = danglingVerb {
+            danglingVerb = nil
+            // "Jarvis, open …" then "Chrome": one command with a pause in it.
+            if !hasWakeWord, !isActionable(rawSegments[0]) { rawSegments[0] = "\(verb) \(rawSegments[0])" }
+        }
+        if let last = rawSegments.last, let verb = LiveEndpoint.danglingVerb(last) {
+            rawSegments.removeLast()
+            danglingVerb = verb
+            armFollowUp()
+            appendLog("[Voice] '\(verb)' has no target yet — listening for the rest.")
+            if rawSegments.isEmpty { return }
+        }
+
         // ── Clean each segment ────────────────────────────────────────
         var cleanedCommands: [String] = []
         for segment in rawSegments {
             guard let cmd = TranscriptSanitizer.cleanVoiceSegment(segment, onLog: { [weak self] in self?.appendLog($0) }) else { continue }
-            cleanedCommands.append(cmd)
+            cleanedCommands.append(repairSpokenCommand(cmd))
         }
 
         if cleanedCommands.isEmpty, hasWakeWord {
@@ -1213,7 +1248,7 @@ final class AppState: ObservableObject {
             // Arm the session so the follow-up needs no second "Jarvis".
             pendingWakeWordDetected = true
             pendingWakeWordDetectedAt = now
-            extendSessionTimeout(forCommand: "wake word only")
+            armFollowUp()
             appendLog("[Voice] wake word without a command — session armed, listening for the follow-up command.")
             return
         }
@@ -1232,18 +1267,21 @@ final class AppState: ObservableObject {
 
         lastBatchHandledTranscript = TranscriptSanitizer.normalizeCompact(transcriptForCommand)
 
-        for validated in sanitized {
-            let prepared = candidate.flatMap { $0.text == validated ? $0.steps : nil }
-            let priority = CommandPriority.classify(validated)
+        let exits = sessionExits
+        for (index, validated) in sanitized.enumerated() {
+            // A high-priority command replaces the one running. Commands spoken
+            // together must all run, so only the first may do that.
+            let priority = index == 0 ? CommandPriority.classify(validated) : .normal
             let accepted = commandQueue.enqueue(text: validated, priority: priority) { [weak self] in
                 if self?.voiceModeRequiresVerify == true {
                     await self?.verifyThenRunCommand(validated, evidence: evidence,
-                        wakeWordDetected: hasWakeWord, preparedPlan: prepared)
+                        wakeWordDetected: hasWakeWord)
                 } else {
-                    await self?.runCommand(validated, preparedPlan: prepared)
+                    await self?.runLiveCommand(validated, sessionExits: exits)
                 }
             }
             if accepted && voiceModeRequiresVerify { verificationQueued = true }
+            if accepted && !voiceModeRequiresVerify { extendSessionTimeout(forCommand: validated) }
             if !accepted {
                 appendLog("[Voice] dropped: queue rejected '\(validated)' (see [Queue] line above).")
             }
@@ -1263,97 +1301,85 @@ final class AppState: ObservableObject {
         appendLog("Voice mode \(voiceModeEnabled ? "enabled" : "disabled")\(voiceModeRequiresVerify ? "" : " (wake word only — verification off)").")
     }
 
-    // MARK: - Speech session helpers (Whisper era)
-    //
-    // Utterances are VAD-segmented and self-isolated: each silence boundary
-    // finishes one STT-core recording whose transcript arrives via STTRouter.
-    // No session restart is ever needed (that was an SFSpeechRecognizer
-    // cumulative-buffer workaround — retired with the Apple recognizer).
-    //
-    // NOTE: maybeExecuteLiveVoiceCommand (the old dual-path entry) was
-    // deleted here — the batch path in handleTranscript is the SOLE entry.
-    // isActionableCommand / prepareVoiceCommandCandidate /
-    // truncateAtFillerBoundary went with it (dual-path only).
+    // MARK: - Live commands
 
-    /// Acoustic wake word heard (only fires when a real engine is enabled —
-    /// see WakeWordDetector). Anchors the pending-wake state so the command
-    /// about to be spoken is accepted even if the transcript never contains
-    /// "Jarvis", and confirms audibly so the user knows the mic is hot.
-    private func handleAcousticWakeWord() {
-        guard isLiveListening, voiceModeEnabled, !isStoppingMicrophone, !isTTSSpeaking else { return }
-        pendingWakeWordDetected = true
-        pendingWakeWordDetectedAt = Date()
-        appendLog("[Wake] Acoustic wake word detected — pre-roll anchored.")
-        // Tink is the system's subtle cue; NSSound plays nothing when the
-        // user's sound is off — that is their setting, not a failure.
+    /// Follow-ups need no wake word until the session window closes.
+    var acceptsFollowUp: Bool {
+        voiceModeEnabled && voiceSessionState == .active && (sessionExpiresAt ?? .distantPast) >= Date()
+    }
+
+    /// "Jarvis" was said alone: whatever comes next is the command.
+    private func armFollowUp() {
+        extendSessionTimeout(forCommand: "wake word only")
+        sessionExpiresAt = max(sessionExpiresAt ?? .distantPast, Date().addingTimeInterval(Self.pendingWakeWordGraceSeconds))
+        awaitingCommandAfterWake = true
+        guard presentsUI else { return }
         NSSound(named: "Tink")?.play()
+        showLiveFeedback("Listening…", icon: "waveform")
     }
 
-    private func liveSilenceDuration(now: Date, fallback: TimeInterval) -> TimeInterval {
-        guard voiceModeEnabled, !enrollmentActive, !isTTSSpeaking else { return fallback }
-        let decision = Self.liveEndpoint(partial: endpointPartial,
-            stableFor: now.timeIntervalSince(endpointPartialChangedAt),
-            inSession: voiceSessionState == .active && (sessionExpiresAt ?? .distantPast) >= now,
-            fallback: fallback)
-        if let command = decision.command, partialPlan == nil,
-           let native = coreNativeCommand(raw: command), native.count == 1 {
-            partialPlan = (command, RustPipeline.map(native))
-        }
-        return decision.silence
+    /// The parts of a phrase meant for Jarvis. Talk before the wake word is
+    /// ignored unless the wake word closes the phrase ("open Chrome, Jarvis").
+    nonisolated static func commandsAddressedToJarvis(_ text: String, isActionable: (String) -> Bool) -> [String] {
+        let parts = text.replacingOccurrences(of: "(?i)\\bjarvis\\b", with: "|", options: .regularExpression)
+            .split(separator: "|", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        // "Jarvis." splits into "." — punctuation is not a command.
+        let spoken = parts.dropFirst().filter { $0.contains { $0.isLetter || $0.isNumber } }
+        if !spoken.isEmpty { return Array(spoken) }
+        // One word is more likely a misheard greeting: "Hey Jarvis" as "Play Jarvis".
+        guard let before = parts.first, before.contains(" "), isActionable(before) else { return [] }
+        return [before]
     }
 
-    static func liveSilenceDuration(partial: String, stableFor: TimeInterval,
-                                    inSession: Bool, fallback: TimeInterval) -> TimeInterval {
-        liveEndpoint(partial: partial, stableFor: stableFor, inSession: inSession, fallback: fallback).silence
+    private static let commandOpeners: Set<String> = [
+        "open", "close", "launch", "start", "quit", "play", "pause", "resume", "stop", "cancel", "skip", "next", "previous",
+        "mute", "unmute", "set", "increase", "decrease", "raise", "lower", "turn", "volume", "brightness", "search", "find",
+        "show", "create", "make", "take", "go", "run", "switch", "shuffle",
+    ]
+
+    /// True when a phrase without the wake word reads as a command.
+    func isActionable(_ text: String) -> Bool {
+        let words = LiveEndpoint.words(text)
+        guard let first = words.first(where: { !["please", "and", "then", "now", "also", "can", "you", "okay", "ok"].contains($0) })
+        else { return false }
+        return Self.commandOpeners.contains(first)
+            || QuickInfoMatcher.match(words.joined(separator: " ")) != nil
+            || matchedAutomation(for: text) != nil
     }
 
-    /// Longest live command recording. Commands are short; a recording this
-    /// long means background sound is holding the gate open.
-    nonisolated static let maxStreamingRecordingSeconds: TimeInterval = 15
-    /// Once the live transcript has words and stops changing for this long,
-    /// the speaker has finished even if the room is too loud to read as silence.
-    nonisolated static let stablePartialEndSeconds: TimeInterval = 1.4
-    /// A recording that has heard no words by now was opened by background
-    /// sound; close it so the next real utterance starts a fresh one.
-    nonisolated static let noWordsEndSeconds: TimeInterval = 6
-
-    /// Why a streaming (Apple / Moonshine) recording should end now, or nil
-    /// to keep listening.
-    nonisolated static func streamingEndReason(silence: TimeInterval, silenceNeeded: TimeInterval, partial: String,
-                                   partialStableFor: TimeInterval, recordingFor: TimeInterval) -> String? {
-        if silence >= silenceNeeded { return "silence detected" }
-        let hasWords = partial.contains { $0.isLetter || $0.isNumber }
-        if hasWords, partialStableFor >= stablePartialEndSeconds { return "speech finished" }
-        if !hasWords, recordingFor >= noWordsEndSeconds { return "no speech heard" }
-        if recordingFor >= maxStreamingRecordingSeconds { return "recording limit reached" }
-        return nil
+    /// Repairs a misheard app name; a bare app name means "open it".
+    func repairSpokenCommand(_ command: String) -> String {
+        let bare = command.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        let app = AppAliasResolver.knownAppName(bare.lowercased())
+            ?? spokenApps.names.first { $0.caseInsensitiveCompare(bare) == .orderedSame }
+        let repaired = app.map { "open \($0)" } ?? spokenApps.repair(command)
+        if repaired != command { appendLog("[Voice] heard '\(command)' → '\(repaired)'") }
+        return repaired
     }
 
-    private static func liveEndpoint(partial: String, stableFor: TimeInterval, inSession: Bool,
-                                     fallback: TimeInterval) -> (silence: TimeInterval, command: String?) {
-        let normalized = partial.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-        let words = normalized.split(whereSeparator: \.isWhitespace)
-        if let last = words.last, ["and", "for", "to", "in", "then", "with", "or"].contains(last) {
-            return (max(fallback, 0.85), nil)
-        }
-        let hasWakeWord = words.first?.trimmingCharacters(in: .punctuationCharacters) == "jarvis"
-        guard stableFor >= 0.2, inSession || hasWakeWord else { return (fallback, nil) }
-        let command = (hasWakeWord ? words.dropFirst() : words[...])
-            .joined(separator: " ").trimmingCharacters(in: .punctuationCharacters)
-        // Only exact, target-free commands can close early. A partial is
-        // never supplied to the executor or used to authorize a command.
-        switch command {
-        case "pause", "pause music", "mute", "unmute", "next song", "previous song": return (0.25, command)
-        default: return (fallback, nil)
-        }
+    /// Runs a live command and reports the outcome where the user is looking,
+    /// since Jarvis itself is usually behind other windows.
+    private func runLiveCommand(_ command: String, sessionExits exits: Int) async {
+        lastLiveResult = nil
+        let results = commandResults.sink { [weak self] in self?.lastLiveResult = $0 }
+        await runCommand(command)
+        results.cancel()
+        if !Task.isCancelled, exits == sessionExits { extendSessionTimeout(forCommand: command) }
+        guard let result = lastLiveResult, result.outcome != CommandOutcome.cancelled.rawValue,
+              QuickInfoMatcher.match(command.lowercased()) == nil else { return }
+        showLiveFeedback(result.message, icon: result.outcome == CommandOutcome.success.rawValue ? "checkmark" : "exclamationmark.triangle")
     }
 
-    private func warmVoiceDuringUtterance(now: Date) {
+    private func showLiveFeedback(_ text: String, icon: String) {
+        guard presentsUI else { return }
+        FloatPanel.show(text: text, icon: icon, duration: 2, title: "Jarvis", meta: "Live listening")
+    }
+
+    private func warmVoiceDuringUtterance() {
         guard !warmedVoiceForUtterance, voiceModeEnabled, voiceModeRequiresVerify,
               voiceProfileReady, !enrollmentActive, !voiceProfileResetting, !isTTSSpeaking,
-              now.timeIntervalSince(recordingStartedAt) >= 1.6,
-              TranscriptSanitizer.containsWakeWord(endpointPartial) ||
-                (voiceSessionState == .active && (sessionExpiresAt ?? .distantPast) >= now)
+              TranscriptSanitizer.containsWakeWord(livePartial) || acceptsFollowUp
         else { return }
         warmedVoiceForUtterance = true
         Task(priority: .utility) { [weak self] in
@@ -1378,10 +1404,7 @@ final class AppState: ObservableObject {
                 alpha: smoothingFactor
             )
         } else {
-            // Seed with the first observed level instead of smoothing up from
-            // -160 dB: crossing the -42 dB start threshold took ~5 callbacks
-            // (~250 ms) of ramp, which is the main reason VAD onset was late
-            // and the pre-roll had to exist at all.
+            // Seed with the first level so the meter does not ramp up from -160 dB.
             smoothedAudioLevelDB = level
             smoothedAudioLevelSeeded = true
         }
@@ -1399,47 +1422,6 @@ final class AppState: ObservableObject {
         let quantizedDB = (smoothedAudioLevelDB * 2).rounded() / 2
         if quantizedDB != audioTelemetry.decibels {
             audioTelemetry.decibels = quantizedDB
-        }
-
-        let now = Date()
-        let levelElapsed = lastAudioLevelAt.map { now.timeIntervalSince($0) } ?? 0
-        lastAudioLevelAt = now
-        let wasCalibrating = voiceGate.isCalibrating
-        voiceGate.observe(smoothedAudioLevelDB, inVoice: previousVoiceDetected, elapsed: levelElapsed)
-        if wasCalibrating, !voiceGate.isCalibrating {
-            appendLog(String(format: "[Voice] Room noise %.0f dB — speech starts above %.0f dB, ends below %.0f dB.",
-                             voiceGate.noiseFloorDB, voiceGate.startThresholdDB, voiceGate.continueThresholdDB))
-        }
-
-        let voice = voiceGate.isVoice(smoothedAudioLevelDB, wasVoice: previousVoiceDetected)
-        if voice {
-            lastVoiceTimestamp = now
-            if !previousVoiceDetected {
-                previousVoiceDetected = true; recordingStartedAt = now
-                endpointPartial = ""
-                endpointPartialChangedAt = now
-                warmedVoiceForUtterance = false
-                partialPlan = nil
-                assistantState = .recording
-                appendLog(String(format: "Recording started (voice %.0f dB, room %.0f dB).",
-                                 smoothedAudioLevelDB, voiceGate.noiseFloorDB))
-            }
-            warmVoiceDuringUtterance(now: now)
-            if activeLiveSpeechModel == .moonshine { MoonshineStreamingRecognizer.shared.begin() }
-            else { AppleStreamingRecognizer.shared.begin() }
-        }
-        if previousVoiceDetected,
-           let reason = Self.streamingEndReason(
-               silence: voice ? 0 : now.timeIntervalSince(lastVoiceTimestamp),
-               silenceNeeded: voice ? .infinity : liveSilenceDuration(now: now, fallback: 0.65),
-               partial: endpointPartial,
-               partialStableFor: now.timeIntervalSince(endpointPartialChangedAt),
-               recordingFor: now.timeIntervalSince(recordingStartedAt)) {
-            previousVoiceDetected = false
-            appendLog("Recording ended (\(reason)).")
-            if activeLiveSpeechModel == .moonshine { MoonshineStreamingRecognizer.shared.end() }
-            else { AppleStreamingRecognizer.shared.end() }
-            if assistantState != .executing { assistantState = .listening }
         }
     }
 

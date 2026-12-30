@@ -344,7 +344,6 @@ function controls() {
     ${line('Verify commands', '', switchFor('verifyAction', 'Verify commands'))}
     ${line('Spoken replies', '', switchFor('spoken', 'Spoken replies'))}
     ${line('Hands-free', 'Listen for “Jarvis” while live listening is on.', `<select id="handsFree" aria-label="Hands-free mode"><option value="off">On demand</option><option value="on">Always on</option></select>`)}
-    ${line('Live speech', '', `<select data-pref="engine" aria-label="Live speech model">${$('#liveModel').innerHTML}</select>`)}
     ${line('Workspace folder', '', `<select class="folder-select" aria-label="Workspace folder">${folderOptions(S.scope)}</select>`)}
     <div class="row-actions"><button class="plain" data-goto="voice">Manage voice profile</button><button class="plain" data-sheet="behavior">Assistant behavior</button></div>`, {pop: true});
   $('#handsFree').onchange = event => act('handsFree', {enabled: event.target.value === 'on'});
@@ -383,7 +382,7 @@ function behaviorSheet() {
   dialog('behavior', 'Assistant behavior', `<div class="group">
     ${line('Spoken replies', 'Read confirmations aloud.', switchFor('spoken', 'Spoken replies'))}
     ${line('Hands-free mode', 'Listen for the wake word while live listening is on.', switchFor('handsFree', 'Hands-free mode'))}
-    ${line('Follow-up window', 'Seconds to keep listening after each command.', '<span class="unit"><input class="field num" type="number" min="1" max="10" data-pref="timeout" aria-label="Follow-up window">sec</span>')}
+    ${line('Follow-up window', 'Seconds to give the next command without saying “Jarvis”.', '<span class="unit"><input class="field num" type="number" min="1" max="10" data-pref="timeout" aria-label="Follow-up window">sec</span>')}
     ${line('More controls', 'Session memory and assistant details.', nativeButton('Open', 'settingsDetails', {group: 'behavior'}))}
   </div><p class="note">These settings are stored on this Mac.</p>`);
 }
@@ -741,7 +740,7 @@ function renderSetup(setup, model) {
     ${m.installed && !m.busy ? `<span class="pill ok">${icon('check')}Installed</span>` : `<span class="value" role="status">${esc(m.status)}</span>`}
     ${m.busy ? nativeButton('Cancel', 'cancelSpeechModel', {id: m.id}) : !m.installed && m.available ? nativeButton('Download', 'installSpeechModel', {id: m.id}, 'cta') : ''}</div></div>`).join('');
   for (const m of setup.speechModels) {
-    for (const option of $$('#shortcutModel option, #liveModel option').filter(option => option.value === m.id)) {
+    for (const option of $$('#shortcutModel option').filter(option => option.value === m.id)) {
       option.disabled = !m.installed; option.textContent = (NAMES[m.id] ?? m.name) + (m.installed ? '' : ' (not installed)');
     }
   }

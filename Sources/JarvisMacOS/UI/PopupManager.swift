@@ -11,12 +11,13 @@ enum FloatPanel {
     private static var surface: DesktopPanelSurface?
     private static var dismissTask: Task<Void, Never>?
 
-    static func show(text: String, icon: String, duration: TimeInterval = 3.0) {
+    static func show(text: String, icon: String, duration: TimeInterval = 3.0,
+                     title: String = "Quick Answer", meta: String = "System information") {
         let clock = icon.hasPrefix("clock")
         let calendar = icon.hasPrefix("calendar")
         let values: [String: Any] = [
-            "title": "Quick Answer", "text": text, "kind": clock ? "time" : calendar ? "calendar" : "info",
-            "meta": clock ? "Local system clock" : calendar ? "Local calendar" : "System information",
+            "title": title, "text": text, "kind": clock ? "time" : calendar ? "calendar" : "info",
+            "meta": clock ? "Local system clock" : calendar ? "Local calendar" : meta,
             "duration": duration * 1000
         ]
         dismissTask?.cancel()

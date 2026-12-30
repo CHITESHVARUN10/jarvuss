@@ -1,22 +1,16 @@
 import Foundation
 
-/// Live-listening voice gate that measures the room instead of assuming it.
-///
-/// The old gate used fixed levels (start above -42 dB, stop below -50 dB).
-/// A normal room with a fan or laptop hum idles around -41 dB, so silence
-/// opened a recording the moment the mic came on and the recording never
-/// closed: the level never dropped to -50 dB, no transcript was produced,
-/// and "Jarvis, …" did nothing. This gate tracks the background noise floor
-/// and sets both thresholds relative to it, keeping the old fixed values as
-/// the minimums for quiet rooms.
+/// Voice gate that measures the room instead of assuming it. It tracks the
+/// background noise floor and sets both thresholds relative to it, with fixed
+/// minimums for quiet rooms.
 struct AdaptiveVoiceGate {
     /// Speech must rise this far above the background to start a recording.
     static let startMarginDB: Float = 4
     /// Speech ends once the level falls back within this margin of the floor.
     static let continueMarginDB: Float = 2
     /// Quiet-room thresholds: never trigger below these levels.
-    static let minimumStartDB: Float = -42
-    static let minimumContinueDB: Float = -50
+    var minimumStartDB: Float = -42
+    var minimumContinueDB: Float = -50
 
     /// Falling toward a quieter level is fast: dips between words reveal the floor.
     private static let fallRate: Float = 0.1
@@ -27,20 +21,19 @@ struct AdaptiveVoiceGate {
     /// The first half second after the mic opens only measures the room.
     static let calibrationSeconds: TimeInterval = 0.5
 
+    init(minimumStartDB: Float = -42, minimumContinueDB: Float = -50) {
+        self.minimumStartDB = minimumStartDB
+        self.minimumContinueDB = minimumContinueDB
+    }
+
     private(set) var noiseFloorDB: Float = -160
     private(set) var isSeeded = false
     private var calibrationRemaining: TimeInterval = calibrationSeconds
 
     var isCalibrating: Bool { !isSeeded || calibrationRemaining > 0 }
 
-    var startThresholdDB: Float { max(Self.minimumStartDB, noiseFloorDB + Self.startMarginDB) }
-    var continueThresholdDB: Float { max(Self.minimumContinueDB, noiseFloorDB + Self.continueMarginDB) }
-
-    mutating func reset() {
-        noiseFloorDB = -160
-        isSeeded = false
-        calibrationRemaining = Self.calibrationSeconds
-    }
+    var startThresholdDB: Float { max(minimumStartDB, noiseFloorDB + Self.startMarginDB) }
+    var continueThresholdDB: Float { max(minimumContinueDB, noiseFloorDB + Self.continueMarginDB) }
 
     /// Feeds one smoothed level. `inVoice` slows the floor's rise while a
     /// recording is open; `elapsed` is the time since the previous level.

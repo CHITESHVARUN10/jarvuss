@@ -194,7 +194,6 @@ final class DesktopSession {
             "original": dictation.copyOriginalEnabled, "recordLimit": dictation.recordingLimitMinutes,
             "resultDuration": dictation.cardDismissSeconds, "eventLog": app.eventLoggingEnabled,
             "dictationLog": app.dictationDevLogEnabled, "timeout": app.sessionTimeoutSeconds,
-            "engine": LiveSpeechModel.selected.rawValue,
             "shortcutEngine": ShortcutSpeechModel.selected.rawValue,
             "modelIdle": dictation.modelIdleMinutes,
             "locale": UserDefaults.standard.string(forKey: "jarvis.liveSpeech.locale") ?? "en-IN"
@@ -220,7 +219,7 @@ final class DesktopSession {
             subtitle = live ? "Say “Jarvis” followed by a command." : "Run a command, find a file, or dictate at your cursor."
         }
         let assistant: [String: Any] = [
-            "live": live, "mic": app.micActive, "liveEngine": app.activeLiveSpeechModel.rawValue,
+            "live": live, "mic": app.micActive, "liveEngine": "apple",
             "handsFree": app.voiceModeEnabled, "canUseVoiceMode": app.canUseVoiceMode,
             "working": app.assistantState == .processing || app.assistantState == .executing,
             "error": app.microphoneError != nil,
@@ -474,11 +473,6 @@ final class DesktopSession {
         case "threshold":
             if let threshold = Double(text), threshold.isFinite, app.voiceProfileReady {
                 app.voiceVerificationThreshold = min(0.95, max(0.50, threshold))
-            }
-        case "engine":
-            if let engine = LiveSpeechModel(rawValue: text),
-               engine != .moonshine || (try? speechModels.runtime(text)) != nil {
-                UserDefaults.standard.set(text, forKey: "jarvis.liveSpeech.engine")
             }
         case "shortcutEngine":
             if let engine = ShortcutSpeechModel(rawValue: text),

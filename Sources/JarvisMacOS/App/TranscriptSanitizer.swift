@@ -12,12 +12,12 @@ enum TranscriptSanitizer {
     /// Spellings speech engines produce for a spoken "Jarvis". Safe anywhere:
     /// none of them is a common word.
     private static let wakeVariants = try! NSRegularExpression(
-        pattern: #"\b(?:jarvis(?:'s|es)?|jervis|javis|jarvas|jarvus|jarviss|jarbis|jarviz|jarves|jaarvis|jarwis|jar vis)\b"#,
+        pattern: #"\b(?:jarvis(?:'s|es)?|jervis|javis|jarvas|jarvus|jarviss|jarbis|jarviz|jarves|jaarvis|jarwis|jarvish|jarvesh|jar vis)\b"#,
         options: [.caseInsensitive])
     /// Real names or fragments that only mean "Jarvis" when they open the
     /// utterance, optionally after "hey" / "okay".
     private static let leadingWakeVariants = try! NSRegularExpression(
-        pattern: #"^(\W*(?:(?:hey|hi|ok|okay)\W+)?)(?:travis|charvis|chavis|garvis|jarvi|jarv)\b"#,
+        pattern: #"^(\W*(?:(?:hey|hi|ok|okay)\W+)?)(?:travis|charvis|chavis|garvis|jawa|jargus|jarvi|jarv)\b"#,
         options: [.caseInsensitive])
 
     /// Rewrites misheard wake words to "Jarvis" so the wake-word split and
@@ -42,8 +42,11 @@ enum TranscriptSanitizer {
         if result.normalized != result.beforeNormalization {
             onLog?("[Normalize] '\(result.beforeNormalization)' → '\(result.normalized)'")
         }
-        guard let validated = CommandValidator.validate(result.capped) else {
-            if !result.capped.isEmpty { onLog?("[Validator] Rejected segment: '\(result.capped)'") }
+        // Several commands in one breath run past the core's eight-word cap;
+        // cutting them would silently drop the last ones.
+        let command = result.normalized.split(separator: " ").count <= 40 ? result.normalized : result.capped
+        guard let validated = CommandValidator.validate(command) else {
+            if !command.isEmpty { onLog?("[Validator] Rejected segment: '\(command)'") }
             return nil
         }
         return validated

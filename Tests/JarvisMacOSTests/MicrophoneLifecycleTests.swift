@@ -142,18 +142,6 @@ final class MicrophoneLifecycleTests: XCTestCase {
         XCTAssertEqual(history.snapshot(seconds: 2).samples, Array(15...22).map(Float.init))
     }
 
-    func testLiveEndpointRequiresAStableCompleteCommandAndWakeContext() {
-        func endpoint(_ text: String, stable: Double = 0.25, inSession: Bool = false) -> Double {
-            AppState.liveSilenceDuration(partial: text, stableFor: stable, inSession: inSession, fallback: 0.65)
-        }
-        XCTAssertEqual(endpoint("Jarvis, pause."), 0.25)
-        XCTAssertEqual(endpoint("next song", inSession: true), 0.25)
-        XCTAssertEqual(endpoint("pause"), 0.65)
-        XCTAssertEqual(endpoint("Jarvis pause", stable: 0.1), 0.65)
-        XCTAssertEqual(endpoint("Jarvis pause and"), 0.85)
-        XCTAssertEqual(endpoint("Jarvis pause notifications"), 0.65)
-    }
-
     func testVoiceSampleEncodesFloatWavAndMeasuresItsSamples() throws {
         let url = directory.appendingPathComponent("level.wav")
         let sample = VoiceAudioSample(samples: [0.125, -0.125], sampleRate: 16000)

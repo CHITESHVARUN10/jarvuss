@@ -6,7 +6,6 @@ struct NoirVoicePage: View {
     @State private var showEnrollment = false
     @State private var confirmRetrain = false
     @State private var confirmClear = false
-    @AppStorage("jarvis.liveSpeech.engine") private var liveSpeechEngine = "apple"
     @AppStorage("jarvis.liveSpeech.locale") private var liveSpeechLocale = "en-IN"
 
     var body: some View {
@@ -116,14 +115,7 @@ struct NoirVoicePage: View {
             NoirSectionHeading(title: "Recognition")
             NoirCard {
                 VStack(spacing: 0) {
-                    NoirSettingRow(title: "Live speech", sub: "Applies when you restart listening.") {
-                        Picker("Live speech recognizer", selection: $liveSpeechEngine) {
-                            Text("Apple · on device").tag("apple")
-                            Text("Moonshine v2 Medium").tag("moonshine")
-                        }.labelsHidden().frame(width: 215)
-                    }
-                    NoirDivider()
-                    NoirSettingRow(title: "Language", sub: "For example en-IN, en-US, or en-GB.") {
+                    NoirSettingRow(title: "Live listening language", sub: "Uses Apple Speech on this Mac. For example en-IN, en-US, or en-GB.") {
                         TextField("Speech language", text: $liveSpeechLocale).textFieldStyle(.roundedBorder).frame(width: 120)
                     }
                     NoirDivider()
