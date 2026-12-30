@@ -10,7 +10,7 @@ final class ScreenMarks {
     enum Shape: Equatable { case ring, arrow, note, highlight, underline }
     /// A pointer also goes with the next request or after a minute.
     enum Life { case drawing, marking, pointer }
-    private struct Group { let id = UUID(); var name: String, layers: [CALayer], life: Life, hold: Hold?, numbers: [ScreenElement] = [] }
+    private struct Group { let id = UUID(); var name: String, layers: [CALayer], life: Life, hold: Hold?, numbers: [ScreenElement] = [], isSmall = false }
     /// The place in an app that marks belong to.
     private struct Hold: @unchecked Sendable {
         let app: NSRunningApplication
@@ -44,6 +44,8 @@ final class ScreenMarks {
     var isPointing: Bool { groups.contains { $0.life == .pointer } }
     /// The numbered things on screen, in order, while their numbers show.
     var numbers: [ScreenElement] { groups.last { !$0.numbers.isEmpty }?.numbers ?? [] }
+    /// Numbers on controls did their work after one click. Numbered videos stay.
+    var numbersAreSmall: Bool { groups.last { !$0.numbers.isEmpty }?.isSmall ?? false }
     /// What was asked for, so the assistant knows what "the cat" is.
     var drawings: [String] { groups.filter { $0.life != .pointer }.map(\.name) }
 
@@ -278,7 +280,7 @@ final class ScreenMarks {
 
     /// Numbers or outlines several things at once. Each frame is the whole card
     /// of a video or result, or the control itself.
-    func mark(_ items: [(item: ScreenElement, frame: CGRect)], numbered: Bool, in app: NSRunningApplication) {
+    func mark(_ items: [(item: ScreenElement, frame: CGRect)], numbered: Bool, small: Bool = false, in app: NSRunningApplication) {
         guard let first = items.first, var hold = Self.hold(app, items.map(\.item)) else { return }
         hold.areas = items.map(\.frame)
         holding = hold
@@ -287,32 +289,34 @@ final class ScreenMarks {
         for (index, entry) in items.enumerated() {
             guard let screen = Self.screen(at: CGPoint(x: entry.frame.midX, y: entry.frame.midY)) ?? Self.screen(at: first.frame.origin), let root = canvas(for: screen) else { continue }
             let box = entry.frame.applying(Self.flip(screen))
-            let layer = numbered ? Self.badge(index + 1, on: box, scale: screen.backingScaleFactor) : Self.outline(box, scale: screen.backingScaleFactor)
+            let layer = numbered ? Self.badge(index + 1, on: box, small: small, scale: screen.backingScaleFactor) : Self.outline(box, scale: screen.backingScaleFactor)
             if animated {
                 let pop = CABasicAnimation(keyPath: "opacity")
                 pop.fromValue = 0
                 pop.toValue = 1
                 pop.duration = 0.18
-                pop.beginTime = CACurrentMediaTime() + Double(index) * 0.03
+                pop.beginTime = CACurrentMediaTime() + Double(min(index, 12)) * 0.03
                 pop.fillMode = .backwards
                 layer.add(pop, forKey: "in")
             }
             add(layer, to: root, life: .pointer)
         }
-        if numbered, let last = groups.indices.last { groups[last].numbers = items.map(\.item) }
+        if numbered, let last = groups.indices.last { (groups[last].numbers, groups[last].isSmall) = (items.map(\.item), small) }
     }
 
-    private static func badge(_ number: Int, on box: CGRect, scale: CGFloat) -> CALayer {
-        let text = NSAttributedString(string: "\(number)", attributes: [.font: NSFont.systemFont(ofSize: 18, weight: .bold), .foregroundColor: NSColor.white])
-        let size = text.size(), side: CGFloat = 32, width = max(side, ceil(size.width) + 18)
+    private static func badge(_ number: Int, on box: CGRect, small: Bool, scale: CGFloat) -> CALayer {
+        let text = NSAttributedString(string: "\(number)", attributes: [.font: NSFont.systemFont(ofSize: small ? 11 : 18, weight: .bold), .foregroundColor: NSColor.white])
+        let size = text.size(), side: CGFloat = small ? 18 : 32, width = max(side, ceil(size.width) + (small ? 8 : 18))
         let layer = CALayer(), label = CATextLayer()
         // Inside the corner of a large card, and beside the start of a small control.
         let inside = box.width > 90 && box.height > 60
         layer.frame = CGRect(x: inside ? box.minX + 8 : max(4, box.minX - width - 6), y: inside ? box.maxY - side - 8 : box.midY - side / 2, width: width, height: side)
-        layer.cornerRadius = side / 2
+        // Dense toolbars leave no room beside a control, so a small number sits on its corner.
+        if small { layer.frame.origin = CGPoint(x: max(2, box.minX - width / 3), y: box.maxY - side * 0.7) }
+        layer.cornerRadius = small ? 5 : side / 2
         layer.backgroundColor = CGColor(srgbRed: 0.2, green: 0.36, blue: 0.95, alpha: 1)
         layer.borderColor = .white
-        layer.borderWidth = 2
+        layer.borderWidth = small ? 1 : 2
         layer.shadowColor = .black
         layer.shadowOpacity = 0.45
         layer.shadowRadius = 5

@@ -24,7 +24,10 @@ final class Logger {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let timestamp = formatter.string(from: Date())
-        let line = "[\(timestamp)] \(Self.entersSecret(event) ? "(a request to enter a password was left out)" : event)"
+        // Queue and speech diagnostics may wrap a note in other text.
+        let privateNote = event.range(of: #"(?i)\b(remember for|in [^,\n]{1,64},? always) "#, options: .regularExpression) != nil
+        let safe = privateNote ? "(app note left out)" : Self.entersSecret(event) ? "(a request to enter a password was left out)" : event
+        let line = "[\(timestamp)] \(safe)"
         let persisted = line + "\n"
 
         print(line)

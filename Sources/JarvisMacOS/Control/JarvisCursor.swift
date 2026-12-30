@@ -64,6 +64,18 @@ final class JarvisCursor {
         }
     }
 
+    /// The hand closes while it holds something.
+    func hold(_ holds: Bool) { set { [arrow] _ in arrow.transform = holds ? CATransform3DMakeScale(0.82, 0.82, 1) : CATransform3DIdentity } }
+
+    /// Keeps up with what it holds, without an animation of its own.
+    func carry(to target: CGPoint) {
+        guard let screen = prepare(for: target) else { return }
+        position = target
+        body.removeAnimation(forKey: "move")
+        let end = local(target, in: screen)
+        set { $0.position = end }
+    }
+
     func press() {
         let dip = CASpringAnimation(keyPath: "transform.scale")
         dip.fromValue = 0.72

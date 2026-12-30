@@ -79,14 +79,43 @@ Spotify for music controls.
   Jarvis reuses the bundled punctuation model across dictations. Qwen handles
   list and self-correction formatting.
 - Control apps, browser tabs, files, projects, Spotify, volume, and displays.
-- Find and open files through Finder, arrange windows, scroll, and control browser
-  videos by voice, without a model.
-- Try Live control: Jarvis clicks named buttons with its own cursor and asks before
-  sending, paying or deleting.
-- Combine commands into routines triggered by a phrase.
+- Find and open files through Finder, scroll, and control browser videos by voice,
+  without a model.
+- Let Jarvis click with its own cursor. Your pointer stays where it is. Say “show
+  numbers” to number every button, then “click 2”.
+- Open the link inside a message: “open that link in Brave”.
+- Drag windows and items: “drag this window to the left”.
+- Take screenshots straight to the clipboard, or say “save a screenshot” for a file.
+- See everything that is open: “show me all the running apps” opens Mission Control.
+- Ask to be told: “tell me when the download is done”.
+- Combine commands into routines triggered by a phrase, or say “save that as
+  morning setup” after doing something once.
+- Keep notes for an app, such as “in Mail, always sign with Best”. The assistant
+  gets them only when that app is in front or you name it.
+- Undo the last request with “undo that”.
+- Get honest results. Jarvis shows a check mark only for an effect it confirmed,
+  and says when it could not check. Sending, paying and deleting ask first.
 - Turn on live listening and say “Jarvis, …”. Follow-up commands need no wake word.
 - Choose a dark theme, accent color, orb style, glass finish, and readable text size.
-- Review command activity and correct misunderstood requests locally.
+- Review command activity and correct misunderstood requests locally. History stays
+  in one SQLite file on your Mac, with no database to install.
+
+## Things to say
+
+In live listening, start with “Jarvis”. In assistant mode, just talk.
+
+| Say | What happens |
+| --- | --- |
+| “Open Safari and scroll down” | Opening starts before you finish the sentence |
+| “Show numbers”, then “click 7” | Clicks the button with that number |
+| “Open that link in Chrome” | Opens the link from the message in front |
+| “Go to Downloads” | Opens the folder |
+| “Drag this window to the top right” | Holds the title bar and moves the window |
+| “Take a screenshot” | Copies it, ready to paste |
+| “Show me all the running apps” | Opens Mission Control |
+| “Tell me when this build is done” | Watches the window and tells you |
+| “Save the last 3 steps as focus” | Makes a routine you start with “focus” |
+| “Remember for Mail: keep replies short” | Saves a note for that app |
 
 ## Shortcuts
 

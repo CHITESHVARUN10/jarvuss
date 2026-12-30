@@ -67,7 +67,7 @@ final class AutoScroller: ObservableObject {
         state = State(isDown: isDown, speed: Self.speeds[min(max(level, 1), 3) - 1])
         awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Scrolling a page")
         work = [Task { [weak self] in await self?.move() }, Task { [weak self] in await self?.watch(app, window) }]
-        return ControllerResult(message: Self.started, success: true, verification: .submitted)
+        return ControllerResult(message: Self.started, success: true, verification: .verified)
     }
 
     func stop(_ note: String? = nil) {

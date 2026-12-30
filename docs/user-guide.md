@@ -196,8 +196,8 @@ before sharing. Stopping/cancelling cannot undo completed actions.
   - “Close the settings page” or “close this” closes that panel, dialog or menu and
     leaves the app open. “Which tabs are open?” lists the browser’s tabs, and “close
     the GitHub and YouTube tabs” closes them by name.
-  - “Take a screenshot of this” saves the screen with the marks on it and without
-    the orb.
+  - “Take a screenshot” copies the screen, with its marks and without the orb, so you
+    can paste it anywhere. “Save a screenshot to the desktop” makes a file instead.
   - “List the Wi-Fi networks” writes the list on a card you can drag, copy or close.
   - “Search …” uses the search field of the app in front; in a browser it searches
     the web. “The first option” after that means the first result.
@@ -217,6 +217,37 @@ before sharing. Stopping/cancelling cannot undo completed actions.
     the same confirmations apply. Your request and the names of buttons in the
     front app are sent to that program’s provider, and so are text and pictures you
     allow it to see; password fields are skipped.
+- **Quick control**: these need no model. Clicking and dragging items need Live
+  control.
+  - “Show numbers” numbers every button and link you can see; “click 2” uses one.
+    Jarvis also shows numbers when two things share the name you said.
+  - “Open that link”, “open the GitHub link in Brave” or “open the second link”
+    opens the link from the message in front. If several fit, they get numbers.
+  - “Drag this window to the left”, “drag Safari to the top right”, “drag the window
+    around” and “drag it here” hold the title bar with Jarvis’s cursor. “Drag the
+    blue card to Done” drags something inside a window; some apps ignore this. Dropping on Trash or
+    Send asks first. Your own click, key or scroll stops it.
+  - “Show me all the running apps” opens Mission Control. “List the running apps”
+    writes them out.
+  - “Go to D Drive” finds a folder with a similar name, such as “D-drive”, in your
+    home folder or on a connected disk.
+  - Opening an app and scrolling start before you finish speaking. Everything else
+    waits for the whole sentence.
+  - A check mark means Jarvis saw the result. “Sent, not checked” means the command
+    was accepted, but Jarvis had no way to confirm it.
+- **Tell me when…**: “the download is done”, “this build fails”, “this page
+  changes”, “I see Ready” or “Loading disappears”. Jarvis reads the window that was
+  in front and tells you once. “What are you watching?” lists them and “stop
+  watching” ends them. It watches up to five things for two hours, never in
+  terminal apps or windows with password fields. Nothing it reads leaves the Mac.
+- **Save that as…**: after a request works, say “save that as morning setup”, or
+  “save the last 3 steps as focus”. “Watch what I do” records your requests until you
+  save them; “stop recording” drops them. It records requests to Jarvis, not your own
+  clicks. A step such as “open that” is refused, since it depends on the screen.
+- **App notes**: “in Mail, always sign with Best” or “remember for WhatsApp: keep
+  replies short”. Up to five notes per app, also in Settings → General → Assistant
+  behavior. The assistant gets a note only when that app is in front or named.
+  “Forget my notes for Mail” removes them. Never store passwords there.
 - **Live control** (off by default; Settings → General → Assistant behavior, or
   “turn on Live control”): “click Continue”, “click that” for whatever is under
   your pointer, “point to Search”. Jarvis draws its own cursor, never moves

@@ -73,7 +73,10 @@ const PHRASES: &[(&str, &str)] = &[
     (r"eject (?:the |my |all |all the )?(?:external )?(?:drives?|disks?|usb(?: drive)?)", "system.eject"),
     (r"(?:quit|close) (?:all|every)(?: (?:the |my |open |running )*(?:apps?|applications?))|(?:quit|close) everything", "app.quit_all"),
     (r"hide (?:all )?(?:the )?(?:other apps|others|other windows|everything else)", "app.hide_others"),
-    (r"(?:what|which) (?:apps|applications) are (?:open|running)|(?:list|show)(?: me)? (?:the |all |all the )?(?:open|running) (?:apps|applications)|(?:(?:list|show|tell)(?: me)? )?(?:what|which)(?: all)?(?: the| my)? (?:apps|applications)(?: that)?(?: are)?(?: currently)? (?:open|running)(?:(?: in)?(?: the)? background)?(?: on (?:my|the|this) (?:mac|computer))?", "info.apps"),
+    (r"(?:list|name)(?: me)? (?:the |all |all the |my )?(?:(?:open|running) )?(?:apps|applications)(?: (?:that are )?(?:open|running))?(?:(?: in)?(?: the)? background)?", "info.apps"),
+    // People want to see their apps, not read their names.
+    (r"(?:(?:what|which|how many)(?: all)?(?: the| my)? (?:apps|applications)|(?:show|see|let me see|i want to see)(?: me)? (?:(?:which|what|how many)(?: all)? )?(?:the |all |all the |my |all my )?(?:(?:open|running) )?(?:apps|applications|windows))(?: (?:that|which|do i have|i have|are|is|currently|all|now|right now|there))*(?: (?:open|opened|running))?(?:(?: in| on)?(?: the| my)? background)?(?: on (?:my|the|this) (?:mac|computer|screen))?", "system.mission_control"),
+    (r"(?:close|exit|leave|hide) mission control", "mission.close"),
     (r"how many tabs (?:are|do i have|have i got)(?: (?:there|currently))?(?: open(?:ed)?)?(?: (?:here|in (?:brave|chrome|safari|the browser|this window)))?|(?:list|show)(?: me)? (?:all )?(?:the |my )?(?:open )?tabs|(?:what|which) tabs (?:are|do i have) open", "info.tabs"),
     (r"(?:how much|what(?:'s| is)(?: my| the)?) (?:free |available )?(?:disk |storage )?(?:storage|space|disk space)(?: (?:is|do i have|have i got))?(?: (?:left|free|available|remaining))*(?: on (?:my|the|this) (?:mac|computer|disk))?|(?:check|show)(?: me)? (?:the |my )?(?:free )?(?:storage|disk space)", "info.storage"),
     (r"how much (?:free )?(?:ram|memory)(?: (?:is|do i have))?(?: (?:left|free|available|used|in use|being used))*|(?:check|show)(?: me)? (?:the |my )?(?:ram|memory)(?: usage)?", "info.memory"),
@@ -96,7 +99,7 @@ const PHRASES: &[(&str, &str)] = &[
     (r"page up", "scroll.page_up"),
     (r"copy(?: (?:that|this|it|the selection|the selected text))?", "edit.copy"),
     (r"cut(?: (?:that|this|it|the selection))?", "edit.cut"),
-    (r"paste(?: (?:that|this|it))?(?: here)?", "edit.paste"),
+    (r"paste(?: (?:that|this|it|(?:the |my |that )?(?:screenshot|screen shot|picture|image|link|clipboard)))?(?: here)?", "edit.paste"),
     (r"undo(?: (?:the |that |your )?(?:last )?(?:pasting|paste|typing|text|scrolling|scroll|move|click|drawing|change)| (?:that|this|it|the last (?:change|thing|step|action)|(?:everything|what|all) you(?: just)? did))?|(?:take|put) (?:that|it) back(?: (?:how|the way) it was)?", "edit.undo"),
     (r"redo(?: (?:that|this|it))?", "edit.redo"),
     (r"select (?:all|everything)(?: (?:the )?text)?", "edit.select_all"),
@@ -131,6 +134,31 @@ fn window_target(raw: &str) -> String {
     if has(&format!(r"(?i)^{WINDOW}$"), raw.trim()) { return String::new(); }
     let name = replace(r"(?i)^(?:the|my) |(?: window| app)$", raw.trim(), "");
     alias::resolve(&name)
+}
+
+/// "Drag this window to the right": held by its title bar and moved, at the same size.
+fn dragging(text: &str) -> Option<A> {
+    let name = r"([\w .'&+-]{1,60}?)";
+    let little = r"(a (?:little|bit|little bit)|slightly)";
+    let spot = r"(?:(?:to|towards?|into|in|at|onto|over) )*(?:the |my )?((?:top|bottom|upper|lower)[ -](?:left|right)|left|right|top|bottom|up|down|cent(?:er|re)|middle|around|here|(?:other|next|second) (?:screen|display|monitor))(?: (?:side|edge|corner))?(?: of (?:the |my )?(?:screen|display))?";
+    let end = format!(r"(?: {little})? {spot}(?: {little})?$");
+    let g = captures(&format!(r"^(?:drag|slide|pull|shift|nudge)(?: and (?:drag|move))? {name}{end}"), text)
+        .or_else(|| captures(&format!(r"^(?:hold|grab|take|pick up) (?:on to |onto )?{name} and (?:drag|move|pull|slide)(?: (?:it|that|this))?{end}"), text))
+        .or_else(|| captures(&format!(r"^move {name} {little} {spot}()$"), text))
+        .or_else(|| captures(&format!(r"^move {name}() {spot} {little}$"), text))
+        .or_else(|| captures(&format!(r"^move {name}() (around)()$"), text))?;
+    let whole = replace(r"(?i) window$", &g[0], "");
+    let is_window = has(&format!(r"(?i)^{WINDOW}$"), &g[0]) || whole != g[0] || alias::known_name(&whole).is_some();
+    if !is_window { return None; }
+    let place = g[2].to_lowercase().replace('-', " ").replace("upper", "top").replace("lower", "bottom").replace("centre", "center").replace("middle", "center");
+    let place = replace(r"^(?:other|next|second) .*", &replace("^down$", &replace("^up$", &place, "top"), "bottom"), "next");
+    full("window.drag", &window_target(&g[0]), &place, i32::from(!g[1].is_empty() || !g[3].is_empty()))
+}
+
+/// "Drag the first card to Done": two things in the same window.
+fn drag_item(text: &str) -> Option<A> {
+    let g = captures(r"^drag (?:and drop )?(?:the |this |that )?(.{1,60}?) (?:to|onto|into|on|over to|next to|and drop it (?:on|onto|in|into)) (?:the )?(.{1,60})$", text)?;
+    full("ui.drag", &g[0], &g[1], 0)
 }
 
 fn windows(text: &str) -> Option<A> {
@@ -396,14 +424,16 @@ const ENTRY: &str = r"videos|(?:search )?results|posts|articles|stories|thumbnai
 /// "that are currently visible on my screen" adds nothing to "the videos".
 const SEEN: &str = r"(?: (?:that|which|what|is|are|i|you|we|can|could|see|have|visible|currently|right|now|here|there|shown|showing|displayed|on|in|at|the|my|this|your|screen|page|window|with|as|from|numbers?|one|two|three|1|2|3|123|only|just))*";
 const ORDINAL: &str = r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d{1,2}(?:st|nd|rd|th)";
-const CARDINAL: &str = r"one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2}";
+const CARDINAL: &str = r"one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|\d{1,2}";
 
 /// One means the first; minus one is the last.
 fn place_number(word: &str) -> i32 {
     let word = word.to_lowercase();
     let names = [("first", "one"), ("second", "two"), ("third", "three"), ("fourth", "four"), ("fifth", "five"), ("sixth", "six"),
         ("seventh", "seven"), ("eighth", "eight"), ("ninth", "nine"), ("tenth", "ten")];
+    let teens = ["eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
     if word == "last" { return -1; }
+    if let Some(index) = teens.iter().position(|n| *n == word) { return index as i32 + 11; }
     names.iter().position(|n| n.0 == word || n.1 == word).map(|i| i as i32 + 1)
         .unwrap_or_else(|| word.trim_end_matches(char::is_alphabetic).parse().unwrap_or(0))
 }
@@ -426,6 +456,37 @@ fn entries(text: &str) -> Option<A> {
         return full("entry.open", &g[0].to_lowercase(), "", place_number(&g[1]));
     }
     None
+}
+
+/// "Open that link in Brave", "click on the Hugging Face link".
+fn links(text: &str) -> Option<A> {
+    let within = r"(?: (?:in|from|inside|on) (?:the|this|that|his|her|their|my) (?:last |latest )?(?:message|chat|e-?mail|mail|page|note|text|conversation))?";
+    let g = captures(&format!(r"^(?:open|visit|follow|launch|go to|click(?: on)?|tap(?: on)?)(?: up)? ((?:the |that |this |my )*)(.{{0,60}}?) ?(?:web )?(?:link|url)(?: (?:number|no\.?) ({CARDINAL}))?(?: (?:over )?(?:there|here))?{within}(?: (?:in|with|using|on) (?:the |my |a )?([\w .]{{2,30}}?))?$"), text)?;
+    let (name, place) = (g[1].trim(), g[3].trim());
+    // A tab, window or list is not a browser, and settings or folders only mention links.
+    if has(r"(?i)\b(?:tab|window|message|chat|page|sidebar|menu|corner|top|bottom|left|right)\b", place) || has(r"(?i)\b(?:and|settings?|folder|file|about|with)\b|^(?:a|an|any|new)\b", name) { return None; }
+    let number = if has(&format!(r"(?i)^(?:{ORDINAL})$"), name) { place_number(name) } else { place_number(&g[2]) };
+    let name = if number != 0 { "" } else if name.is_empty() && has(r"(?i)\bthis\b", &g[0]) { "this" } else { name };
+    full("link.open", name, place, number)
+}
+
+/// "Show numbers" puts one on every control, and "click 2" then uses it.
+fn numbers(text: &str) -> Option<A> {
+    let things = r"(button|link|control|field|icon|option|thing|item|element)s?";
+    let some = r"(?:(?:all|every|each|of|the|these|those) )*";
+    if has(&format!(r"(?i)^(?:show|display|put|add|turn on|give)(?: me)? (?:the |all )?numbers(?: (?:on|for|over|to) (?:everything|(?:the |my |this )?(?:screen|page|app)))?{SEEN}$"), text)
+        || has(&format!(r"(?i)^number (?:everything|all){SEEN}$"), text) { return command("mark.controls"); }
+    if let Some(g) = captures(&format!(r"^(?:number|(?:show|display|put|add)(?: me)? (?:the )?numbers (?:on|for|over|next to|beside)) {some}{things}{SEEN}$"), text) {
+        let kind = g[0].to_lowercase();
+        return on("mark.controls", if ["button", "link", "field"].contains(&kind.as_str()) { &kind } else { "" });
+    }
+    let verb = r"(?:click|tap|choose|select|pick)(?: on)?";
+    if let Some(g) = captures(&format!(r"^(?:{verb} (?:the )?(?:number |no\.? )?|(?:press |hit |play )?(?:the )?number )({CARDINAL})$"), text) {
+        return full("entry.open", "", "", place_number(&g[0]));
+    }
+    // Speech writes the short numbers as words that sound the same.
+    let g = captures(r"^(?:click|tap)(?: on)?(?: number)? (won|to|too|for|ate)$", text)?;
+    full("entry.open", "", "", match g[0].to_lowercase().as_str() { "won" => 1, "for" => 4, "ate" => 8, _ => 2 })
 }
 
 /// "Type here" starts typing whatever is said until "stop typing".
@@ -473,7 +534,7 @@ fn numbered_tab(text: &str) -> Option<A> {
 }
 
 fn screen(raw: &str, text: &str) -> Option<A> {
-    if let Some(action) = numbered_tab(text).or_else(|| entries(text)).or_else(|| closing_tabs(text)).or_else(|| closing_panel(text)).or_else(|| dictating(raw.trim())) { return Some(action); }
+    if let Some(action) = numbered_tab(text).or_else(|| entries(text)).or_else(|| links(text)).or_else(|| numbers(text)).or_else(|| closing_tabs(text)).or_else(|| closing_panel(text)).or_else(|| dictating(raw.trim())) { return Some(action); }
     if let Some(action) = typing_into(raw.trim()).or_else(|| clearing(text)) { return Some(action); }
     // Typed text is literal: keep its capitals and closing punctuation.
     if let Some(g) = captures(r"^(?:(?:(?:hey|ok|okay) )?jarvis[, ]+|please )*type(?: in| out)?:? (.+)$", raw.trim()) {
@@ -728,26 +789,107 @@ fn everyday(text: &str) -> Option<A> {
     None
 }
 
+// Targets are literal. In particular, "thanks" can be part of a signature.
+#[uniffi::export]
+pub fn personal_command(raw: String) -> Option<A> {
+    personal_commands(&raw)
+}
+
+fn personal_commands(raw: &str) -> Option<A> {
+    if raw.len() > 4096 { return None; }
+    let text = replace(r"(?i)^(?:(?:(?:hey|ok|okay) )?jarvis[, ]+|please |(?:can|could|would) you )+", raw.trim(), "");
+    let text = text.trim_end_matches(['.', '!', '?']);
+    if !has(r"(?i)^(?:stop|what|watch|start|tell|let|notify|save|remember|in|forget) ", text) { return None; }
+    match text.to_lowercase().as_str() {
+        "stop watching" => return command("watch.stop"),
+        "what are you watching" => return command("watch.list"),
+        "watch what i do" | "start recording" => return command("routine.record"),
+        "stop recording" => return command("routine.stop"),
+        _ => {}
+    }
+    if let Some(g) = captures(r"^(?:tell me|let me know|notify me) when (.+)$", text) {
+        let condition = &g[0];
+        for (pattern, kind) in [
+            (r"^the download (?:is done|finishes)$", "download"),
+            (r"^(?:this|the) build (?:is done|finishes)$", "build"),
+            (r"^(?:this|the) build fails$", "failure"),
+            (r"^this page changes$", "page"),
+            (r"^(?:this is done|it(?: is|['’]s) finished)$", "done"),
+            (r"^(?:i see|it says) (.+)$", "appears"),
+            (r"^(.+) appears$", "appears"),
+            (r"^(.+) (?:disappears|is gone)$", "gone"),
+        ] {
+            if let Some(parts) = captures(pattern, condition) {
+                let target = parts.first().map_or("", |s| s.trim_matches(['"', '“', '”']));
+                if !parts.is_empty() && target.trim().is_empty() { return None; }
+                return full("watch.start", target, kind, 0);
+            }
+        }
+        return None;
+    }
+    if let Some(g) = captures(&format!(r"^(?:(?:save|remember) that|save the last ({CARDINAL}|100) (?:steps?|commands?)) as (?:a routine called )?(.+)$"), text) {
+        if has(r"(?i)^(?:(?:a|an) )?(?:pdf|document|file|image|picture|png|jpe?g|text file|word document|csv|docx|mp[34])\b|\.\w{2,5}$", &g[1]) { return None; }
+        let count = place_number(&g[0]);
+        if count == 0 && !g[0].is_empty() { return None; }
+        return full("routine.save", &g[1], "", count);
+    }
+    let app = r"([\w][\w .&'+-]{0,63}?)";
+    for pattern in [
+        format!(r"^in {app},? always (.+)$"),
+        format!(r"^remember for {app}[:,] *(.+)$"),
+    ] {
+        if let Some(g) = captures(&pattern, text) { return full("notes.add", &g[1], &g[0], 0); }
+    }
+    // Speech recognizers often leave out the colon. Require an exact known app in that case.
+    if let Some(g) = captures(r"^remember for (.+)$", text) {
+        for (end, _) in g[0].match_indices(' ').take(4).collect::<Vec<_>>().into_iter().rev() {
+            let name = &g[0][..end];
+            if alias::known_name(name).is_some() { return full("notes.add", &g[0][end+1..], name, 0); }
+        }
+    }
+    if let Some(g) = captures(&format!(r"^(what are|forget) my notes for {app}$"), text) {
+        return on(if g[0].eq_ignore_ascii_case("forget") { "notes.forget" } else { "notes.list" }, &g[1]);
+    }
+    None
+}
+
 /// One spoken clause → one direct action.
 pub fn parse(raw: &str) -> Option<A> {
+    if let Some(action) = personal_commands(raw) { return Some(action); }
     // "Can you click can you click on Save" was started twice.
     let raw = &replace(r"(?i)^((?:can|could|would) you )?(\w+) (?:can|could|would) you (?:please )?\2\b", raw.trim(), "$2");
     let text = replace(r"(?i)\s+(?:for me|right now|now)$", &clean_search(raw), "");
     if text.is_empty() || text.len() > 600 { return None; }
     if let Some(command) = crate::app_commands::parse(raw) { return Some(A::App { command }); }
     if let Some(action) = chats(&text) { return Some(action); }
+    if let Some(action) = dragging(&text) { return Some(action); }
+    if let Some(command) = shot(&text) { return Some(command); }
     // Names may contain "and"; a new action after it starts another step.
     if !has(r"(?i)^type\b", &text) && has(&format!(r"(?i)\b(?:and|then|also)\s+(?:(?:then|also|please)\s+)*(?:{}|volume|brightness|switch|go|press|click|type|scroll|copy|paste|cut|save|minimi[sz]e|maximi[sz]e|hide|lock|take|move|put|delete|rename|empty|undo|refresh|reload)\b",
         crate::planner::ACTION_VERBS.join("|")), &text) { return None; }
     if let Some(action) = screen(raw, &text) { return Some(action); }
     for (pattern, op) in PHRASES {
-        if has(&format!(r"(?i)^(?:{pattern})$"), &text) { return command(op); }
+        if has(&format!(r"(?i)^(?:{pattern})$"), &text) { return if *op == "mission.close" { on("key.press", "escape") } else { command(op) }; }
     }
+    if let Some(action) = drag_item(&text) { return Some(action); }
     if let Some(action) = timer(&text).or_else(|| player(&text)).or_else(|| everyday(&text)).or_else(|| scrolling(&text)) { return Some(action); }
     if let Some(g) = captures(r"^(?:(?:calculate|compute|what is|what's|whats|how much is) )?(.+)$", &text) {
         if let Some(result) = calculate(&g[0]) { return full("info.calculate", &g[0], &result, 0); }
     }
     create(raw).or_else(|| files(&text, &text)).or_else(|| assistant(&text)).or_else(|| windows(&text)).or_else(|| apps(&text))
+}
+
+/// A screenshot goes to the clipboard unless a file was asked for.
+fn shot(text: &str) -> Option<A> {
+    let kinds = |part: &str| PHRASES.iter().find(|(pattern, op)| op.starts_with("screenshot.") && *op != "screenshot.record" && has(&format!(r"(?i)^(?:{pattern})$"), part)).map(|found| found.1);
+    let file = r"(?: (?:to|on|in|as) (?:the |my |a )?(?:desktop|file|downloads|documents|disk|pictures))?";
+    if let Some(g) = captures(r"^(.+?) (?:and |then )+(?:copy|put)(?: (?:it|that|this))?(?: (?:to|on|in|into|onto) (?:the |my )?clipboard)?$", text) { return command(kinds(&g[0])?); }
+    if let Some(g) = captures(r"^(?:copy) (?:a |the )?(screenshot(?: of .+)?)$", text) { return command(kinds(&g[0])?); }
+    if let Some(g) = captures(r"^(.+?) (?:to|on|in|into) (?:the |my )?clipboard$", text) { return command(kinds(&g[0])?); }
+    if let Some(g) = captures(&format!(r"^(.+?) (?:and |then )+(?:save|keep|store)(?: (?:it|that|this))?{file}$"), text) { return full(kinds(&g[0])?, "", "", 1); }
+    if let Some(g) = captures(&format!(r"^save (?:a |the |this )?(screenshot(?: of (?:this|the) (?:window|app|page|tab|screen))?){file}$"), text) { return full(kinds(&g[0])?, "", "", 1); }
+    if let Some(g) = captures(r"^(.+?) (?:to|on|in|as) (?:the |my |a )?(?:desktop|file)$", text) { return full(kinds(&g[0])?, "", "", 1); }
+    None
 }
 
 fn is_direct(action: &A) -> bool { matches!(action, A::Desktop { .. } | A::FileTask { .. } | A::App { .. }) }
@@ -883,7 +1025,12 @@ pub fn is_risky_control(label: String) -> bool {
 /// Safety verdict for clauses the user must confirm on screen. The general
 /// word filter would otherwise reject "delete" before Jarvis could ask.
 pub fn asks_first(raw: &str) -> bool {
-    matches!(parse(raw), Some(A::FileTask { .. })) || matches!(parse(raw), Some(A::Desktop { command }) if ["system.empty_trash", "mark.clear"].contains(&command.op.as_str()))
+    // Personal commands treat their targets as data, never as instructions to execute.
+    match parse(raw) {
+        Some(A::FileTask { .. }) => true,
+        Some(A::Desktop { command }) => matches!(command.op.as_str(), "system.empty_trash" | "mark.clear" | "notes.add" | "watch.start"),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -901,6 +1048,54 @@ mod tests {
     }
 
     #[test]
+    fn watches_only_known_conditions() {
+        for (words, kind, target) in [
+            ("the download is done", "download", ""), ("the download finishes", "download", ""),
+            ("this build is done", "build", ""), ("the build finishes", "build", ""), ("this build fails", "failure", ""),
+            ("this page changes", "page", ""), ("this is done", "done", ""), ("it's finished", "done", ""),
+            ("I see Ready", "appears", "Ready"), ("it says All clear", "appears", "All clear"),
+            ("Next appears", "appears", "Next"), ("Loading disappears", "gone", "Loading"), ("Loading is gone", "gone", "Loading"),
+        ] {
+            for prefix in ["tell me", "let me know", "notify me"] {
+                let raw = format!("{prefix} when {words}");
+                assert_eq!(parse(&raw), full("watch.start", target, kind, 0), "{raw}");
+            }
+        }
+        assert_eq!(op("stop watching"), "watch.stop");
+        assert_eq!(op("what are you watching?"), "watch.list");
+        assert_eq!(op("tell me when the meeting is"), "none");
+    }
+
+    #[test]
+    fn saves_spoken_requests() {
+        for phrase in ["save that as", "remember that as", "save that as a routine called"] {
+            assert_eq!(op(&format!("{phrase} morning setup")), "routine.save:morning setup");
+        }
+        for words in ["3 steps", "three commands"] {
+            assert_eq!(parse(&format!("save the last {words} as focus")), full("routine.save", "focus", "", 3));
+        }
+        assert_eq!(op("watch what I do"), "routine.record");
+        assert_eq!(op("start recording"), "routine.record");
+        assert_eq!(op("stop recording"), "routine.stop");
+        assert_eq!(op("start recording the screen"), "screenshot.record");
+        for phrase in ["save that as a PDF", "save that as report.txt", "save the last 0 steps as focus"] {
+            assert_eq!(op(phrase), "none");
+        }
+    }
+
+    #[test]
+    fn notes_need_an_explicit_instruction() {
+        assert_eq!(parse("in Mail, always sign with Best, thanks"), full("notes.add", "sign with Best, thanks", "Mail", 0));
+        assert_eq!(parse("remember for WhatsApp: keep replies short"), full("notes.add", "keep replies short", "WhatsApp", 0));
+        assert_eq!(parse("remember for WhatsApp keep replies short"), full("notes.add", "keep replies short", "WhatsApp", 0));
+        assert!(!op("remember for tomorrow to buy milk").starts_with("notes."));
+        assert_eq!(op("what are my notes for Mail"), "notes.list:Mail");
+        assert_eq!(op("forget my notes for Mail"), "notes.forget:Mail");
+        assert!(!op("in Spotify play a song").starts_with("notes."));
+        assert!(!op("in Mail, send this").starts_with("notes."));
+    }
+
+    #[test]
     fn everyday_phrases_have_one_meaning() {
         for (raw, expected) in [
             ("Scroll down.", "scroll.down"), ("scroll to the top", "scroll.top"), ("copy that", "edit.copy"), ("hey jarvis paste", "edit.paste"),
@@ -912,7 +1107,7 @@ mod tests {
             ("turn on bluetooth", "system.bluetooth_on"), ("turn on dark mode", "system.dark_on"), ("take a screenshot", "screenshot.full"),
             ("take a screenshot of this window", "screenshot.window"), ("empty the trash", "system.empty_trash"), ("restart the mac", "system.restart"),
             ("force quit chrome", "app.force_quit:Google Chrome"), ("quit all apps", "app.quit_all"), ("hide slack", "app.hide:slack"),
-            ("what apps are open", "info.apps"), ("how much storage is left", "info.storage"), ("how much ram is free", "info.memory"),
+            ("what apps are open", "system.mission_control"), ("list the open apps", "info.apps"), ("how much storage is left", "info.storage"), ("how much ram is free", "info.memory"),
             ("what is my ip address", "info.ip"), ("press enter", "key.press:return"), ("press command shift t", "key.press:cmd+shift+t"),
             ("type hello world", "type.text:hello world"), ("Type Hello, World!", "type.text:Hello, World!"), ("click the send button", "ui.click:send"),
             ("click that button over there", "ui.click_pointer"), ("press the save button", "ui.click:save"), ("point to the search field", "ui.point:search"),
@@ -945,7 +1140,7 @@ mod tests {
             ("type here is the plan", "type.text 0here is the plan"), ("type that currently this application has edges", "type.text 0currently this application has edges"),
             ("type that is fine", "type.text 0that is fine"), ("type this is great", "type.text 0this is great"), ("type hello world", "type.text 0hello world"),
             ("close the Gmail tab", "tab.close_named 0Gmail"), ("close the new tab and the HTTPS tabs", "tab.close_named 0new tab|HTTPS"), ("close the tabs Gmail and GitHub", "tab.close_named 0Gmail|GitHub"), ("close this tab", "tab.close 0"),
-            ("how many tabs are open", "info.tabs 0"), ("list my tabs", "info.tabs 0"), ("show me which all applications are running background", "info.apps 0"), ("which apps are open", "info.apps 0"),
+            ("how many tabs are open", "info.tabs 0"), ("list my tabs", "info.tabs 0"), ("show me which all applications are running background", "system.mission_control 0"), ("which apps are open", "system.mission_control 0"),
             ("can you move the window to the centre of my screen", "window.center 0"), ("put this window in the middle", "window.center 0"), ("move the window to the top right corner", "window.top_right 0"),
             ("move this window to the top", "window.top 0"), ("take a screenshot of this", "screenshot.window 0"), ("take a screenshot", "screenshot.full 0"), ("take a screenshot of my screen", "screenshot.full 0"),
             ("undo the pasting", "edit.undo 0"), ("can you clear the screen", "mark.clear 0"), ("remove the numbers", "mark.clear 0numbers"), ("clear the outlines from the screen", "mark.clear 0pointers"), ("remove the drawings", "mark.clear 0"),
@@ -956,6 +1151,46 @@ mod tests {
         ] { assert_eq!(command(raw), expected, "{raw}"); }
         for raw in ["close all other tabs", "close the first tab", "close the other tab", "outline the plan for the essay", "number the pages in the document", "mark the first video", "write here"] {
             assert!(!matches!(parse(raw), Some(A::Desktop { command }) if ["tab.close_named", "mark.outline", "mark.number", "type.start"].contains(&command.op.as_str())), "{raw}");
+        }
+    }
+
+    #[test]
+    fn drags_screenshots_and_running_apps_need_no_model() {
+        let command = |raw: &str| match parse(raw) {
+            Some(A::Desktop { command }) => format!("{} {}{}@{}", command.op, command.value, command.target, command.place),
+            other => format!("{other:?}"),
+        };
+        for (raw, expected) in [
+            ("drag this window to the right", "window.drag 0@right"), ("Drag the window to the top left corner.", "window.drag 0@top left"), ("drag chrome a little to the left", "window.drag 1Google Chrome@left"),
+            ("hold this window and move it to the bottom right", "window.drag 0@bottom right"), ("grab the window and drag it down a bit", "window.drag 1@bottom"), ("move this window a little to the right", "window.drag 1@right"),
+            ("move this window around", "window.drag 0@around"), ("drag this window here", "window.drag 0@here"), ("drag it to the other screen", "window.drag 0@next"), ("move this window to the right", "window.right 0@"),
+            ("drag the first card to the Done column", "ui.drag 0first card@Done column"), ("drag the slider to the right", "ui.drag 0slider@right"),
+            ("take a screenshot", "screenshot.full 0@"), ("take a screenshot and copy it", "screenshot.full 0@"), ("take a screenshot to my clipboard", "screenshot.full 0@"), ("copy a screenshot of this window", "screenshot.window 0@"),
+            ("take a screenshot and save it to the desktop", "screenshot.full 1@"), ("save a screenshot", "screenshot.full 1@"), ("take a screenshot of this window and save it", "screenshot.window 1@"), ("paste the screenshot", "edit.paste 0@"),
+            ("show me all the apps running in the background", "system.mission_control 0@"), ("how many apps are open", "system.mission_control 0@"), ("which applications are running", "system.mission_control 0@"), ("show the running apps", "system.mission_control 0@"),
+            ("let me see all the applications which are running", "system.mission_control 0@"), ("open mission control", "system.mission_control 0@"), ("close mission control", "key.press 0escape@"), ("list the running apps", "info.apps 0@"),
+        ] { assert_eq!(command(raw), expected, "{raw}"); }
+        for raw in ["move the meeting around", "take a note and save it", "drag race"] {
+            assert!(!matches!(parse(raw), Some(A::Desktop { command }) if ["window.drag", "ui.drag"].contains(&command.op.as_str()) || command.op.starts_with("screenshot")), "{raw}");
+        }
+    }
+
+    #[test]
+    fn links_and_numbers_need_no_model() {
+        let command = |raw: &str| match parse(raw) {
+            Some(A::Desktop { command }) => format!("{} {}{}@{}", command.op, command.value, command.target, command.place),
+            other => format!("{other:?}"),
+        };
+        for (raw, expected) in [
+            ("click on the Hugging Face link", "link.open 0Hugging Face@"), ("open that link in my Brave Browser", "link.open 0@Brave Browser"), ("open the link", "link.open 0@"),
+            ("open this link", "link.open 0this@"), ("Open the GitHub link in Chrome.", "link.open 0GitHub@Chrome"), ("open the link in that message", "link.open 0@"),
+            ("open the link in the message in Safari", "link.open 0@Safari"), ("click the second link", "link.open 2@"), ("open link number 3", "link.open 3@"), ("open the last link", "link.open -1@"),
+            ("show numbers", "mark.controls 0@"), ("show me the numbers", "mark.controls 0@"), ("number everything on the screen", "mark.controls 0@"), ("put numbers on all the buttons", "mark.controls 0button@"),
+            ("number the links", "mark.controls 0link@"), ("number the videos", "mark.number 0videos@"), ("hide the numbers", "mark.clear 0numbers@"),
+            ("click 2", "entry.open 2@"), ("click number twelve", "entry.open 12@"), ("number 7", "entry.open 7@"), ("click to", "entry.open 2@"), ("choose 14", "entry.open 14@"),
+        ] { assert_eq!(command(raw), expected, "{raw}"); }
+        for raw in ["open a link in a new tab", "open the link settings", "open the folder with the link", "number the pages in the document", "press 2", "click to continue", "show the phone numbers", "linkedin", "open linkedin"] {
+            assert!(!matches!(parse(raw), Some(A::Desktop { command }) if ["link.open", "mark.controls", "entry.open"].contains(&command.op.as_str())), "{raw}: {:?}", parse(raw));
         }
     }
 

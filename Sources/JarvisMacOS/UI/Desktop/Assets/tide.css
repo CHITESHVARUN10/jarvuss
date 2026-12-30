@@ -118,6 +118,7 @@ button.event:hover{background:#ffffff09}
 .mark{width:20px;height:20px;flex:none;border-radius:50%;display:grid;place-items:center;background:#ffffff14;color:var(--dim)}
 .mark .i{width:12px;height:12px;stroke-width:2.6}
 .mark.done{background:#70e5a226;color:#8be5b4}
+.mark.sent{background:#ffffff1c;color:var(--dim)}
 .mark.failed{background:#ff8a7a26;color:#ffa79b}
 .mark.partly{background:#f3c18426;color:#f3c184}
 .steps{list-style:none;margin:0;padding:0;display:grid}

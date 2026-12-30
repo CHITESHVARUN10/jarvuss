@@ -12,12 +12,14 @@ struct DesktopCommandResult {
     let milliseconds: Int
 
     struct Step {
-        /// `skipped` never ran; `unknown` ran without its own result.
-        enum State: String { case done, failed, skipped, unknown }
+        /// `sent` ran, but its effect could not be checked. `skipped` never ran; `unknown` ran without its own result.
+        enum State: String { case done, sent, failed, skipped, unknown }
         let title: String
         var state: State = .skipped
         var message = ""
     }
+
+    var isChecked: Bool { !steps.contains { $0.state == .sent } }
 
     var values: [String: Any] {
         ["id": id.uuidString, "command": command, "outcome": outcome, "message": message, "ms": milliseconds,
@@ -94,7 +96,7 @@ final class DesktopSession {
 
     private func observeState() {
         Publishers.MergeMany([
-            app.objectWillChange, dictation.objectWillChange, fileLocations.objectWillChange,
+            app.objectWillChange, app.appNotes.objectWillChange, dictation.objectWillChange, fileLocations.objectWillChange,
             projects.objectWillChange, model.objectWillChange, login.objectWillChange, sound.objectWillChange,
             CommandTestHarness.shared.objectWillChange, recovery.objectWillChange, setupActions.objectWillChange,
             LiveControl.shared.objectWillChange, LiveAgent.shared.objectWillChange
@@ -273,6 +275,7 @@ final class DesktopSession {
             "dictation": ["formatted": dictation.lastPolished.isEmpty ? dictation.lastOriginal : dictation.lastPolished,
                           "original": dictation.copyOriginalEnabled ? dictation.lastOriginal : ""],
             "recent": app.recentCommands, "logCount": app.logs.count, "history": Array(app.logs.suffix(35).reversed()),
+            "appNotes": app.appNotes.notes.map { ["app": $0.app, "text": $0.text] },
             "folders": folders(), "routines": app.automations.map(routineValues), "actionTypes": actionTypes()
         ]
     }
@@ -406,7 +409,7 @@ final class DesktopSession {
             }
         case "setting": setPreference(key, value)
         case "agent": setAgent(args)
-        case "agentModels": LiveAgent.shared.refreshCatalog()
+        case "agentModels": if app.presentsUI { LiveAgent.shared.refreshCatalog() }
         case "appearance":
             setAppearance(key, value)
             return appearance.desktopValues
@@ -426,6 +429,14 @@ final class DesktopSession {
             try speechModels.install(args["id"] as? String ?? "", select: args["select"] as? Bool == true)
         case "cancelSpeechModel": speechModels.cancel(args["id"] as? String ?? "")
         case "cancelModel": model.cancel()
+        case "addAppNote", "removeAppNote":
+            guard let name = args["app"] as? String, let text = args["text"] as? String else { throw DesktopUIError("Enter an app and a note.") }
+            let result = action == "addAppNote"
+                ? app.appNotes.perform(DesktopCommand(op: .noteAdd, target: text, place: name))
+                : app.appNotes.remove(app: name, text: text)
+            guard result.success else { throw DesktopUIError(result.message) }
+            pushState(force: true)
+            return true
         case "chooseFolder":
             switch args["kind"] as? String {
             case "project": projects.choose(isRoot: true)
@@ -597,8 +608,11 @@ final class DesktopSession {
                       let text = row["target"] as? String, text.utf8.count <= 4096 else {
                     throw DesktopUIError("Choose a supported action and target.")
                 }
-                let step = AutomationAction(id: UUID(uuidString: row["id"] as? String ?? "") ?? UUID(),
+                var step = AutomationAction(id: UUID(uuidString: row["id"] as? String ?? "") ?? UUID(),
                     type: type, value: text, requiresPreviousSuccess: index > 0 && row["requires"] as? Bool == true)
+                if let old = existing?.actions.first(where: { $0.id == step.id && $0.type == type && $0.value == text }) {
+                    step.requiresAssistant = old.requiresAssistant
+                }
                 if let error = step.validationMessage { throw DesktopUIError(error) }
                 return step
             }

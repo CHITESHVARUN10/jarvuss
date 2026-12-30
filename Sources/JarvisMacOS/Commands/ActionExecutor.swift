@@ -8,7 +8,9 @@ struct ActionResult {
     let success: Bool
     let message: String
     let verification: EffectVerification
-    init(action: PlannedAction, success: Bool, message: String, verification: EffectVerification? = nil) {
+    let assistantActed: Bool?
+    init(action: PlannedAction, success: Bool, message: String, verification: EffectVerification? = nil, assistantActed: Bool? = nil) {
+        self.assistantActed = assistantActed
         self.action = action; self.success = success; self.message = message
         self.verification = success ? (verification ?? .submitted) : .failed
     }
@@ -130,7 +132,7 @@ final class ActionExecutor {
         guard !spoken.isEmpty, !result.success, !Task.isCancelled, Self.foundNothing(action, result.message) else { return result }
         let reply: ControllerResult? = await MainActor.run { LiveAgent.shared.isReady && !LiveAgent.shared.isBusy }
             ? LiveAgent.shared.run(spoken, afterFailed: action.description, because: result.message) : nil
-        return reply.map { ActionResult(action: action, success: $0.success, message: $0.message, verification: $0.verification) } ?? result
+        return reply.map { ActionResult(action: action, success: $0.success, message: $0.message, verification: $0.verification, assistantActed: $0.assistantActed) } ?? result
     }
 
     /// Refused, cancelled and half-done actions are never tried again.
@@ -139,7 +141,7 @@ final class ActionExecutor {
         case .openApp: message.hasPrefix("I couldn’t find an app")
         case .app(let command): command.op == "tabs.find" && (message.hasPrefix("I couldn’t find a match") || message.hasPrefix("Open Safari"))
         case .desktop(let command) where command.op == .openChat: message == "I couldn’t confirm the chat search." || message.hasPrefix("No matching chat")
-        case .desktop(let command): [.click, .point, .clickPointer, .typeText, .clearMarks, .markNumber, .markOutline, .openEntry, .closePanel, .closeNamedTab].contains(command.op) && (message.hasPrefix("I can’t find ") || message.contains(" controls named "))
+        case .desktop(let command): [.click, .point, .clickPointer, .typeText, .clearMarks, .markNumber, .markOutline, .openEntry, .openLink, .closePanel, .closeNamedTab].contains(command.op) && message.hasPrefix("I can’t find ")
         default: false
         }
     }
@@ -186,18 +188,18 @@ final class ActionExecutor {
             return await executeSystemInfo(infoAction)
 
         case .openURL(let url):
-            return openURL(url)
+            return await shown(openURL(url), in: Self.browser(nil))
 
         case .openURLInBrowser(let url, let browser):
-            return openURL(url, browser: browser)
+            return await shown(openURL(url, browser: browser), in: Self.browser(browser))
 
         case .searchWeb(let engine, let query):
-            return executeSearchWeb(engine: engine, query: query, action: action)
+            return await shown(executeSearchWeb(engine: engine, query: query, action: action), in: Self.browser(nil))
 
         case .openFolder(let path):
             let result = fileManager.openFolderResult(named: path)
-            return ActionResult(action: action, success: result.success,
-                                message: result.message)
+            return await shown(ActionResult(action: action, success: result.success, message: result.message),
+                               in: URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app"))
 
         case .openLatestFile(let folder):
             return openLatestFile(inFolder: folder)
@@ -215,14 +217,14 @@ final class ActionExecutor {
             let result = fileManager.createFileResult(named: name)
             if result.success { await created(name) }
             return ActionResult(action: action, success: result.success,
-                                message: result.message)
+                                message: result.message, verification: .verified)
 
         case .createFolder(let name):
             let existed = Foundation.FileManager.default.fileExists(atPath: createdURL(name).path)
             let result = fileManager.createFolderResult(named: name)
             if result.success, !existed { await created(name) }
             return ActionResult(action: action, success: result.success,
-                                message: result.message)
+                                message: result.message, verification: .verified)
 
         case .aiQuery(let query):
             if query.hasPrefix("blocked:") {
@@ -231,7 +233,7 @@ final class ActionExecutor {
             }
             if await LiveAgent.shared.isReady {
                 let result = await LiveAgent.shared.run(query)
-                return ActionResult(action: action, success: result.success, message: result.message, verification: result.verification)
+                return ActionResult(action: action, success: result.success, message: result.message, verification: result.verification, assistantActed: result.assistantActed)
             }
             let response: String
             if let client = ollamaClient as? OllamaClient {
@@ -246,7 +248,7 @@ final class ActionExecutor {
                 return ActionResult(action: action, success: false,
                                     message: OllamaClient.userMessage(for: response))
             }
-            return ActionResult(action: action, success: true, message: response)
+            return ActionResult(action: action, success: true, message: response, verification: .verified)
 
         case .installPreview(let pkg, let source):
             return ActionResult(action: action, success: false,
@@ -260,7 +262,7 @@ final class ActionExecutor {
                     UndoJournal.shared.record(back.title) { displayController.executeResult(back.action).success }
                 }
             }
-            return ActionResult(action: action, success: result.success, message: result.message)
+            return ActionResult(action: action, success: result.success, message: result.message, verification: result.verification)
 
         case .fileQuery(let query):
             return executeFileQuery(query, action: action)
@@ -284,6 +286,22 @@ final class ActionExecutor {
             let result = await pane.open()
             return ActionResult(action: action, success: result.success, message: result.message)
         }
+    }
+
+    /// Opening something worked when its app is in front.
+    private func shown(_ result: ActionResult, in app: URL?) async -> ActionResult {
+        guard result.success, let app else { return result }
+        for _ in 0..<40 {
+            if await MainActor.run(body: { NSWorkspace.shared.frontmostApplication?.bundleURL?.standardizedFileURL == app.standardizedFileURL }) {
+                return ActionResult(action: result.action, success: true, message: result.message, verification: .verified)
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return result
+    }
+
+    private static func browser(_ name: String?) -> URL? {
+        name.map { AppController.applicationURL(AppAliasResolver.resolveSpoken($0)) } ?? NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!)
     }
 
     // MARK: - Undo
@@ -370,7 +388,7 @@ final class ActionExecutor {
             }
         }
 
-        return ActionResult(action: action, success: true, message: result.message)
+        return ActionResult(action: action, success: true, message: result.message, verification: result.open == nil ? .verified : .submitted)
     }
 
     private func executeSystemInfo(_ action: SystemInfoAction) async -> ActionResult {
@@ -379,27 +397,27 @@ final class ActionExecutor {
             let formatter = DateFormatter()
             formatter.dateStyle = .none
             formatter.timeStyle = .medium
-            return ActionResult(action: .systemInfo(action), success: true, message: "Current time: \(formatter.string(from: Date()))")
+            return ActionResult(action: .systemInfo(action), success: true, message: "Current time: \(formatter.string(from: Date()))", verification: .verified)
 
         case .currentDate:
             let formatter = DateFormatter()
             formatter.dateStyle = .full
             formatter.timeStyle = .none
-            return ActionResult(action: .systemInfo(action), success: true, message: "Today's date: \(formatter.string(from: Date()))")
+            return ActionResult(action: .systemInfo(action), success: true, message: "Today's date: \(formatter.string(from: Date()))", verification: .verified)
 
         case .currentDay:
             let weekday = Calendar.current.component(.weekday, from: Date())
             let day = DateFormatter().weekdaySymbols[weekday - 1]
-            return ActionResult(action: .systemInfo(action), success: true, message: "Today is \(day)")
+            return ActionResult(action: .systemInfo(action), success: true, message: "Today is \(day)", verification: .verified)
 
         case .currentMonth:
             let monthIdx = Calendar.current.component(.month, from: Date())
             let month = DateFormatter().monthSymbols[monthIdx - 1]
-            return ActionResult(action: .systemInfo(action), success: true, message: "Current month: \(month)")
+            return ActionResult(action: .systemInfo(action), success: true, message: "Current month: \(month)", verification: .verified)
 
         case .currentYear:
             let year = Calendar.current.component(.year, from: Date())
-            return ActionResult(action: .systemInfo(action), success: true, message: "Current year: \(year)")
+            return ActionResult(action: .systemInfo(action), success: true, message: "Current year: \(year)", verification: .verified)
 
         case .wifiStatus:
             let result = DesktopController.wifiStatus()
@@ -420,19 +438,19 @@ final class ActionExecutor {
 
         case .systemVolume:
             let result = await volumeController.perform(nil)
-            return ActionResult(action: .systemInfo(action), success: result.success, message: result.message)
+            return ActionResult(action: .systemInfo(action), success: result.success, message: result.message, verification: .verified)
 
         case .displayBrightness:
             if let pct = displayController.getCurrentBrightness() {
-                return ActionResult(action: .systemInfo(action), success: true, message: "Brightness is \(pct)%")
+                return ActionResult(action: .systemInfo(action), success: true, message: "Brightness is \(pct)%", verification: .verified)
             }
             return ActionResult(action: .systemInfo(action), success: false, message: "Unable to read brightness")
 
         case .displayContrast:
             if let pct = displayController.getCurrentContrast() {
-                return ActionResult(action: .systemInfo(action), success: true, message: "Contrast is \(pct)%")
+                return ActionResult(action: .systemInfo(action), success: true, message: "Contrast is \(pct)%", verification: .verified)
             }
-            return ActionResult(action: .systemInfo(action), success: true, message: "Contrast control needs an external monitor — built-in display has no contrast readout")
+            return ActionResult(action: .systemInfo(action), success: true, message: "Contrast control needs an external monitor — built-in display has no contrast readout", verification: .verified)
         }
     }
 

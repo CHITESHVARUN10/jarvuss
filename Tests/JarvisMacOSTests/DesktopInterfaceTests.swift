@@ -318,6 +318,49 @@ final class DesktopInterfaceTests: XCTestCase {
     }
 
     @MainActor
+    func testAppNotesInAssistantBehavior() async throws {
+        let app = AppState(activateServices: false)
+        let session = DesktopSession(app: app)
+        defer { withExtendedLifetime(session) {} }
+        let web = session.makeView()
+        web.frame = NSRect(x: 0, y: 0, width: 960, height: 720)
+        try await waitForDesktop(web)
+        _ = try await web.evaluateJavaScript("""
+            document.querySelector('[data-sheet="behavior"]').click();
+            document.querySelector('#noteApp').value = 'Mail';
+            document.querySelector('#noteText').value = 'Use <short> replies';
+            document.querySelector('#addAppNote button').click();
+            """)
+        try await waitForDesktop(web, condition: "document.querySelector('#appNotes small')?.textContent === 'Use <short> replies'")
+        XCTAssertEqual(app.appNotes.notes.map(\.app), ["Mail"])
+        _ = try await web.evaluateJavaScript("document.querySelector('#appNotes button').click()")
+        try await waitForDesktop(web, condition: "document.querySelector('#appNotes').hidden")
+        XCTAssertTrue(app.appNotes.notes.isEmpty)
+    }
+
+    @MainActor
+    func testGuideShowsHistoryWithoutADatabaseToInstall() async throws {
+        let app = AppState(activateServices: false), session = DesktopSession(app: app)
+        defer { withExtendedLifetime(session) {} }
+        let web = session.makeView()
+        web.frame = NSRect(x: 0, y: 0, width: 960, height: 720)
+        try await waitForDesktop(web)
+        // Draw the guide from the page's own state; nothing is saved.
+        let shown = try await web.callAsyncJavaScript("""
+            const {state} = await native('ready'), seen = [];
+            for (const on of [true, false]) {
+              window.jarvisUI.state({...state, preferences: {...state.preferences, eventLog: on}, setup: {...state.setup, guide: {open: true, step: 'welcome', canContinue: true}}});
+              seen.push(document.querySelector('#guideBody [data-pref=eventLog]').getAttribute('aria-checked'));
+            }
+            return {seen: seen.join(), text: document.body.textContent};
+            """, arguments: [:], in: nil, contentWorld: .page) as? [String: String]
+        XCTAssertEqual(shown?["seen"], "true,false")
+        let text = shown?["text"] ?? ""
+        XCTAssertTrue(text.contains("no database to install"))
+        XCTAssertFalse(text.localizedCaseInsensitiveContains("postgres"))
+    }
+
+    @MainActor
     private func waitForDesktop(_ web: WKWebView, condition: String = "true") async throws {
         for _ in 0..<40 {
             try await Task.sleep(for: .milliseconds(100))

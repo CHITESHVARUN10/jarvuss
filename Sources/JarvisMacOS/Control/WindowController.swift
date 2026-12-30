@@ -77,15 +77,14 @@ enum WindowController {
             home = screens[(index + 1) % screens.count]
         }
         let frame = layout(op, window: current, from: flipped(screen.visibleFrame), to: flipped(home.visibleFrame))
-        put(window, of: element, at: frame)
-        try? await Task.sleep(for: .milliseconds(80))
+        await put(window, at: frame)
         guard let result = AX.frame(window) else { return ControllerResult(message: "Moved \(label).", success: true) }
         if result == current, frame.distance(to: current) > 4 {
             return ControllerResult(message: "\(label) doesn’t allow its window to be moved.", success: false)
         }
         if result != current {
             UndoJournal.shared.record("moving \(label)") {
-                put(window, of: element, at: current)
+                await put(window, at: current)
                 return await UndoJournal.wait { AX.frame(window).map { $0.distance(to: current) <= 12 } ?? false }
             }
         }
@@ -94,13 +93,31 @@ enum WindowController {
                                 success: true, verification: fits ? .verified : .submitted)
     }
 
-    private static func put(_ window: AXUIElement, of element: AXUIElement, at frame: CGRect) {
-        // This setting animates moves in Chromium, which leaves them half done.
-        let animated = AX.bool(element, "AXEnhancedUserInterface") == true
-        if animated { AXUIElementSetAttributeValue(element, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) }
-        defer { if animated { AXUIElementSetAttributeValue(element, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) } }
+    /// Chromium animates moves while it describes its page, and a second change
+    /// cancels the first. Switching that off would hide the page for seconds.
+    private static func put(_ window: AXUIElement, at frame: CGRect) async {
         // Some apps limit size by position, so the position is set on both sides.
         AX.set(window, position: frame.origin); AX.set(window, size: frame.size); AX.set(window, position: frame.origin)
+        var last = await stopped(window)
+        for _ in 0..<5 {
+            guard let now = last, now.distance(to: frame) > 2 else { return }
+            if hypot(now.minX - frame.minX, now.minY - frame.minY) > 2 { AX.set(window, position: frame.origin) } else { AX.set(window, size: frame.size) }
+            last = await stopped(window)
+            // As close as this app allows.
+            if last == now { return }
+        }
+    }
+
+    /// The window's frame once it no longer moves.
+    private static func stopped(_ window: AXUIElement) async -> CGRect? {
+        var last = AX.frame(window), still = 0
+        for _ in 0..<30 where still < 3 {
+            try? await Task.sleep(for: .milliseconds(35))
+            let now = AX.frame(window)
+            still = now == last ? still + 1 : 0
+            last = now
+        }
+        return last
     }
 
     /// All rectangles use Accessibility coordinates: the origin is the top left of the main display.

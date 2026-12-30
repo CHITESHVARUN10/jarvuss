@@ -146,6 +146,9 @@ final class DisplayController {
     private var cachedBrightnessPct: Int = 50
     private var cachedContrastPct: Int = 50
 
+    /// The built-in screen reports its level back.
+    private func shows(_ level: Float) -> Bool { builtIn.getBrightness().map { abs($0 - level) < 0.06 } ?? false }
+
     private func setBrightness(_ percent: Int) -> ControllerResult {
         let safePct = DisplaySafety.brightness(percent)
         let level = Float(safePct) / 100.0
@@ -155,7 +158,7 @@ final class DisplayController {
             let ok = builtIn.setBrightness(level)
             if ok {
                 cachedBrightnessPct = safePct
-                return ControllerResult(message: "Brightness set to \(safePct)%", success: true)
+                return ControllerResult(message: "Brightness set to \(safePct)%", success: true, verification: shows(level) ? .verified : .submitted)
             }
             emit("[Display] Built-in brightness failed, trying external DDC")
         }
@@ -183,7 +186,7 @@ final class DisplayController {
             if ok {
                 let pct = Int(min(max(newLevel, 0), 1) * 100)
                 cachedBrightnessPct = pct
-                return ControllerResult(message: "Brightness \(direction == .up ? "increased" : "decreased") to \(pct)%", success: true)
+                return ControllerResult(message: "Brightness \(direction == .up ? "increased" : "decreased") to \(pct)%", success: true, verification: shows(newLevel) ? .verified : .submitted)
             }
         }
 

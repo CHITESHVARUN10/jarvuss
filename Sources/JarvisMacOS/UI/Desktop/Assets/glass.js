@@ -840,9 +840,6 @@ function renderSub() {
     services: () => group('Local services',[
       row('Ollama',setup.ollama,button('Details','setupDetails',{topic:'ollama'})),
       row('Backend helper',setup.helper,button('Details','setupDetails',{topic:'helper'}))
-    ]) + group('PostgreSQL',[
-      row('Event logging','Write command activity to your database.',toggle('Event logging','eventLog')),
-      row('Connection',setup.postgres,button('Configure','setupDetails',{topic:'postgres'}))
     ]) + group('Spotify',[row('Spotify desktop app',setup.spotify,button('Details','setupDetails',{topic:'spotify'}))]),
     safeguards: () => group('Command safeguards',[
       row('Command safeguards','Manage command limits and review prompts.',more),
@@ -872,7 +869,6 @@ const essentials = [
   ['whisper','Whisper speech model','On-device transcription.','wave'],
   ['intentModel','Intent command model','On-device command understanding.','cpu'],
   ['ollama','Ollama and AI model','For answers and multi-step planning.','server'],
-  ['postgres','PostgreSQL','For activity history and insights.','db'],
   ['helper','Local helper','For voice authentication and native integrations.','key'],
   ['spotify','Spotify','For voice-controlled music.','music']
 ];

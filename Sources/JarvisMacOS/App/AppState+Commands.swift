@@ -3,13 +3,15 @@ import Foundation
 
 extension AppState {
     func matchedAutomation(for command: String) -> (automation: VoiceAutomation, isOffVariant: Bool)? {
+        guard !automations.isEmpty, corePersonalCommand(raw: command) == nil else { return nil }
         let enabled = automations.filter { $0.isDisabled != true }
+        if let exact = enabled.first(where: { $0.keyword.caseInsensitiveCompare(command) == .orderedSame }) { return (exact, false) }
         let keywords = enabled.map { CoreAutomationKeywords(keyword: $0.keyword, offKeyword: $0.offKeyword) }
         guard let match = coreMatchAutomation(text: command, keywords: keywords), Int(match.index) < enabled.count else { return nil }
         return (enabled[Int(match.index)], match.isOffVariant)
     }
 
-    func executeAutomation(_ automation: VoiceAutomation, isOffVariant: Bool) async -> Bool {
+    func executeAutomation(_ automation: VoiceAutomation, isOffVariant: Bool, assistantReady: @MainActor () -> Bool = { LiveAgent.shared.isReady }) async -> Bool {
         guard !Task.isCancelled else { return false }
         if isOffVariant {
             ResponseEngine.shared.respond(to: "Automation \(automation.keyword) turned off", speak: voiceResponseEnabled)
@@ -17,6 +19,7 @@ extension AppState {
         }
         appendLog("[Automation] Executing \(automation.actions.count) actions for '\(automation.keyword)'")
         assistantState = .executing
+        var needsAssistant = false
         var allSucceeded = !automation.actions.isEmpty
         var previousSucceeded = true
         for action in automation.actions {
@@ -35,19 +38,30 @@ extension AppState {
             }
             let plan: [PlannedAction]
             if action.type == .command {
-                guard case .allowed = SafetyGuard.validate(rawCommand: action.value) else {
+                let ready = assistantReady()
+                if action.requiresAssistant == true && !ready {
+                    needsAssistant = true
+                    allSucceeded = false
+                    continue
+                }
+                guard case .allowed = ready ? SafetyGuard.validate(request: action.value) : SafetyGuard.validate(rawCommand: action.value) else {
                     appendLog("[Automation][ERROR] Command blocked by safety policy.")
                     allSucceeded = false
                     continue
                 }
                 // Use the shared planner directly; saved routine keywords must not recurse.
                 plan = await actionPlanner.plan(from: action.value, requestID: PipelineTrace.current?.id ?? UUID())
+                if RoutineRecorder.needsAssistant(plan), !assistantReady() {
+                    needsAssistant = true
+                    allSucceeded = false
+                    continue
+                }
             } else {
                 plan = plannedAction(for: action).map { [$0] } ?? []
             }
             guard !Task.isCancelled else { return false }
             if !plan.isEmpty {
-                let results = await actionExecutor.execute(
+                let results = await ActionExecutor.$spoken.withValue(action.type == .command ? action.value : "") { await actionExecutor.execute(
                     plan: plan,
                     onStepStart: { [weak self] plannedAction in
                         guard !Task.isCancelled else { return }
@@ -57,7 +71,7 @@ extension AppState {
                         guard !Task.isCancelled else { return }
                         self?.appendLog("[Automation] \(result.success ? "✓" : "✗") \(result.message)")
                     }
-                )
+                ) }
                 previousSucceeded = results.count == plan.count && results.allSatisfy(\.success)
                 allSucceeded = allSucceeded && previousSucceeded
             } else {
@@ -67,7 +81,7 @@ extension AppState {
         }
         guard !Task.isCancelled else { return false }
         ResponseEngine.shared.respond(
-            to: allSucceeded ? "Automation \(automation.keyword) executed" : "Automation \(automation.keyword) had failed steps",
+            to: needsAssistant ? "Turn on assistant mode to run this routine." : allSucceeded ? "Automation \(automation.keyword) executed" : "Automation \(automation.keyword) had failed steps",
             speak: voiceResponseEnabled)
         return allSucceeded
     }
@@ -104,7 +118,9 @@ extension AppState {
             testTrace?.outcome = CommandOutcome.failure.rawValue
             return
         }
-        if testTrace == nil { trackRecentCommand(command) }
+        let note = routine == nil ? AppNotes.command(command) : nil
+        let historyText = note?.op.title ?? command
+        if testTrace == nil { trackRecentCommand(historyText) }
         UndoJournal.shared.begin()
         ScreenMemory.shared.begin()
         var outcome = CommandOutcome.failure
@@ -112,7 +128,7 @@ extension AppState {
         var resultMessage = "No actions completed."
         var resultSteps: [DesktopCommandResult.Step] = []
         let requestID = testTrace?.requestID ?? PipelineTrace.current?.id ?? UUID()
-        lastCommandForReview = command
+        lastCommandForReview = historyText
         lastCommandTraceID = requestID
         defer {
             if Task.isCancelled || activeCommandRunToken != runToken { outcome = .cancelled }
@@ -122,17 +138,27 @@ extension AppState {
             if testTrace == nil {
                 statsRecorder.recordCommand(success: outcome == .success)
                 let elapsed = startedAt.duration(to: .now).components
-                commandResults.send(DesktopCommandResult(id: requestID, command: command, outcome: outcome.rawValue,
+                commandResults.send(DesktopCommandResult(id: requestID, command: historyText, outcome: outcome.rawValue,
                     message: outcome == .cancelled ? "Command cancelled." : resultMessage, steps: resultSteps,
                     milliseconds: Int(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)))
             }
             intentLog.append([
                 "event": testTrace == nil ? "execute_command" : "test_execute_command",
                 "request_id": requestID.uuidString,
-                "text": command,
+                "text": historyText,
                 "success": outcome == .success,
                 "outcome": outcome.rawValue,
             ])
+        }
+
+        // Keep preferences and answers out of plan, step and transcript logs.
+        if let note {
+            let result = await DesktopController.shared.perform(note, owner: self)
+            resultMessage = result.message
+            outcome = result.success ? .success : .failure
+            resultSteps = [.init(title: note.op.title, state: result.success ? .done : .failed)]
+            ResponseEngine.shared.respond(to: resultMessage, speak: voiceResponseEnabled, succeeded: result.success)
+            return
         }
 
         if let routine {
@@ -205,7 +231,7 @@ extension AppState {
         guard !Task.isCancelled, activeCommandRunToken == runToken else { return }
         appendLog("[Plan] \(plan.count) step(s): \(plan.map(\.description).joined(separator: ", "))")
         assistantState = .executing
-        let speakResponses = voiceResponseEnabled
+        let speakResponses = voiceResponseEnabled && !isStartingEarly
         DesktopController.shared.speaks = speakResponses
         let results = await ActionExecutor.$spoken.withValue(command) { await actionExecutor.execute(
             plan: plan,
@@ -231,10 +257,11 @@ extension AppState {
         ) }
         guard !Task.isCancelled, activeCommandRunToken == runToken else { return }
         for (index, result) in results.enumerated() where index < resultSteps.count {
-            resultSteps[index].state = result.success ? .done : .failed
+            resultSteps[index].state = !result.success ? .failed : result.verification == .verified ? .done : .sent
             resultSteps[index].message = result.message
         }
         outcome = CommandOutcome.evaluate(results, expectedCount: plan.count, cancelled: false)
+        if testTrace == nil, outcome == .success { routineRecorder.remember(command, results: results) }
         if !results.isEmpty { resultMessage = results.map(\.message).joined(separator: "\n") }
         if testTrace == nil {
             dbManager.saveEvent(eventType: "multi_action_executed", transcript: command,

@@ -67,7 +67,7 @@ final class LiveTyping: ObservableObject {
         (session, phrases, startedAt) = (UUID(), 0, ProcessInfo.processInfo.systemUptime)
         let id = session
         watcher = Task { [weak self] in await self?.watch() }
-        guard !text.isEmpty else { return ControllerResult(message: Self.started, success: true, verification: .submitted) }
+        guard !text.isEmpty else { return ControllerResult(message: Self.started, success: true, verification: .verified) }
         let result = await add(text)
         if !result.success, session == id { stop(quietly: true) }
         return result
@@ -213,7 +213,7 @@ final class LiveTyping: ObservableObject {
         guard await KeySender.press("return") else { return ControllerResult(message: "I couldn’t send that key.", success: false) }
         UndoJournal.shared.begin()
         UndoJournal.shared.cannotUndo("sending")
-        return ControllerResult(message: "Pressed Return to send it.", success: true, verification: .submitted)
+        return ControllerResult(message: "Pressed Return to send it. I couldn’t check that it was sent.", success: true, verification: .submitted)
     }
 
     /// The focused text box, or nil.

@@ -92,6 +92,7 @@ struct AutomationAction: Codable, Identifiable, Equatable {
     var type: AutomationActionType
     var value: String
     var requiresPreviousSuccess: Bool = false
+    var requiresAssistant: Bool?
 
     var validationMessage: String? {
         guard let issue = coreValidateRoutineAction(typeName: type.rawValue, value: value) else { return nil }
@@ -111,12 +112,13 @@ struct AutomationAction: Codable, Identifiable, Equatable {
         coreRoutineWebsite(value: value).flatMap { URL(string: $0)?.absoluteString }
     }
 
-    private enum CodingKeys: String, CodingKey { case id, type, value, requiresPreviousSuccess }
+    private enum CodingKeys: String, CodingKey { case id, type, value, requiresPreviousSuccess, requiresAssistant }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(UUID.self, forKey: .id)
         type = try values.decode(AutomationActionType.self, forKey: .type)
         value = try values.decode(String.self, forKey: .value)
+        requiresAssistant = try values.decodeIfPresent(Bool.self, forKey: .requiresAssistant)
         requiresPreviousSuccess = try values.decodeIfPresent(Bool.self, forKey: .requiresPreviousSuccess) ?? false
     }
     init(id: UUID = UUID(), type: AutomationActionType, value: String = "", requiresPreviousSuccess: Bool = false) {
@@ -144,8 +146,10 @@ struct VoiceAutomation: Codable, Identifiable, Equatable {
 
 final class AutomationStore {
     private let fileURL: URL
+    private let usesDefaultFile: Bool
 
     init(fileURL: URL? = nil) {
+        usesDefaultFile = fileURL == nil
         if let fileURL {
             self.fileURL = fileURL
             return
@@ -158,7 +162,7 @@ final class AutomationStore {
 
     func load() -> [VoiceAutomation] {
         // Migration cut-over: Rust owns the file I/O (same path/JSON contract).
-        if JarvisFlags.useRustPipeline,
+        if usesDefaultFile, JarvisFlags.useRustPipeline,
            let json = coreReadAutomationsJson(),
            let data = json.data(using: .utf8) {
             return (try? JSONDecoder().decode([VoiceAutomation].self, from: data)) ?? []
@@ -174,7 +178,7 @@ final class AutomationStore {
         let data = try encoder.encode(automations)
 
         // Migration cut-over: Rust validates + atomically writes the file.
-        if JarvisFlags.useRustPipeline, let json = String(data: data, encoding: .utf8) {
+        if usesDefaultFile, JarvisFlags.useRustPipeline, let json = String(data: data, encoding: .utf8) {
             try coreWriteAutomationsJson(json: json)
             return
         }

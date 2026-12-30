@@ -72,7 +72,7 @@ final class JarvisFileManager {
                 return ("Failed to open folder: \(targetURL.path) — timed out.", false)
             }
             return process.terminationStatus == 0
-                ? ("Opened folder: \(targetURL.path)", true)
+                ? ("Opened \(targetURL.lastPathComponent).", true)
                 : ("Failed to open folder: \(targetURL.path)", false)
         } catch {
             return ("Failed to open folder: \(error.localizedDescription)", false)
@@ -85,6 +85,8 @@ final class JarvisFileManager {
         let trimmed   = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalized = trimmed.lowercased()
         let home      = fileManager.homeDirectoryForCurrentUser
+        var isFolder: ObjCBool = false
+        if trimmed.hasPrefix("/"), fileManager.fileExists(atPath: trimmed, isDirectory: &isFolder), isFolder.boolValue { return URL(fileURLWithPath: trimmed) }
 
         // ── 1. Exact / well-known aliases ────────────────────────────
         let exactAliases: [String: URL] = [

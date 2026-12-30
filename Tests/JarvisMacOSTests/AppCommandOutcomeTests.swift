@@ -180,7 +180,7 @@ final class AppCommandOutcomeTests: XCTestCase {
         await app.runCommand("close WhatsApp and close Chrome")
         let result = try XCTUnwrap(results.first)
         XCTAssertEqual(result.outcome, "partialFailure")
-        XCTAssertEqual(result.steps.map(\.state), [.failed, .done])
+        XCTAssertEqual(result.steps.map(\.state), [.failed, .sent])
         XCTAssertEqual(result.steps.map(\.message), plan.map { "\($0.description) result" })
     }
 

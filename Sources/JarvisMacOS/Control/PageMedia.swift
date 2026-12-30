@@ -164,7 +164,7 @@ enum PageMediaReply: String {
     var result: ControllerResult? {
         switch self {
         case .verified: return ControllerResult(message: "Done.", success: true, verification: .verified)
-        case .submitted: return ControllerResult(message: "Sent to the player.", success: true)
+        case .submitted: return ControllerResult(message: "Sent to the player. I couldn’t check the result.", success: true)
         case .noSkip: return ControllerResult(message: "Wait for the Skip button to appear.", success: false)
         case .ad: return ControllerResult(message: "Wait for the ad to finish.", success: false)
         case .controls, .empty: return nil

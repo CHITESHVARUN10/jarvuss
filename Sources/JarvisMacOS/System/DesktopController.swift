@@ -11,14 +11,24 @@ final class DesktopController {
     private var lastScroll = DesktopOp.scrollDown
     private var timers: [UUID: Task<Void, Never>] = [:]
 
-    func perform(_ command: DesktopCommand) async -> ControllerResult {
+    func perform(_ command: DesktopCommand, owner: AppState? = nil) async -> ControllerResult {
         let op = command.op
         // Two things must not move the same page.
-        if !["info.", "system.", "timer.", "media.", "scroll.start", "scroll.stop"].contains(where: op.rawValue.hasPrefix) { AutoScroller.shared.stop() }
+        if !["watch.", "routine.", "notes.", "info.", "system.", "timer.", "media.", "scroll.start", "scroll.stop"].contains(where: op.rawValue.hasPrefix) { AutoScroller.shared.stop() }
         // Marks belong to a place on the page, which is about to move.
         if ["scroll.", "nav.", "tab.", "window.", "view."].contains(where: op.rawValue.hasPrefix), op != .scrollStop { ScreenMarks.shared.pageMoved() }
         switch op {
+        case .watchStart, .watchList, .watchStop: return await ScreenWatcher.shared.perform(command)
+        case .routineRecord, .routineStop, .routineSave:
+            guard let app = AppState.shared else { return failed("Open Jarvis first.") }
+            return await app.routineRecorder.perform(command, in: app)
+        case .noteAdd, .noteList, .noteForget:
+            return (owner ?? AppState.shared)?.appNotes.perform(command) ?? failed("Open Jarvis first.")
         case .markNumber, .markOutline: return await PageEntries.mark(command.target, numbered: op == .markNumber)
+        case .markControls: return await PageEntries.markControls(command.target)
+        case .dragWindow: return await Dragger.window(command.target, to: command.place, little: command.value == 1)
+        case .dragItem: return await Dragger.item(command.target, to: command.place)
+        case .openLink: return await LinkOpener.open(command.target, number: command.value, browser: command.place)
         case .openEntry: return await PageEntries.open(command.value, command.target)
         case .closePanel: return await PanelCloser.close(command.target)
         case .closeNamedTab: return await BrowserTabs.close(command.target.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) })
@@ -93,7 +103,7 @@ final class DesktopController {
         case .hide, .hideOthers, .forceQuit, .quitAll, .runningApps: return await apps(command)
         case .storage, .memory, .ipAddress: return info(op)
         case .calculate: return ControllerResult(message: "\(command.target) = \(command.place)", success: true, verification: .verified)
-        case .screenshot, .screenshotWindow, .screenshotSelection: return await screenshot(op)
+        case .screenshot, .screenshotWindow, .screenshotSelection: return await screenshot(op, saves: command.value == 1)
         case .setTimer: return setTimer(command.value)
         case .cancelTimer:
             let count = timers.count
@@ -193,8 +203,14 @@ final class DesktopController {
                 return await keys(combo, done: title, in: app)
             }
         }
+        let name = app.localizedName ?? "the front app", clipboard = NSPasteboard.general.changeCount
+        let check = await EffectCheck(app)
         guard !Task.isCancelled, await KeySender.press(combo) else { return failed("I couldn’t send that key.") }
-        return done("\(title) in \(app.localizedName ?? "the front app").")
+        if ["cmd+c", "cmd+x"].contains(combo) {
+            for _ in 0..<20 where NSPasteboard.general.changeCount == clipboard { try? await Task.sleep(for: .milliseconds(25)) }
+            return NSPasteboard.general.changeCount == clipboard ? failed("Nothing was copied. Select something first.") : done("\(title) in \(name).", verified: true)
+        }
+        return await check.changed() ? done("\(title) in \(name).", verified: true) : .unchecked("Sent “\(title)” to \(name).")
     }
 
     /// In these apps Return sends what is in the message box.
@@ -368,7 +384,7 @@ final class DesktopController {
         }
         switch await PageScroller.scroll(app, frame: frame, down: down * frame.height, right: right * frame.width, places: places) {
         case .moved: back(); return done("\(op.title) in \(name).", verified: true)
-        case .unknown: back(); return done("\(op.title) in \(name).")
+        case .unknown: back(); return .unchecked("\(op.title) in \(name).")
         case .stopped: return failed("Stopped, because you took over.")
         case .still: return failed("\(name) didn’t scroll. It may already be at the end.")
         }
@@ -520,7 +536,9 @@ final class DesktopController {
         do {
             switch op {
             case .showDesktop: return try await run("/System/Applications/Mission Control.app/Contents/MacOS/Mission Control", ["1"], "Showing the desktop.")
-            case .missionControl: return try await run("/System/Applications/Mission Control.app/Contents/MacOS/Mission Control", [], "Opened Mission Control.")
+            case .missionControl:
+                let count = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0 != .current }.count
+                return try await run("/System/Applications/Mission Control.app/Contents/MacOS/Mission Control", [], "\(count) app\(count == 1 ? " is" : "s are") open.")
             case .lock:
                 typealias Lock = @convention(c) () -> Int32
                 if let handle = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY),
@@ -632,7 +650,7 @@ final class DesktopController {
             : failed(problems.joined(separator: "\n"))
     }
 
-    private func screenshot(_ op: DesktopOp) async -> ControllerResult {
+    private func screenshot(_ op: DesktopOp, saves: Bool) async -> ControllerResult {
         guard CGPreflightScreenCaptureAccess() else {
             CGRequestScreenCaptureAccess()
             return failed("Allow Jarvis in System Settings → Privacy & Security → Screen Recording, then try again.")
@@ -656,12 +674,18 @@ final class DesktopController {
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        process.arguments = arguments + [file.path]
+        process.arguments = arguments + (saves ? [file.path] : ["-c"])
+        let clipboard = NSPasteboard.general.changeCount
         AgentBadge.shared.isHidden = true
         defer { AgentBadge.shared.isHidden = false }
         try? await Task.sleep(for: .milliseconds(60))
         do {
             _ = try await process.runCapturingOutputAsync(timeout: op == .screenshotSelection ? 60 : 10)
+            if !saves {
+                guard NSPasteboard.general.changeCount != clipboard, NSPasteboard.general.canReadObject(forClasses: [NSImage.self]) else { return failed("No screenshot was taken.") }
+                UndoJournal.shared.cannotUndo("copying a screenshot")
+                return done("Copied the screenshot. Paste it anywhere.", verified: true)
+            }
             guard FileManager.default.fileExists(atPath: file.path) else { return failed("No screenshot was taken.") }
             UndoJournal.shared.created(file)
             return done("Saved ‘\(file.lastPathComponent)’ to \(folder.lastPathComponent).", verified: true)

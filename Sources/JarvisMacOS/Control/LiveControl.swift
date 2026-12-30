@@ -90,8 +90,8 @@ final class LiveControl: ObservableObject {
             return ControllerResult(message: "I can’t find ‘\(spoken)’ in \(name).", success: false)
         }
         guard matches.count == 1 else {
-            JarvisCursor.shared.highlight(matches.map(\.frame), seconds: 6)
-            return ControllerResult(message: "\(name) has \(matches.count) controls named ‘\(item.label.prefix(60))’. Point at the one you want and say “click that”.", success: false)
+            PageEntries.show(matches.map { ($0, $0.frame) }, numbered: true, small: true, in: app)
+            return ControllerResult(message: "\(name) has \(matches.count) controls named ‘\(item.label.prefix(60))’. Say “click 1” or another number.", success: false)
         }
         ScreenMemory.shared.begin()
         ScreenMemory.shared.remember(item, in: app, request: "\(spoken) \(noun)")
@@ -105,7 +105,8 @@ final class LiveControl: ObservableObject {
         let label = String(item.label.prefix(60))
         var activity = first, asked = false
         // The label may sit inside the control that really receives the click.
-        guard let target = ScreenReader.pressable(item.element) else {
+        let row = ScreenReader.pressable(item.element) == nil ? ScreenReader.row(item.element) : nil
+        guard let target = row ?? ScreenReader.pressable(item.element) else {
             return ControllerResult(message: "‘\(label)’ can’t be clicked this way yet.", success: false)
         }
         let identity = ScreenReader.identity(target), inner = ScreenReader.name(item.element)
@@ -129,12 +130,14 @@ final class LiveControl: ObservableObject {
             return ControllerResult(message: "‘\(label)’ changed, so I didn’t click. Try again.", success: false)
         }
         cursor.press()
-        let before = await signature(app, target)
+        let check = await EffectCheck(app, target)
         guard !activity.happened, !Task.isCancelled, session == started, !app.isTerminated else { return Self.interrupted }
         let error: AXError, state = UndoJournal.switchState(target)
         if ScreenReader.isField(identity.role) {
             app.activate()
             error = AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        } else if row != nil {
+            error = AXUIElementSetAttributeValue(target, kAXSelectedAttribute as CFString, kCFBooleanTrue)
         } else {
             error = AXUIElementPerformAction(target, kAXPressAction as CFString)
         }
@@ -144,31 +147,7 @@ final class LiveControl: ObservableObject {
         }
         if state != nil { UndoJournal.shared.pressed(target, label: label, before: state) }
         else if asked { UndoJournal.shared.cannotUndo(label.isEmpty ? "that click" : "clicking ‘\(label)’") }
-        let deadline = ContinuousClock.now + .milliseconds(700)
-        while ContinuousClock.now < deadline, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(50))
-            if await signature(app, target) != before {
-                return ControllerResult(message: "Clicked ‘\(label)’.", success: true, verification: .verified)
-            }
-        }
-        return ControllerResult(message: "Clicked ‘\(label)’, but nothing visibly changed.", success: true)
-    }
-
-    /// A cheap fingerprint of what a click normally changes.
-    private func signature(_ app: NSRunningApplication, _ target: AXUIElement) async -> [String] {
-        let pid = app.processIdentifier, item = ScreenElement(element: target, label: "", role: "", frame: .zero)
-        // Off the main thread: a busy app may take a while to answer.
-        return await Task.detached {
-            let element = AXUIElementCreateApplication(pid), target = item.element
-            AXUIElementSetMessagingTimeout(element, 0.2)
-            AXUIElementSetMessagingTimeout(target, 0.2)
-            let window = AX.element(element, kAXFocusedWindowAttribute)
-            if let window { AXUIElementSetMessagingTimeout(window, 0.2) }
-            let focus = AX.element(element, kAXFocusedUIElementAttribute)
-            return [window.flatMap { AX.string($0, kAXTitleAttribute) } ?? "", window.map { "\(CFHash($0))" } ?? "", focus.map { "\(CFHash($0))" } ?? "",
-                    String((AX.value(element, kAXWindowsAttribute) as? [AXUIElement])?.count ?? 0),
-                    AX.value(target, kAXValueAttribute).map { "\($0)" } ?? "", AX.string(target, kAXTitleAttribute) ?? "",
-                    AX.frame(target).map { "\($0)" } ?? "gone"]
-        }.value
+        return await check.changed(within: .milliseconds(700)) ? ControllerResult(message: "Clicked ‘\(label)’.", success: true, verification: .verified)
+            : .unchecked("Clicked ‘\(label)’, but nothing visibly changed.")
     }
 }

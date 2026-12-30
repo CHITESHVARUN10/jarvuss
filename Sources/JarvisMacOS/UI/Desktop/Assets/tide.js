@@ -225,7 +225,7 @@ function dropTurn(turn) {
   turn.remove();
   if (!stream.children.length) setSession(false);
 }
-const STEP_STATES = {done: ['check', 'Done'], failed: ['close', 'Failed'], skipped: ['minus', 'Not run'], unknown: ['minus', 'No separate result']};
+const STEP_STATES = {done: ['check', 'Done'], sent: ['minus', 'Sent, not checked'], failed: ['close', 'Failed'], skipped: ['minus', 'Not run'], unknown: ['minus', 'No separate result']};
 const CAUSES = [['unknown', 'Not sure why'], ['transcription', 'Misheard me'], ['intent', 'Misunderstood me'], ['arguments', 'Wrong app or detail'], ['execution', 'The action failed']];
 function elapsed(ms) {
   const value = Number(ms);
@@ -234,8 +234,8 @@ function elapsed(ms) {
 // Each step carries its own outcome; the heading sums them up. A message
 // that a step already shows is not repeated above the list.
 function resultView(result) {
-  const steps = result.steps, done = steps.filter(step => step.state === 'done').length;
-  const [tone, glyph, badge] = result.outcome === 'success' ? ['done', 'check', 'Done']
+  const steps = result.steps, done = steps.filter(step => step.state === 'done' || step.state === 'sent').length;
+  const [tone, glyph, badge] = result.outcome === 'success' ? steps.some(step => step.state === 'sent') ? ['sent', 'minus', 'Sent, not checked'] : ['done', 'check', 'Done']
     : result.outcome === 'cancelled' ? ['skipped', 'minus', 'Cancelled']
     : result.outcome === 'partialFailure' ? ['partly', 'info', 'Partly done'] : ['failed', 'close', 'Needs attention'];
   const listed = steps.length > 1;
@@ -244,9 +244,9 @@ function resultView(result) {
     tone, glyph, badge, time: elapsed(result.ms),
     count: listed && steps.every(step => step.state !== 'unknown') ? `${done} of ${steps.length} steps` : '',
     message: shown && shown === result.message ? '' : result.message || badge,
-    steps: listed ? steps.map(step => step.state === 'done' ? {state: step.state, text: step.message || step.title, detail: ''}
+    steps: listed ? steps.map(step => step.state === 'done' || step.state === 'sent' ? {state: step.state, text: step.message || step.title, detail: ''}
       : {state: step.state, text: step.title, detail: step.message || (step.state === 'skipped' ? 'Not run' : '')}) : [],
-    files: steps.some(step => step.title.startsWith('File search:') && step.state === 'done')
+    files: steps.some(step => step.title.startsWith('File search:') && ['done', 'sent'].includes(step.state))
   };
 }
 function commandResult(result) {
@@ -260,7 +260,7 @@ function commandResult(result) {
     ${view.steps.length && view.message ? `<div class="reply-text">${esc(view.message)}</div>` : ''}
     ${view.steps.length ? `<ol class="steps">${view.steps.map(step => `<li class="step ${step.state}"><span class="mark ${step.state}" role="img" aria-label="${STEP_STATES[step.state][1]}">${icon(STEP_STATES[step.state][0])}</span><div>${esc(step.text)}${step.detail ? `<small>${esc(step.detail)}</small>` : ''}</div></li>`).join('')}</ol>` : ''}
     <div class="reply-meta"><span>${view.time}</span>
-      <span class="acts">${view.files ? `<button class="mini" data-files>${icon('search')}Show results</button>` : ''}${view.tone === 'done' ? '' : `<button class="mini" data-again>${icon('undo')}Try again</button>`}<button class="mini" data-correct>${icon('edit')}Correct</button></span></div>
+      <span class="acts">${view.files ? `<button class="mini" data-files>${icon('search')}Show results</button>` : ''}${view.tone === 'done' || view.tone === 'sent' ? '' : `<button class="mini" data-again>${icon('undo')}Try again</button>`}<button class="mini" data-correct>${icon('edit')}Correct</button></span></div>
     <form class="correct" hidden><input class="field" name="intended" placeholder="What should Jarvis have done?" maxlength="4096" required aria-label="Correction">
       <select name="cause" aria-label="What went wrong">${CAUSES.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select><button class="cta">Save</button></form>`;
   const form = $('.correct', body);
@@ -402,6 +402,14 @@ document.addEventListener('click', event => {
   if (target.dataset.act === 'models') modelsMenu();
   if (target.dataset.act === 'find') openSpot();
 });
+function renderAppNotes() {
+  const rows = $('#appNotes');
+  if (!rows) return;
+  rows.innerHTML = [...state.appNotes].sort((a, b) => a.app.localeCompare(b.app)).map(note =>
+    `<div class="line folder-row"><div style="overflow-wrap:anywhere">${esc(note.app)}<small>${esc(note.text)}</small></div>
+      <button class="icon" data-action="removeAppNote" data-args="${esc(JSON.stringify(note))}" aria-label="Remove ${esc(note.app)} note" title="Remove note">${icon('close')}</button></div>`).join('');
+  rows.hidden = !state.appNotes.length;
+}
 function behaviorSheet() {
   if (!state) return;
   dialog('behavior', 'Assistant behavior', `<div class="group">
@@ -414,7 +422,21 @@ function behaviorSheet() {
     ${line('Turn off assistant mode after', 'Quiet minutes without a request. You can also say “stop listening”.', `<select data-pref="assistantWindow" aria-label="Turn off assistant mode after">${[1, 2, 5, 10, 30].map(m => `<option value="${m}">${m} minute${m > 1 ? 's' : ''}</option>`).join('')}</select>`)}
     ${line('Follow-up window', 'In live listening, seconds to give the next command without saying “Jarvis”.', '<span class="unit"><input class="field num" type="number" min="1" max="600" data-pref="timeout" aria-label="Follow-up window">sec</span>')}
     ${line('Memory limit', 'Jarvis quits if it ever uses more than this.', `<select data-pref="memoryLimit" aria-label="Memory limit"><option value="0">Off</option>${[2, 4, 6, 8].map(gb => `<option value="${gb}">${gb} GB</option>`).join('')}</select>`)}
-  </div><p class="note">These settings are stored on this Mac.</p>`, {wide: true});
+  </div>
+  <section class="section"><h3>App notes</h3>
+    <p class="note">Shared with the assistant when the app is in front or you name it. Up to five notes per app.</p>
+    <div class="group" id="appNotes"></div>
+    <form class="line folder-row" id="addAppNote"><div>
+      <input class="field" id="noteApp" aria-label="App name" placeholder="App name" maxlength="64" required>
+      <input class="field" id="noteText" aria-label="Note" placeholder="Keep replies short" maxlength="200" required>
+    </div><button type="submit" class="plain">Add note</button></form>
+  </section>`, {wide: true});
+  renderAppNotes();
+  $('#addAppNote').onsubmit = async event => {
+    event.preventDefault();
+    const app = $('#noteApp'), note = $('#noteText');
+    if (await act('addAppNote', {app: app.value, text: note.value})) { note.value = ''; note.focus(); }
+  };
   renderAgents(state.agents);
   act('agentModels');
 }
@@ -1056,7 +1078,7 @@ function keySearch(event) {
   return false;
 }
 
-const guide = setupGuide({act, copyText, nativeButton, speechModelButton, setupAction, setupStep, text, efforts: EFFORTS, navigate});
+const guide = setupGuide({act, copyText, nativeButton, speechModelButton, setupAction, setupStep, switchFor, text, efforts: EFFORTS, navigate});
 /* ------------------------------------------------------------------ state */
 function updateDesktop(snapshot) {
   const previous = state; state = snapshot;
@@ -1071,6 +1093,7 @@ function updateDesktop(snapshot) {
   if (changed('dictation')) { dictation = snapshot.dictation; renderDictation(); }
   if (changed('recent')) renderRecent(snapshot.recent);
   if (changed('folders')) renderFolders();
+  if (changed('appNotes')) renderAppNotes();
   if (changed('actionTypes')) actionTypes = snapshot.actionTypes;
   if (changed('routines') || changed('actionTypes')) { routines = snapshot.routines; renderRoutines(); }
   if (changed('build')) for (const [id, value] of Object.entries(snapshot.build)) text('#' + id, value);

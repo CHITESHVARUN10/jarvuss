@@ -4,6 +4,10 @@ Create a routine in Routines, give it a trigger phrase, and add actions in the
 order you want them to run. The play button and the spoken trigger run the same
 saved steps.
 
+You can also make one by voice. After a request works, say “save that as morning
+setup” or “save the last 3 steps as focus”. Saving over an existing name asks first.
+Steps that used the assistant need assistant mode when the routine runs.
+
 Available actions include:
 
 - **Website · Brave / Chrome / default browser**: enter an address such as

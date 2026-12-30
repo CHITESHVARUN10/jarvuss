@@ -129,6 +129,7 @@ TYPES = [
          "ProjectLocationInput", "ProjectMatch", "ProjectLookupResult", "FileQuery",
          "DesktopCommand", "AppCommand", "FileTask", "FileOperation", "ScreenControl"]
 FUNCS = {"commandParts": "coreCommandParts", "commandVerbCount": "coreCommandVerbCount", "mediaContentWords": "coreMediaContentWords", "parseMediaCommand": "coreParseMediaCommand", "ruleCommand": "coreRuleCommand", "cleanCommand": "coreCleanCommand", "parseToolActions": "coreParseToolActions", "nativeIntentParseCancellable": "coreNativeIntentParseCancellable", "findIndexedProjects": "coreFindIndexedProjects", "invalidateProjectIndex": "coreInvalidateProjectIndex", "compileRoutineAction": "coreCompileRoutineAction", "mapIntentsWithSource": "coreMapIntentsWithSource", "nativeCommand": "coreNativeCommand", "fastCommand": "coreFastCommand", "parseFileQuery": "coreParseFileQuery", "parseSettings": "coreParseSettings", "normalizeCompact": "coreNormalizeCompact",
+         "personalCommand": "corePersonalCommand",
          "prepareCommandPlan": "corePrepareCommandPlan",
          "commandSafety": "coreCommandSafety", "requestSafety": "coreRequestSafety",
          "localSearchAction": "coreLocalSearchAction",

@@ -64,7 +64,7 @@ enum ScreenReader {
     }
 
     /// Web buttons often keep their text in a child instead of a title.
-    private static func childText(_ children: [AXUIElement], depth: Int = 0) -> String {
+    static func childText(_ children: [AXUIElement], depth: Int = 0) -> String {
         for child in children.prefix(6) {
             let text = [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].lazy.compactMap { AX.string(child, $0) }.first { !$0.isEmpty }
             if let text { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -105,6 +105,20 @@ enum ScreenReader {
             if role == "AXWindow" || role == "AXApplication" { return nil }
             if isField(role) || AX.actions(candidate).contains(kAXPressAction) { return candidate }
             current = AX.element(candidate, kAXParentAttribute)
+        }
+        return nil
+    }
+
+    /// Side lists, such as the one in Finder, open a row by selecting it.
+    static func row(_ element: AXUIElement) -> AXUIElement? {
+        var current: AXUIElement? = element
+        for _ in 0..<5 {
+            guard let item = current else { return nil }
+            if AX.string(item, kAXRoleAttribute) == "AXRow" {
+                var canSelect = DarwinBoolean(false)
+                return AXUIElementIsAttributeSettable(item, kAXSelectedAttribute as CFString, &canSelect) == .success && canSelect.boolValue ? item : nil
+            }
+            current = AX.element(item, kAXParentAttribute)
         }
         return nil
     }

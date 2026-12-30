@@ -124,7 +124,7 @@ final class FileSearchController: NSObject, ObservableObject, NSWindowDelegate {
             revealFile(target.url)
             status = "Showing \(target.name) in Finder."
         }
-        return ControllerResult(message: status, success: true)
+        return ControllerResult(message: status, success: true, verification: .verified)
     }
 
     /// Drops results a caller doesn't want, so "the second one" matches what it listed.

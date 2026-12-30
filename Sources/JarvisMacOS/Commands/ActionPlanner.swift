@@ -145,6 +145,7 @@ final class ActionPlanner {
     /// "Close the settings" means the page in front when no such app is open, and
     /// "number 3" is what is numbered on screen before it is a file.
     @MainActor private static func onScreen(_ text: String, _ actions: [PlannedAction]) -> PlannedAction? {
+        if let place = folder(text, actions) { return place }
         guard actions.count == 1 else { return nil }
         let hasNumbers = !ScreenMarks.shared.numbers.isEmpty
         switch actions[0] {
@@ -165,6 +166,19 @@ final class ActionPlanner {
             guard let found = corePrepareCommandPlan(raw: again).actions.map(RustPipeline.map), found.count == 1, case .desktop(let command) = found[0], command.op == .openEntry else { return nil }
             return found[0]
         }
+    }
+
+    /// "Go to D Drive" means the folder "D-drive", or that row in Finder's sidebar.
+    @MainActor private static func folder(_ text: String, _ actions: [PlannedAction]) -> PlannedAction? {
+        if case .openApp(let name)? = actions.first, AppController.applicationURL(AppAliasResolver.resolveSpoken(name)) != nil { return nil }
+        guard actions.isEmpty || actions.count == 1 && { if case .openApp = actions[0] { true } else { false } }(),
+              let start = text.range(of: #"(?i)^(please )?(go to|open|show|switch to|take me to)( me)?( up)? ((the|my) )?"#, options: .regularExpression) else { return nil }
+        let name = text[start.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        let inFinder = FrontApp.shared.target?.bundleIdentifier == "com.apple.finder"
+        guard (2...40).contains(name.count), inFinder || name.range(of: #"(?i) (folder|drive|directory|disk)$"#, options: .regularExpression) != nil else { return nil }
+        if let found = FolderFinder.find(name) { return .openFolder(found.path) }
+        guard inFinder, actions.isEmpty, LiveControl.shared.isActive, name.split(separator: " ").count < 5, !name.lowercased().contains(" and ") else { return nil }
+        return .desktop(DesktopCommand(op: .click, target: name))
     }
 
     nonisolated private static func isSettings(_ name: String) -> Bool { name.lowercased().hasSuffix("settings") }

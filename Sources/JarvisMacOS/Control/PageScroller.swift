@@ -86,6 +86,25 @@ enum PageScroller {
         return true
     }
 
+    /// A mouse button of its own, for dragging inside one window.
+    @MainActor
+    struct Mouse {
+        private let pid: pid_t, window: Int, frame: CGRect, source = CGEventSource(stateID: .privateState)
+
+        init?(_ app: NSRunningApplication, in frame: CGRect) {
+            guard let window = PageScroller.number(app.processIdentifier, frame, exact: true) else { return nil }
+            (pid, self.window, self.frame) = (app.processIdentifier, window, frame)
+        }
+
+        func send(_ type: CGEventType, _ point: CGPoint) -> Bool {
+            guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else { return false }
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            PageScroller.aim(event, at: point, window: window, in: frame)
+            event.postToPid(pid)
+            return true
+        }
+    }
+
     static func number(_ pid: pid_t, _ frame: CGRect, exact: Bool = false) -> Int? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         let own = list.filter { $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0 }

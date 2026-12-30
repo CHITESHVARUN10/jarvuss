@@ -136,7 +136,9 @@ final class AppState: ObservableObject {
     private let logger: Logger
     let dbManager: DBManager
     let actionExecutor: PlanExecuting
-    private let automationStore = AutomationStore()
+    let appNotes: AppNotes
+    let routineRecorder = RoutineRecorder()
+    private let automationStore: AutomationStore
     let actionPlanner: ActionPlanning
     let statsRecorder: StatsRecorder
     let intentLog: IntentRouterLog
@@ -174,6 +176,9 @@ final class AppState: ObservableObject {
     /// Counts exit phrases, so a command still finishing cannot reopen the window.
     private var sessionExits = 0
     private var spokenApps = SpokenAppMatcher(names: [])
+    private let early = EarlyStart()
+    /// Speaking a reply would close the microphone in the middle of the sentence.
+    var isStartingEarly = false
     private var liveListenerPreparing: UUID?
     private var interruptionResumes: [Date] = []
     private var interruptionToken: UUID?
@@ -196,6 +201,8 @@ final class AppState: ObservableObject {
         statsRecorder: StatsRecorder = .shared,
         intentLog: IntentRouterLog = .shared,
         activateServices: Bool = true,
+        appNotes: AppNotes? = nil,
+        automationStore: AutomationStore = AutomationStore(),
         emergencyDisplayRecovery: (@MainActor () -> Void)? = nil
     ) {
         self.micManager = micManager
@@ -205,6 +212,8 @@ final class AppState: ObservableObject {
         self.actionExecutor = actionExecutor
         self.statsRecorder = statsRecorder
         self.intentLog = intentLog
+        self.appNotes = appNotes ?? AppNotes(file: activateServices ? RuntimeConfiguration.dataDirectory.appendingPathComponent("app-notes.json") : nil)
+        self.automationStore = automationStore
         self.presentsUI = activateServices
         self.emergencyDisplayRecovery = emergencyDisplayRecovery ?? { DisplayRecovery.shared.restore() }
         micManager.setInterruptionHandler { [weak self] message in
@@ -501,6 +510,7 @@ final class AppState: ObservableObject {
     }
 
     func shutdown() {
+        ScreenWatcher.shared.stop()
         bootstrapTask?.cancel()
         CommandTestHarness.shared.stop()
         statsRecorder.flush()
@@ -864,8 +874,11 @@ final class AppState: ObservableObject {
             if livePartial.isEmpty, assistantState == .listening { assistantState = .recording }
             livePartial = transcript
             AutoScroller.shared.hear(transcript)
+            startEarly(transcript)
             return
         }
+        // Whatever ends this phrase early, the next one starts fresh.
+        defer { early.reset() }
         livePartial = ""
         if assistantState == .recording { assistantState = .listening }
         PipelineTrace.current?.event("transcript_received", fields: ["characters": String(transcript.count)], text: transcript)
@@ -905,7 +918,7 @@ final class AppState: ObservableObject {
 
         dbManager.saveEvent(
             eventType: "speech_final",
-            transcript: transcript
+            transcript: AppNotes.command(transcript)?.op.title ?? transcript
         )
 
         // Voice-mode app shortcut mishear guard: Whisper often returns a bare
@@ -1050,7 +1063,7 @@ final class AppState: ObservableObject {
         var cleanedCommands: [String] = []
         for segment in rawSegments {
             guard let cmd = TranscriptSanitizer.cleanVoiceSegment(segment, onLog: { [weak self] in self?.appendLog($0) }) else { continue }
-            cleanedCommands.append(repairSpokenCommand(cmd))
+            cleanedCommands.append(corePersonalCommand(raw: cmd) == nil ? repairSpokenCommand(cmd) : cmd)
         }
 
         if cleanedCommands.isEmpty, hasWakeWord {
@@ -1078,7 +1091,13 @@ final class AppState: ObservableObject {
         lastBatchHandledTranscript = TranscriptSanitizer.normalizeCompact(transcriptForCommand)
 
         let exits = sessionExits
-        for (index, validated) in sanitized.enumerated() {
+        for (index, spoken) in sanitized.enumerated() {
+            guard let validated = index == 0 ? early.finish(spoken) : spoken else {
+                appendLog("[Voice] '\(spoken)' already ran.")
+                extendSessionTimeout(forCommand: spoken)
+                continue
+            }
+            if validated != spoken { routineRecorder.expect(rest: validated) }
             // A high-priority command replaces the one running. Commands spoken
             // together must all run, so only the first may do that.
             let priority = index == 0 ? CommandPriority.classify(validated) : .normal
@@ -1105,7 +1124,7 @@ final class AppState: ObservableObject {
     /// start together, and nothing needs "Jarvis".
     func startAssistantMode() async -> ControllerResult {
         let agent = LiveAgent.shared
-        guard !agent.isEnabled else { return ControllerResult(message: "Assistant mode is already on.", success: true) }
+        guard !agent.isEnabled else { return ControllerResult(message: "Assistant mode is already on.", success: true, verification: .verified) }
         guard AXIsProcessTrusted() else { return .needsAccessibility }
         guard agent.kind.executable != nil else { return agent.choose(agent.kind) }
         wasListening = isLiveListening
@@ -1217,13 +1236,43 @@ final class AppState: ObservableObject {
         sendToAssistant(request)
     }
 
+    /// "Open Safari and …" opens it while the rest is still being said.
+    private func startEarly(_ transcript: String) {
+        guard !isTTSSpeaking, !ActionConfirmation.shared.isWaiting, LiveTyping.shared.mode == nil, !commandQueue.isExecuting, !LiveAgent.shared.isBusy,
+              AutoScroller.shared.state == nil, let words = Self.addressed(transcript, inSession: acceptsFollowUp) else { return }
+        early.hear(words, apps: spokenApps) { [weak self] command in
+            guard let self, isLiveListening, !isStoppingMicrophone, !commandQueue.isExecuting else { return false }
+            // "Open Safari" may be the start of a routine's name.
+            guard !automations.contains(where: { $0.isDisabled != true && $0.keyword.lowercased().hasPrefix(command.lowercased()) }) else { return false }
+            let exits = sessionExits
+            let accepted = commandQueue.enqueue(text: command, priority: .normal) { [weak self] in
+                guard let self else { return }
+                isStartingEarly = true
+                defer { isStartingEarly = false }
+                await runLiveCommand(command, sessionExits: exits)
+            }
+            if accepted { appendLog("[Voice] '\(command)' started early.") }
+            return accepted
+        }
+    }
+
+    /// The words after "Jarvis", or all of them while no name is needed.
+    nonisolated static func addressed(_ text: String, inSession: Bool) -> String? {
+        let after = text.range(of: #"(?i)\bjarvis\b[,.!]?\s*"#, options: [.regularExpression, .backwards])
+        guard after != nil || inSession else { return nil }
+        let words = after.map { String(text[$0.upperBound...]) } ?? text
+        return words.isEmpty ? nil : words
+    }
+
     private func sendToAssistant(_ request: String) {
         lastSpoken = (request, Date(), true)
         // The checks for short voice commands refuse longer sentences, which the assistant understands.
         // Words to type are kept exactly, "like" and "you know" included.
         let literal = request.range(of: #"(?i)^(?:(?:please|can you|could you|now) )*(?:type|dictate|(?:start|keep|continue|resume) (?:typing|writing|dictating))\b"#, options: .regularExpression) != nil
-        let command = literal ? request : TranscriptSanitizer.cleanVoiceSegment(request).map(repairSpokenCommand) ?? request
+        let whole = literal || corePersonalCommand(raw: request) != nil ? request : TranscriptSanitizer.cleanVoiceSegment(request).map(repairSpokenCommand) ?? request
         assistantLastUsed = Date()
+        guard let command = early.finish(whole) else { return appendLog("[Assistant] '\(whole)' already ran.") }
+        if command != whole { routineRecorder.expect(rest: command) }
         let exits = sessionExits
         _ = commandQueue.enqueue(text: command, priority: .normal) { [weak self] in
             await self?.runLiveCommand(command, sessionExits: exits)
@@ -1308,6 +1357,7 @@ final class AppState: ObservableObject {
         else { return false }
         return Self.commandOpeners.contains(first)
             || QuickInfoMatcher.match(words.joined(separator: " ")) != nil
+            || corePersonalCommand(raw: text) != nil
             || matchedAutomation(for: text) != nil
     }
 
@@ -1357,15 +1407,18 @@ final class AppState: ObservableObject {
         if !Task.isCancelled, exits == sessionExits, !LiveAgent.shared.isEnabled { extendSessionTimeout(forCommand: command) }
         guard let result = lastLiveResult, result.outcome != CommandOutcome.cancelled.rawValue,
               QuickInfoMatcher.match(command.lowercased()) == nil else { return }
-        showLiveFeedback(result.message, icon: result.outcome == CommandOutcome.success.rawValue ? "checkmark" : "exclamationmark.triangle")
+        showLiveFeedback(result.message, icon: result.outcome != CommandOutcome.success.rawValue ? "exclamationmark.triangle" : result.isChecked ? "checkmark" : Self.sentIcon)
     }
+
+    /// Shown instead of a check mark when nobody could tell that it worked.
+    private static let sentIcon = "paperplane"
 
     private func showLiveFeedback(_ text: String, icon: String) {
         guard presentsUI else { return }
         if LiveAgent.shared.isEnabled {
             // The scrolling display already says this.
             if text == AutoScroller.started || text == LiveTyping.started || LiveTyping.shared.mode != nil && icon == "checkmark" { return }
-            return AgentBadge.shared.say(text, good: icon == "checkmark", offersUndo: UndoJournal.shared.offersUndo)
+            return AgentBadge.shared.say(text, good: icon == "checkmark" || icon == Self.sentIcon, offersUndo: UndoJournal.shared.offersUndo)
         }
         FloatPanel.show(text: text, icon: icon, duration: 2, title: "Jarvis", meta: "Live listening")
     }

@@ -38,6 +38,7 @@ enum TranscriptSanitizer {
     static func hasRepeatedPhraseLoop(_ text: String) -> Bool { coreRepeatedPhraseLoop(text: text) }
 
     static func cleanVoiceSegment(_ segment: String, onLog: ((String) -> Void)? = nil) -> String? {
+        if corePersonalCommand(raw: segment) != nil { return segment }
         let result = corePrepareVoiceSegment(text: segment)
         if result.normalized != result.beforeNormalization {
             onLog?("[Normalize] '\(result.beforeNormalization)' → '\(result.normalized)'")

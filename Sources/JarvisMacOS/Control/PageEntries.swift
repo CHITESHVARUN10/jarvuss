@@ -24,13 +24,27 @@ enum PageEntries {
                 if !videos.isEmpty { entries = videos }
             }
             let page = entries.first.flatMap { area($0.element) }.map { $0.intersection(bounds) } ?? bounds
-            return entries.compactMap { item in
-                let whole = card(item, among: entries, page: page, in: root), seen = whole.intersection(page)
+            let cards = entries.map { ($0, card($0, among: entries, page: page, in: root)) }
+            let top = header(over: cards.map(\.1), controls.filter { !$0.isEntry }.map(\.frame), page: page)
+            let open = CGRect(x: page.minX, y: top, width: page.width, height: max(0, page.maxY - top))
+            return cards.compactMap { item, whole in
+                guard item.frame.midY > top else { return nil }
+                let seen = whole.intersection(open)
                 // A headline peeking out under the edge is not something the user can see.
                 guard !seen.isNull, seen.height >= min(44, whole.height * 0.5) else { return nil }
                 return (item, seen)
             }
         }.value
+    }
+
+    /// Where a bar that stays at the top of the page ends. Its buttons lie across
+    /// the edges of the cards that scroll under it, which no part of a card does.
+    nonisolated static func header(over cards: [CGRect], _ controls: [CGRect], page: CGRect) -> CGFloat {
+        let across = controls.filter { control in
+            control.midY > page.minY && control.midY < page.minY + page.height * 0.3 && control.width < page.width * 0.9
+                && cards.contains { $0.intersects(control) && !$0.insetBy(dx: -6, dy: -6).contains(control) && !control.contains($0) }
+        }
+        return across.count > 1 ? across.map(\.maxY).max()! : page.minY
     }
 
     nonisolated static func isVideo(_ address: String) -> Bool {
@@ -90,10 +104,55 @@ enum PageEntries {
         return ControllerResult(message: numbered ? "Numbered \(count). Say “open number 1”." : "Outlined \(count).", success: true, verification: .verified)
     }
 
-    static func show(_ entries: [Entry], numbered: Bool, in app: NSRunningApplication) {
+    /// Every button, link and field in view, for when a name is not enough.
+    static func markControls(_ kind: String) async -> ControllerResult {
+        guard AXIsProcessTrusted() else { return .needsAccessibility }
+        guard let app = FrontApp.shared.target, !DesktopController.isTerminal(app) else { return ControllerResult(message: "Open an app with buttons first.", success: false) }
+        if AX.wake(app.processIdentifier) { try? await Task.sleep(for: .milliseconds(800)) }
+        let found = await controls(kind, in: app)
+        guard !found.isEmpty, !Task.isCancelled, FrontApp.shared.target == app else {
+            return ControllerResult(message: "I can’t find \(kind.isEmpty ? "controls" : kind + "s") in \(app.localizedName ?? "this app").", success: false)
+        }
+        show(found, numbered: true, small: true, in: app)
+        return ControllerResult(message: "Numbered \(found.count). Say “click 1” or another number.", success: true, verification: .verified)
+    }
+
+    private static func controls(_ kind: String, in app: NSRunningApplication) async -> [Entry] {
+        let pid = app.processIdentifier, all = await ControlTools.controls(pid, limit: 400, nameless: true)
+        return await Task.detached(priority: .userInitiated) { () -> [Entry] in
+            let root = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(root, 0.3)
+            guard let window = AX.element(root, kAXFocusedWindowAttribute) ?? AX.element(root, kAXMainWindowAttribute), let bounds = AX.frame(window) else { return [] }
+            let wanted = distinct(all.filter { fits($0.role, kind) && bounds.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) })
+            return ControlTools.Screen.sorted(wanted, in: bounds).prefix(99).filter { ScreenReader.isOnTop($0, in: root) }.map { ($0, $0.frame) }
+        }.value
+    }
+
+    nonisolated static func fits(_ role: String, _ kind: String) -> Bool {
+        switch kind {
+        case "link": role == "AXLink"
+        case "field": ScreenReader.isField(role)
+        case "button": ["AXButton", "AXToolbarButton", "AXMenuButton", "AXPopUpButton"].contains(role)
+        // A row or picture is usually the box around a control that has its own number.
+        default: ScreenReader.interactive.contains(role) && !["AXImage", "AXCell", "AXMenuBarItem", "AXIncrementor"].contains(role)
+        }
+    }
+
+    /// A button inside a link of the same size is one target.
+    nonisolated static func distinct(_ items: [ScreenElement]) -> [ScreenElement] {
+        var kept: [ScreenElement] = []
+        for item in items.sorted(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) {
+            let isBox = item.role == "AXRow" && kept.contains { item.frame.contains($0.frame) }
+            if !isBox, !kept.contains(where: { abs($0.frame.midX - item.frame.midX) < 10 && abs($0.frame.midY - item.frame.midY) < 10 }) { kept.append(item) }
+        }
+        return kept
+    }
+
+    static func show(_ entries: [Entry], numbered: Bool, small: Bool = false, in app: NSRunningApplication) {
+        LinkOpener.forgetChoices()
         let marks = ScreenMarks.shared
         marks.begin(numbered ? "numbers" : "outlines")
-        marks.mark(entries, numbered: numbered, in: app)
+        marks.mark(entries, numbered: numbered, small: small, in: app)
         UndoJournal.shared.record("drawing", minor: true) { marks.undo(numbered ? "numbers" : "outlines") }
     }
 
@@ -102,6 +161,8 @@ enum PageEntries {
         guard AXIsProcessTrusted() else { return .needsAccessibility }
         guard let app = FrontApp.shared.target else { return ControllerResult(message: "Open a page first.", success: false) }
         var items = ScreenMarks.shared.numbers
+        // Without numbers on screen, "click 2" is the key or page with that name.
+        if items.isEmpty, noun.isEmpty { return await LiveControl.shared.click("\(place)", noun: "") }
         if items.isEmpty { items = await visible(noun, in: app).map(\.item) }
         let index = place < 0 ? items.count - 1 : place - 1
         guard items.indices.contains(index) else {
@@ -109,6 +170,8 @@ enum PageEntries {
         }
         ScreenMemory.shared.begin()
         ScreenMemory.shared.remember(items[index], in: app, request: noun)
+        if ScreenMarks.shared.numbersAreSmall { _ = ScreenMarks.shared.clear(named: "numbers") }
+        if let result = await LinkOpener.choose(items[index], in: app) { return result }
         return await LiveControl.shared.press(items[index], in: app)
     }
 }

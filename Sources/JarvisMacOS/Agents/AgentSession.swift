@@ -3,10 +3,13 @@ import Foundation
 struct ToolReply: Equatable {
     let text: String
     let success: Bool
+    /// False when a step ran but nothing on screen showed it.
+    let isChecked: Bool
 
-    init(_ text: String, success: Bool = true) {
+    init(_ text: String, success: Bool = true, isChecked: Bool = true) {
         self.text = text
         self.success = success
+        self.isChecked = isChecked
     }
 
     static func refused(_ reason: String) -> Self { Self(reason, success: false) }

@@ -1,6 +1,6 @@
 'use strict';
 
-function setupGuide({act, copyText, nativeButton, speechModelButton, setupAction, setupStep, text, efforts, navigate}) {
+function setupGuide({act, copyText, nativeButton, speechModelButton, setupAction, setupStep, switchFor, text, efforts, navigate}) {
   const $ = selector => document.querySelector(selector), esc = tideEscape, icon = tideIcon;
   const root = $('#guide'), body = $('#guideBody'), status = $('#guideStatus');
   const next = $('[data-move=next]'), back = $('[data-move=back]'), skip = $('[data-move=skip]');
@@ -65,7 +65,8 @@ function setupGuide({act, copyText, nativeButton, speechModelButton, setupAction
     switch (step) {
       case 'welcome': return row('wave', 'On this Mac', 'Jarvis turns speech into text and understands basic commands locally.')
         + row('lock', 'You choose what to share', 'An AI assistant is optional. When you turn it on, it receives your requests.')
-        + '<p class="note">Come back anytime from Settings → Setup.</p>';
+        + row('restore', 'Your history', 'Usage totals and spoken requests stay in one file on this Mac. There is no database to install.', switchFor('eventLog', 'Save what Jarvis hears'))
+        + '<p class="note">The switch keeps or leaves out what you say. Totals are always kept. Come back anytime from Settings → Setup.</p>';
       case 'microphone': return row('mic', 'Microphone', 'Required for dictation and voice commands.', s.microphone === 'Ready' ? ready('Allowed')
         : permission('microphone', s.microphoneAsked ? 'Open settings' : 'Allow microphone', 'request'))
         + row('wave', 'Speech recognition', 'Voice shortcuts use the model you’ll choose next. Optional live listening uses Apple Speech on this Mac.');
@@ -78,6 +79,7 @@ function setupGuide({act, copyText, nativeButton, speechModelButton, setupAction
         + '<p class="note">These are real commands. You can also move on without recording.</p>';
       case 'done': return row('wave', 'Voice command', 'Ask for the time or open an app.', '<kbd aria-label="Shift Command A">⇧ ⌘ A</kbd>')
         + row('mic', 'Dictation', s.accessibility === 'Ready' && state.preferences.paste ? 'Speak to type at your cursor.' : 'Copy your words from the dictation card.', '<kbd aria-label="Shift Command D">⇧ ⌘ D</kbd>')
+        + row('app', 'More to try', 'In assistant mode, say “show numbers”, “open that link” or “tell me when the download is done”.')
         + '<p class="note">Find this guide and optional extras in Settings → Setup.</p>';
     }
   }
@@ -129,6 +131,7 @@ function setupGuide({act, copyText, nativeButton, speechModelButton, setupAction
         (replacement && !replacement.disabled ? replacement : next).focus({preventScroll:true});
       }
     }
+    for (const control of body.querySelectorAll('[role=switch][data-pref]')) control.setAttribute('aria-checked', !!state.preferences[control.dataset.pref]);
     // Update bytes in place so that a quick download never replaces a pressed Pause button.
     for (const bar of body.querySelectorAll('[data-model-progress]')) {
       const m = s.speechModels.find(m => m.id === bar.dataset.modelProgress);

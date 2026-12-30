@@ -2,6 +2,9 @@ import Foundation
 
 /// Direct Mac actions. Raw values are the identifiers Rust produces.
 enum DesktopOp: String, CaseIterable {
+    case watchStart = "watch.start", watchList = "watch.list", watchStop = "watch.stop"
+    case routineRecord = "routine.record", routineStop = "routine.stop", routineSave = "routine.save"
+    case noteAdd = "notes.add", noteList = "notes.list", noteForget = "notes.forget"
     case showDesktop = "system.show_desktop", missionControl = "system.mission_control", lock = "system.lock"
     case sleep = "system.sleep", displaySleep = "system.display_sleep"
     case darkOn = "system.dark_on", darkOff = "system.dark_off", darkToggle = "system.dark_toggle"
@@ -13,6 +16,8 @@ enum DesktopOp: String, CaseIterable {
     case screenshotSelection = "screenshot.selection", screenRecording = "screenshot.record"
     case quitAll = "app.quit_all", forceQuit = "app.force_quit", hide = "app.hide", hideOthers = "app.hide_others"
     case runningApps = "info.apps", tabList = "info.tabs", storage = "info.storage", memory = "info.memory", ipAddress = "info.ip", calculate = "info.calculate"
+    case dragWindow = "window.drag", dragItem = "ui.drag"
+    case openLink = "link.open", markControls = "mark.controls"
     case closeNamedTab = "tab.close_named", closePanel = "ui.close"
     case markNumber = "mark.number", markOutline = "mark.outline", openEntry = "entry.open", startTyping = "type.start"
     case topLeft = "window.top_left", topRight = "window.top_right", bottomLeft = "window.bottom_left", bottomRight = "window.bottom_right"
@@ -73,6 +78,15 @@ enum DesktopOp: String, CaseIterable {
 
     var title: String {
         switch self {
+        case .watchStart: "Start watching"
+        case .watchList: "List watches"
+        case .watchStop: "Stop watching"
+        case .routineRecord: "Record commands"
+        case .routineStop: "Stop recording"
+        case .routineSave: "Save routine"
+        case .noteAdd: "Save app note"
+        case .noteList: "List app notes"
+        case .noteForget: "Forget app notes"
         case .showDesktop: "Show the desktop"
         case .missionControl: "Open Mission Control"
         case .lock: "Lock the screen"
@@ -106,6 +120,10 @@ enum DesktopOp: String, CaseIterable {
         case .markNumber: "Number the"
         case .markOutline: "Outline the"
         case .openEntry: "Open the"
+        case .openLink: "Open the link"
+        case .dragWindow: "Drag the window"
+        case .dragItem: "Drag"
+        case .markControls: "Show numbers"
         case .startTyping: "Type what you say"
         case .topLeft: "Move to the top left"
         case .topRight: "Move to the top right"
@@ -203,6 +221,8 @@ struct DesktopCommand: Equatable, CustomStringConvertible {
 
     var description: String {
         if op == .mediaSeek { return "\(value < 0 ? "Go back" : "Skip") \(abs(value)) seconds" }
+        if op == .openLink { return "Open \(target.isEmpty || target == "this" ? "the link" : "the link ‘\(target)’")\(place.isEmpty ? "" : " in \(place)")" }
+        if op == .openEntry, target.isEmpty { return "Click number \(value)" }
         if op == .openEntry { return "Open \(target) \(value < 0 ? "at the end" : "\(value)")" }
         if [.markNumber, .markOutline].contains(op) { return "\(op.title) \(target.isEmpty ? "things on the page" : target)" }
         return target.isEmpty ? op.title : "\(op.title) ‘\(target)’"

@@ -97,11 +97,14 @@ final class LiveAgent: ObservableObject {
     @Published private(set) var asking = ""
     private var asked = 0
     private var stale = false
+    /// The assistant already checked a step without a visible result.
+    private var looked = false
     /// Finished requests, so "now make it bigger" keeps its meaning in a new conversation.
     private var history: [(request: String, outcome: String)] = []
     /// What happened outside the conversation since the last request.
     private var news: [(request: String, outcome: String)] = []
     private var request = ""
+    private var acted = false
     private var began = ContinuousClock.now
     private var idle: Task<Void, Never>?
 
@@ -114,7 +117,7 @@ final class LiveAgent: ObservableObject {
         self.tools = tools ?? ControlTools { action in
             let results = await ActionExecutor().execute(plan: [action], onStepStart: { _ in }, onStepComplete: { _ in })
             guard let result = results.first else { return .refused("Command stopped.") }
-            return ToolReply(result.message, success: result.success)
+            return ToolReply(result.message, success: result.success, isChecked: result.verification != .unavailable)
         }
         if let data = defaults.data(forKey: Self.catalogKey), let saved = try? JSONDecoder().decode([String: [AgentModel]].self, from: data) {
             for (name, models) in saved { if let kind = AgentKind(rawValue: name) { catalog[kind] = models } }
@@ -261,14 +264,17 @@ final class LiveAgent: ObservableObject {
         }
         self.turn = turn
         self.request = request
+        acted = false
         began = .now
         let model = model(for: kind), effort = effort(for: kind)
         log("→ \(kind.name) (\(model.isEmpty ? "default model" : model)\(effort.isEmpty ? "" : ", " + effort)), front app \(FrontApp.shared.target?.localizedName ?? "none"): '\(request)'")
         idle?.cancel()
         tools.bind(turn)
+        tools.asksForScreenshot = request.range(of: #"(?i)\bscreen ?shot\b"#, options: .regularExpression) != nil
         tools.asksToPaste = ControlTools.asksToPaste(request)
         ScreenMarks.shared.begin(request)
         trail = []
+        looked = false
         asking = request.components(separatedBy: "\n").first ?? request
         activity = .thinking
         return await withTaskCancellationHandler {
@@ -292,7 +298,10 @@ final class LiveAgent: ObservableObject {
         if writing { drop() }
         guard self.turn === turn else { return }
         let agent = session()
-        var message = AgentSteps.message(request, screen: await tools.readScreen(), drawings: ScreenMarks.shared.drawings, earlier: asked == 0 ? history : news)
+        func preferences() -> [String] {
+            AppState.shared?.appNotes.preferences(front: FrontApp.shared.target?.localizedName, request: request) ?? []
+        }
+        var message = AgentSteps.message(request, screen: await tools.readScreen(), drawings: ScreenMarks.shared.drawings, earlier: asked == 0 ? history : news, preferences: preferences())
         news = []
         var image: Data?
         for _ in 0..<12 {
@@ -317,7 +326,7 @@ final class LiveAgent: ObservableObject {
                 log(image.map { "Took a picture of the app: \($0.count / 1024) KB" } ?? "No picture: \(picture.problem)")
                 screen += "\n\n" + (image == nil ? picture.problem : "The attached picture shows the same window. Positions in it match the list.")
             }
-            message = AgentSteps.message(report, screen: screen, drawings: ScreenMarks.shared.drawings)
+            message = AgentSteps.message(report, screen: screen, drawings: ScreenMarks.shared.drawings, preferences: preferences())
         }
         if self.turn === turn { finish(ControllerResult(message: "I couldn’t finish that. Try asking for one part of it.", success: false)) }
     }
@@ -332,7 +341,7 @@ final class LiveAgent: ObservableObject {
         let sent = ContinuousClock.now
         var first = true
         Task { await agent.startTurn(text: message, image: image) }
-        var results: [String] = [], next: String?, summary: String?
+        var results: [String] = [], next: String?, summary: String?, unseen = false
         for await item in stream {
             guard self.turn === turn, !Task.isCancelled else { return nil }
             // Whatever follows was written before the assistant knew the outcome.
@@ -354,19 +363,28 @@ final class LiveAgent: ObservableObject {
             let started = ContinuousClock.now
             let reply = await tools.perform(step)
             guard self.turn === turn, !Task.isCancelled else { return nil }
+            if reply.success, step.verb != .list { acted = true }
             if reply.success, trail.last != step.title { trail.append(step.title) }
             activity = .thinking
             log("\(reply.success ? "✓" : "✗") @\(step.verb.rawValue) \(step.target.prefix(120)) (\(milliseconds(started)) ms)\(reply.success ? "" : ": " + reply.text)")
-            results.append("@\(step.verb.rawValue) \(step.target.prefix(80)): \(reply.success ? "done" : "failed. " + reply.text)")
+            results.append("@\(step.verb.rawValue) \(step.target.prefix(80)): \(!reply.success ? "failed. " + reply.text : reply.isChecked ? "done" : "sent, but nothing visibly changed")")
+            // A later step that worked shows that this one did too.
+            unseen = reply.success && !reply.isChecked
             if !reply.success { next = "The last step failed and later steps were skipped. Continue another way." }
         }
         guard self.turn === turn, !Task.isCancelled else { return nil }
         if let next { return (results + [next]).joined(separator: "\n") }
+        // The summary was written before the last step ran, so it gets one look at the outcome.
+        if unseen, !looked {
+            looked = true
+            log("Nothing visibly changed, so \(kind.name) checks the screen.")
+            return (results + ["Jarvis saw no change after the last step. Here is the screen now. If it worked, write only @done. If not, try one other way, or say in @done that it did not work or that you could not tell. Do not repeat the click."]).joined(separator: "\n")
+        }
         if !reader.prose.isEmpty { log("Said outside a step: \(reader.prose)") }
         let prose = reader.prose
         let answer = summary ?? (prose.isEmpty && !results.isEmpty ? "Done." : prose)
         finish(answer.isEmpty ? ControllerResult(message: "\(kind.name) stopped without an answer.", success: false)
-                              : ControllerResult(message: String(answer.prefix(2000)), success: true))
+                              : ControllerResult(message: String(answer.prefix(2000)), success: true, verification: unseen ? .unavailable : looked && results.isEmpty ? .submitted : .verified))
         return nil
     }
 
@@ -422,7 +440,9 @@ final class LiveAgent: ObservableObject {
         if !ControlTools.sensitive(result.message) {
             history = history.suffix(5) + [(String(request.prefix(300)), String(result.message.prefix(300)))]
         }
-        waiting.resume(returning: result)
+        var reply = result
+        reply.assistantActed = acted
+        waiting.resume(returning: reply)
         tidy()
     }
 
