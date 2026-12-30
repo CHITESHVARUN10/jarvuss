@@ -54,13 +54,14 @@ final class ActionPlanner {
         let preparation = corePrepareCommandPlan(raw: raw)
         let cleaned = preparation.text
         let assisted = await assistantReady()
-        if assisted, let chat = await Self.chatSearch(cleaned) {
-            logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: [chat])
-            return [chat]
+        if assisted, let search = await Self.searchHere(cleaned) {
+            logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: [search])
+            return [search]
         }
         // The word filter stops "remove" anywhere. The assistant's own check looks at what would be lost.
         var stopped = false
         if assisted, ["blocked", "install"].contains(preparation.branch), case .allowed = SafetyGuard.validate(request: raw) { stopped = true }
+        if assisted, let native = preparation.actions, Self.needsSight(RustPipeline.map(native), pointing: await ScreenMarks.shared.isPointing) { stopped = true }
         if !stopped, let native = preparation.actions {
             let actions = RustPipeline.map(native)
             logPlanEvent(branch: preparation.branch, text: cleaned, requestID: requestID, actions: actions)
@@ -136,13 +137,24 @@ final class ActionPlanner {
         return actions
     }
 
-    /// "Search Sam" in WhatsApp means its own search field.
-    @MainActor private static func chatSearch(_ text: String) -> PlannedAction? {
+    /// "The first option" and "the one you marked" are places, not names on a button.
+    static func needsSight(_ actions: [PlannedAction], pointing: Bool) -> Bool {
+        guard actions.count == 1, case .desktop(let command) = actions[0] else { return false }
+        if command.op == .clickPointer { return pointing }
+        guard [.click, .point].contains(command.op) else { return false }
+        return command.target.range(of: #"(?i)^(the )?(first|second|third|fourth|fifth|last|next|top|bottom|other|\d(st|nd|rd|th))\b|\b(that|which) (you|i|is|are)\b|\b(you|i) (just )?(marked|circled|showed|searched|typed)\b"#, options: .regularExpression) != nil
+    }
+
+    /// "Search Sam" means the search field of the app in front. Browsers search the web.
+    @MainActor private static func searchHere(_ text: String) -> PlannedAction? {
         let app = FrontApp.shared.target?.localizedName?.filter(\.isLetter) ?? ""
-        guard ChatOpener.supports(app), let match = text.firstMatch(of: #/(?i)^(?:search|find|look up)(?: for)? (.{1,60})$/#) else { return nil }
+        guard let match = text.firstMatch(of: #/(?i)^(?:search|find|look up)(?: for)? (.{1,60})$/#) else { return nil }
         let name = String(match.1)
         guard name.range(of: #"(?i)\b(in|on|web|google|and|then)\b"#, options: .regularExpression) == nil else { return nil }
-        return .desktop(DesktopCommand(op: .searchChats, target: name, place: app))
+        if ChatOpener.supports(app) { return .desktop(DesktopCommand(op: .searchChats, target: name, place: app)) }
+        guard let front = FrontApp.shared.target, text.lowercased().hasPrefix("search"), !DesktopController.browsers.contains(front.bundleIdentifier ?? ""),
+              !DesktopController.isTerminal(front), !["com.apple.finder", "com.spotify.client"].contains(front.bundleIdentifier ?? "") else { return nil }
+        return .desktop(DesktopCommand(op: .typeText, target: name, place: "search", value: 1))
     }
 
     /// One JSONL line per routing decision — the RL corpus pairs these with

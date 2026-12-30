@@ -61,7 +61,7 @@ final class LiveAgent: ObservableObject {
     @Published var isEnabled = false {
         didSet {
             guard isEnabled != oldValue else { return }
-            if isEnabled { warm(); ScreenPicture.warm() } else { tools.mayRead = false; close("\(kind.name) is off.") }
+            if isEnabled { warm(); ScreenPicture.warm(); if !ScreenPicture.isAllowed { CGRequestScreenCaptureAccess() } } else { tools.mayRead = false; close("\(kind.name) is off.") }
         }
     }
     @Published private(set) var kind: AgentKind
@@ -265,6 +265,7 @@ final class LiveAgent: ObservableObject {
 
     func stop() { finish(Self.stopped) }
 
+    static let notMeant = "That didn’t sound like it was for me."
     private static let stopped = ControllerResult(message: "Stopped.", success: false)
 
     private func converse(_ request: String, _ turn: ControlTools.Turn) async {
@@ -326,6 +327,7 @@ final class LiveAgent: ObservableObject {
                 continue
             }
             if step.verb == .done { summary = step.target; continue }
+            if step.verb == .ignore { summary = Self.notMeant; continue }
             if step.verb == .look { next = "Here is the screen now. Continue."; continue }
             if step.verb == .see { wantsPicture = true; next = "Here is the screen with a picture. Continue."; continue }
             if step.verb == .read { wantsText = true; next = "Here is the screen with its text. Continue."; continue }

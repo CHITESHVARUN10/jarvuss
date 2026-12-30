@@ -117,6 +117,37 @@ final class AssistantRoutingTests: XCTestCase {
         XCTAssertTrue(marks.isEmpty)
     }
 
+    func testSpeechThatWasCutInTwoIsJoined() {
+        func join(_ text: String, _ before: String?, _ gap: TimeInterval, sent: Bool = true) -> AppState.Joining {
+            AppState.joining(text, to: before, gap: gap, sent: sent, clear: AppState.isRequest(text))
+        }
+        XCTAssertEqual(join("can you", nil, .infinity), .wait)
+        XCTAssertEqual(join("outline all the videos that you can see", "can you", 3, sent: false), .joined("can you outline all the videos that you can see", replaces: false))
+        XCTAssertEqual(join("Wi-Fi is available", "can you see all", 2), .joined("can you see all Wi-Fi is available", replaces: true))
+        XCTAssertEqual(join("I meant first thread", "select the first option", 9), .joined("select the first option. Correction: I meant first thread", replaces: true))
+        XCTAssertEqual(join("scroll down", "scroll up", 2), .new)
+        XCTAssertEqual(join("and then we went home", nil, .infinity), .none)
+        XCTAssertEqual(join("No", "open Brave", 200), .none)
+        XCTAssertEqual(join("yeah I will call you after lunch", "open Brave", 1), .none, "Room talk must not cancel a request")
+        XCTAssertEqual(join("the blue one over there", "open the first video", 6), .new, "The assistant decides in the middle of a conversation")
+        for text in ["open Jarvis", "Open Jarvis application", "can you show me the Jarvis window"] { XCTAssertTrue(AppState.opensJarvis(text), text) }
+        for text in ["Jarvis open Chrome", "open Jarvis and play music", "open Brave"] { XCTAssertFalse(AppState.opensJarvis(text), text) }
+        XCTAssertNotNil(LiveEndpoint.reason(text: "can you see it", inSession: true, quietFor: 0.6, stableFor: 0.6, lasting: 2))
+        XCTAssertNil(LiveEndpoint.reason(text: "can you", inSession: true, quietFor: 0.6, stableFor: 0.6, lasting: 2))
+    }
+
+    func testPlacesAndMarksGoToTheAssistant() async {
+        func click(_ name: String) -> [PlannedAction] { [.desktop(DesktopCommand(op: .click, target: name))] }
+        for name in ["first", "first option", "the second result", "Wi-Fi that you have marked", "3rd"] { XCTAssertTrue(ActionPlanner.needsSight(click(name), pointing: false), name) }
+        for name in ["Continue", "Firstname", "Search"] { XCTAssertFalse(ActionPlanner.needsSight(click(name), pointing: false), name) }
+        let that: [PlannedAction] = [.desktop(DesktopCommand(op: .clickPointer))]
+        XCTAssertTrue(ActionPlanner.needsSight(that, pointing: true))
+        XCTAssertFalse(ActionPlanner.needsSight(that, pointing: false))
+        XCTAssertEqual(AgentStep("@list Networks | Home | Office")?.target, "Networks | Home | Office")
+        XCTAssertNil(AgentStep("@list"))
+        XCTAssertNotNil(AgentStep("@ignore"))
+    }
+
     func testMotionIsSmoothAndExact() {
         let path = JarvisCursor.path(from: .zero, to: CGPoint(x: 900, y: 400))
         XCTAssertEqual(path.last, CGPoint(x: 900, y: 400))

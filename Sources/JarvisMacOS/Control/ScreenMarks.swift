@@ -18,6 +18,8 @@ final class ScreenMarks {
     private var nextStart = ContinuousClock.now
 
     var isEmpty: Bool { groups.isEmpty }
+    /// A ring or arrow is showing, so "click that" means what it points at.
+    var isPointing: Bool { groups.contains { !$0.isDrawing } }
     /// What was asked for, so the assistant knows what "the cat" is.
     var drawings: [String] { groups.filter(\.isDrawing).map(\.name) }
 

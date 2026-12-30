@@ -170,8 +170,17 @@ before sharing. Stopping/cancelling cannot undo completed actions.
     Assistant behavior skips the question. Pictures need the Screen Recording
     permission, are never saved by Jarvis, and are not taken of a screen that
     shows a password field, code or key.
-  - The display at the top centre of the screen shows the words it hears, the step
-    it is on and the answer. Press Stop, move the mouse or type to stop it.
+  - The orb at the top centre of the screen shows the words it hears, the step it
+    is on and the answer. Its white button stops the running request, or turns
+    assistant mode off when nothing runs. Moving the mouse or typing also stops it.
+  - “List the Wi-Fi networks” writes the list on a card you can drag, copy or close.
+  - “Search …” uses the search field of the app in front; in a browser it searches
+    the web. “The first option” after that means the first result.
+  - A pause in the middle of a request is fine, and “no, I meant …” corrects it.
+    Within half a minute of a request, short remarks may be sent to the assistant
+    too, which ignores what was not meant for it.
+  - When it asks before a risky step, press Tab to allow it or Esc to cancel.
+  - “Open Jarvis” brings up the Jarvis window.
   - It can draw, write by hand, highlight, underline, circle, point arrows and put
     up speech bubbles: “draw a cat”, “highlight the second heading”, “where do I
     change the font?”. Drawings stay until you say “remove the cat” or “clear the

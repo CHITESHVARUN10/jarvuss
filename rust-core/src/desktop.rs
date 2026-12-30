@@ -185,7 +185,7 @@ fn apps(text: &str) -> Option<A> {
 /// "scroll.again" repeats the last direction, which Swift remembers.
 fn scrolling(text: &str) -> Option<A> {
     // Speech recognition often writes "scroll" as one of these.
-    let text = &replace(r"(?i)^(?:school|score|scrolls|scrolled|scrawl|crawl|skull|stroll|scroll it) (?=\S)", text, "scroll ");
+    let text = &replace(r"(?i)^(?:school|score|screw|scrolls|scrolled|scrawl|crawl|skull|stroll|scroll it) (?=\S)", text, "scroll ");
     if let Some(action) = scroll_here(text) { return Some(action); }
     // "scroll down in Brave". Swift ignores a place that is not an open app.
     let g = captures(r"^((?:keep |continue )?scroll.*?) (?:in|on|inside|within) (?:the |my |this )?([\w .]{2,30}?)(?: app| browser| window| page| tab| screen)?$", text)?;
@@ -367,7 +367,17 @@ fn clearing(text: &str) -> Option<A> {
     on("mark.clear", if has(r"(?i)^(?:everything|all|it|that|this|all of it|them)$", &target) { "" } else { &target })
 }
 
+/// "Go to the second tab" is a shortcut in every browser.
+fn numbered_tab(text: &str) -> Option<A> {
+    let names = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"];
+    let g = captures(r"^(?:go to|switch to|open|select|show)(?: me)? (?:the |my )?(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|[1-8](?:st|nd|rd|th)) tab|tab (?:number )?([1-8]))$", text)?;
+    let number = names.iter().position(|name| *name == g[0].to_lowercase()).map(|i| i + 1)
+        .or_else(|| format!("{}{}", g[0], g[1]).chars().next().and_then(|c| c.to_digit(10)).map(|n| n as usize))?;
+    on("key.press", &format!("cmd+{number}"))
+}
+
 fn screen(raw: &str, text: &str) -> Option<A> {
+    if let Some(action) = numbered_tab(text) { return Some(action); }
     if let Some(action) = typing_into(raw.trim()).or_else(|| clearing(text)) { return Some(action); }
     // Typed text is literal: keep its capitals and closing punctuation.
     if let Some(g) = captures(r"^(?:(?:(?:hey|ok|okay) )?jarvis[, ]+|please )*type(?: in| out)?:? (.+)$", raw.trim()) {
@@ -745,6 +755,8 @@ pub fn is_risky_control(label: String) -> bool {
         "acheter", "invia", "elimina", "paga", "отправить", "удалить", "भेजें", "हटाएं", "அனுப்பு", "நீக்கு",
     ];
     const RISKY_CJK: &[&str] = &["发送", "傳送", "删除", "刪除", "支付", "付款", "购买", "回复", "格式化", "送信", "削除", "購入", "返信", "보내기", "삭제", "구매"];
+    // The small x in a search field only empties the field.
+    if has(r"(?i)^clear(?: (?:the|your))?(?: \w+)? (?:search|text|query|input|field)(?: (?:text|field|query))?$|^clear$", &label) && !has(r"(?i)history", &label) { return false; }
     let spoken = words(&label);
     // Words such as "Don’t Save" lose work even without a listed verb.
     if has(r"(?i)\bdon['’]?t save\b", &label) { return true; }
@@ -939,10 +951,20 @@ mod tests {
 
     #[test]
     fn risky_labels_ask_first() {
-        for label in ["Send", "Delete Account", "Pay now", "Don’t Save", "删除", "Sign in", "हटाएं", "Löschen", "Quit", "Shut Down", "Restart"] { assert!(is_risky_control(label.into()), "{label}"); }
-        for label in ["Cancel", "Search", "Next", "Settings", "Close", "Resend later?"] { assert!(!is_risky_control(label.into()), "{label}"); }
+        for label in ["Send", "Clear search history", "Clear all data", "Delete Account", "Pay now", "Don’t Save", "删除", "Sign in", "हटाएं", "Löschen", "Quit", "Shut Down", "Restart"] { assert!(is_risky_control(label.into()), "{label}"); }
+        for label in ["Cancel", "Search", "Next", "Settings", "Close", "Resend later?", "Clear thread search", "Clear text", "Clear"] { assert!(!is_risky_control(label.into()), "{label}"); }
     }
-}    #[test]
+}
+
+    #[test]
+    fn tabs_have_numbers() {
+        for (text, keys) in [("go to the first tab", "cmd+1"), ("switch to the 3rd tab", "cmd+3"), ("open tab 2", "cmd+2")] {
+            assert!(format!("{:?}", numbered_tab(text)).contains(keys), "{text}");
+        }
+        assert!(numbered_tab("go to the last tab").is_none());
+    }
+
+    #[test]
     fn a_place_alone_is_not_typed() {
         assert!(typing_into("type into the search box in the top left").is_none());
         assert!(typing_into("type left in the search box").is_some());

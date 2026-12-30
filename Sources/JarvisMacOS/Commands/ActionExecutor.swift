@@ -138,7 +138,7 @@ final class ActionExecutor {
         switch action {
         case .openApp: message.hasPrefix("I couldn’t find an app")
         case .app(let command): command.op == "tabs.find" && (message.hasPrefix("I couldn’t find a match") || message.hasPrefix("Open Safari"))
-        case .desktop(let command): [.click, .point, .typeText, .clearMarks].contains(command.op) && message.hasPrefix("I can’t find ")
+        case .desktop(let command): [.click, .point, .clickPointer, .typeText, .clearMarks].contains(command.op) && message.hasPrefix("I can’t find ")
         default: false
         }
     }

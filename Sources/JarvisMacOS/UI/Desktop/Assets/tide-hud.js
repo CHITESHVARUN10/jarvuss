@@ -81,6 +81,6 @@ function tideAnswer({title = 'Quick answer', text = '', meta = '', kind = ''}, c
 }
 function tideConfirm({title = '', text = '', action = 'Continue', duration = 20000}) {
   return `<div class="confirm"><h2>${tideEscape(title)}</h2>${text ? `<p>${tideEscape(text)}</p>` : ''}
-    <div class="foot"><span class="hud-note">Or say “Jarvis, yes”</span><button class="hud-btn" data-hud="close">Cancel</button><button class="hud-btn primary" data-hud="approve">${tideEscape(action)}</button></div>
+    <div class="foot"><span class="hud-note">Press Tab to allow, Esc to cancel</span><button class="hud-btn" data-hud="close">Cancel</button><button class="hud-btn primary" data-hud="approve">${tideEscape(action)}</button></div>
     <i class="countdown" style="animation-duration:${Number(duration) || 20000}ms"></i></div>`;
 }

@@ -1,7 +1,8 @@
 import AppKit
+import Carbon.HIToolbox
 
 /// Asks before anything that loses work, sends something or costs money.
-/// No answer means no. Clicks, Return/Escape and "Jarvis, yes" all work.
+/// No answer means no. Tab, Escape, clicks and "Jarvis, yes" all work.
 @MainActor
 final class ActionConfirmation {
     static let shared = ActionConfirmation()
@@ -13,7 +14,11 @@ final class ActionConfirmation {
     /// A late click or timeout from an older question must not answer this one.
     private var current = UUID()
     private var timeout: Task<Void, Never>?
-    private var keys: Any?
+    /// Tab and Escape belong to the question while it is open; the app in front never sees them.
+    private var hotKeys: [EventHotKeyRef] = []
+    private var handler: EventHandlerRef?
+    private var asked = ContinuousClock.now
+    private static let signature = OSType(0x4A565359)
     static let seconds = 20.0
 
     var isWaiting: Bool { pending != nil }
@@ -59,8 +64,10 @@ final class ActionConfirmation {
     private func finish(_ approved: Bool, for id: UUID? = nil) {
         guard id == nil || id == current else { return }
         timeout?.cancel(); timeout = nil
-        if let keys { NSEvent.removeMonitor(keys) }
-        keys = nil
+        hotKeys.forEach { UnregisterEventHotKey($0) }
+        hotKeys = []
+        if let handler { RemoveEventHandler(handler) }
+        handler = nil
         panel?.orderOut(nil)
         let waiting = pending
         pending = nil
@@ -97,12 +104,32 @@ final class ActionConfirmation {
         surface?.present("confirm", state: values)
         position()
         panel?.orderFrontRegardless()
-        // Escape works from any app. Return does not, because it may belong to that app.
-        let id = current
-        keys = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53 { Task { @MainActor in self?.finish(false, for: id) } }
-        }
+        listenForKeys()
         NSSound(named: "Tink")?.play()
+    }
+
+    private func listenForKeys() {
+        asked = .now
+        var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var key = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &key)
+            // Other shortcuts go on to their own handler.
+            guard key.signature == ActionConfirmation.signature else { return OSStatus(eventNotHandledErr) }
+            let accepts = key.id == 1
+            MainActor.assumeIsolated { ActionConfirmation.shared.keyPressed(accepts: accepts) }
+            return noErr
+        }, 1, &pressed, nil, &handler)
+        for (id, code) in [(1, kVK_Tab), (2, kVK_Escape)] {
+            var key: EventHotKeyRef?
+            if RegisterEventHotKey(UInt32(code), 0, EventHotKeyID(signature: Self.signature, id: UInt32(id)), GetApplicationEventTarget(), 0, &key) == noErr, let key { hotKeys.append(key) }
+        }
+    }
+
+    /// A Tab typed just as the question appears was meant for something else.
+    func keyPressed(accepts: Bool) {
+        guard isWaiting, !accepts || ContinuousClock.now - asked > .milliseconds(500) else { return }
+        finish(accepts)
     }
 
     private func position() {

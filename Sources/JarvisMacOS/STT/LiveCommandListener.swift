@@ -209,7 +209,15 @@ enum LiveEndpoint {
     private static let unfinishedEndings: Set<String> = [
         "and", "for", "to", "in", "then", "with", "or", "on", "the", "a", "my", "at", "of",
         "open", "close", "launch", "start", "quit", "play", "search", "find", "set", "create", "show", "turn",
+        "all", "where", "which", "want", "need", "point", "select", "click", "type", "outline", "please",
     ]
+    /// "Can you …" is only the start of a request.
+    private static let unfinishedPhrases = ["can you", "could you", "would you", "will you"]
+    static func isUnfinished(_ text: String) -> Bool {
+        let words = words(text)
+        return unfinishedEndings.contains(words.last ?? "") || unfinishedPhrases.contains(words.suffix(2).joined(separator: " "))
+    }
+
     /// The verb of a phrase that names no target ("open"), else nil.
     static func danglingVerb(_ command: String) -> String? {
         let words = words(command)
@@ -242,7 +250,7 @@ enum LiveEndpoint {
         guard let last = words.last else { return nil }
         if let command = addressedCommand(text, inSession: inSession), instantCommands.contains(command),
            stableFor >= 0.2, quietFor >= 0.25 || stableFor >= 0.6 { return "complete command" }
-        let unfinished = unfinishedEndings.contains(last)
+        let unfinished = isUnfinished(text)
         if quietFor >= (unfinished ? unfinishedSilenceSeconds : silenceSeconds), stableFor >= 0.2 { return "silence" }
         if stableFor >= settledSeconds + (unfinished ? 0.8 : 0) { return "speech finished" }
         if lasting >= maximumSeconds { return "phrase limit" }

@@ -243,7 +243,9 @@ final class DesktopController {
 
     private func scroll(_ op: DesktopOp, amount: Int, place: String) async -> ControllerResult {
         guard AXIsProcessTrusted() else { return .needsAccessibility }
-        if !place.isEmpty, let named = FrontApp.running(named: place), named != FrontApp.shared.target {
+        let side = place.lowercased().replacingOccurrences(of: " ", with: "")
+        let places = side.contains("sidebar") || side.contains("left") ? [0.09, 0.18] : side.contains("right") ? [0.91, 0.8] : [0.5, 0.75, 0.25]
+        if !place.isEmpty, places.count == 3, let named = FrontApp.running(named: place), named != FrontApp.shared.target {
             named.activate()
             for _ in 0..<30 where FrontApp.shared.target != named { try? await Task.sleep(for: .milliseconds(20)) }
         }
@@ -256,7 +258,7 @@ final class DesktopController {
         let share = CGFloat(max(1, amount)) * 0.24
         let down = op == .scrollDown ? share : op == .scrollUp ? -share : 0
         let right = op == .scrollRight ? share : op == .scrollLeft ? -share : 0
-        switch await PageScroller.scroll(app, frame: frame, down: down * frame.height, right: right * frame.width) {
+        switch await PageScroller.scroll(app, frame: frame, down: down * frame.height, right: right * frame.width, places: places) {
         case .moved: return done("\(op.title) in \(name).", verified: true)
         case .unknown: return done("\(op.title) in \(name).")
         case .stopped: return failed("Stopped, because you took over.")
@@ -264,7 +266,7 @@ final class DesktopController {
         }
     }
 
-    private static let browsers: Set<String> = ["com.google.Chrome", "com.brave.Browser", "com.apple.Safari", "org.mozilla.firefox",
+    static let browsers: Set<String> = ["com.google.Chrome", "com.brave.Browser", "com.apple.Safari", "org.mozilla.firefox",
                                                 "com.microsoft.edgemac", "company.thebrowser.Browser"]
 
     /// Puts the caret in a field such as "search" or "message". Returns what went wrong, if anything.
@@ -302,7 +304,7 @@ final class DesktopController {
                 AXUIElementSetAttributeValue(field.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                 let element = AXUIElementCreateApplication(app.processIdentifier)
                 for wait in 0..<50 {
-                    if let focus = AX.element(element, kAXFocusedUIElementAttribute), ScreenReader.isSame(focus, as: field.element) { return nil }
+                    if let focus = AX.element(element, kAXFocusedUIElementAttribute), ScreenReader.isSame(focus, as: field.element) { ScreenReader.selectSearch(focus); return nil }
                     guard !activity.happened, app.isActive else { return failed("Stopped, because you took over.") }
                     // Some fields only listen to a real click.
                     if wait == 12 { _ = await PageScroller.click(app, at: CGPoint(x: field.frame.midX, y: field.frame.midY), in: window) }

@@ -16,7 +16,7 @@ final class ControlTools {
         private var watch: Task<Void, Never>?
         private var remaining = 25
         /// Lines of a drawing change nothing, so they have their own limit.
-        private var lines = 80
+        private var lines = 100
         private var stop: ((String) -> Void)?
 
         init(timeout: Duration = .seconds(180), takeover: (() -> Bool)? = nil,
@@ -91,7 +91,7 @@ final class ControlTools {
             clear()
             self.pid = pid
             self.scale = scale
-            return elements.prefix(110).map { item in
+            return elements.prefix(160).map { item in
                 let id = next
                 next += 1
                 entries[id] = item
@@ -139,7 +139,7 @@ final class ControlTools {
     func readScreen() async -> String? {
         guard let turn, ready(turn), AXIsProcessTrusted(), let app = FrontApp.shared.target, usable(app) else { return nil }
         AX.wake(app.processIdentifier)
-        let elements = await Self.controls(app.processIdentifier, limit: 110)
+        let elements = await Self.controls(app.processIdentifier, limit: 130)
         guard ready(turn), FrontApp.shared.target == app, !DesktopController.passwordFieldFocused(app) else { return nil }
         let scale = Self.window(app).map { WindowScale(frame: $0) }
         let focus = Self.focus(app).map { ScreenElement(element: $0, label: "", role: "", frame: .zero) }
@@ -231,15 +231,16 @@ final class ControlTools {
     }
 
     func perform(_ step: AgentStep) async -> ToolReply {
-        guard let turn, ready(turn), turn.allowCall(drawing: [.draw, .canvas].contains(step.verb)) else { return Self.stopped }
+        guard let turn, ready(turn), turn.allowCall(drawing: [.draw, .canvas, .circle, .arrow, .note, .highlight, .underline].contains(step.verb)) else { return Self.stopped }
         guard !Self.sensitive(step.target), !Self.sensitive(step.note) else { return Self.invalid }
         switch step.verb {
         case .run:
             turn.beginActing()
             return await command(step.target, turn)
         case .clear:
+            if AnswerCard.shared.isShown, step.target.lowercased().contains("list") { AnswerCard.shared.hide(); return ToolReply("Cleared.") }
             if !step.target.isEmpty, !ScreenMarks.shared.clear(named: step.target) { return .refused("No drawing is called ‘\(step.target)’. Drawings: \(ScreenMarks.shared.drawings.joined(separator: ", ")).") }
-            if step.target.isEmpty { ScreenMarks.shared.clear() }
+            if step.target.isEmpty { ScreenMarks.shared.clear(); AnswerCard.shared.hide() }
             return ToolReply("Cleared.")
         case .note where step.target.isEmpty:
             ScreenMarks.shared.draw(.note, around: nil, note: step.note)
@@ -255,7 +256,15 @@ final class ControlTools {
             ScreenMarks.shared.place(on: scale)
             return ToolReply("Ready.")
         case .canvas: return ScreenMarks.shared.place(step.target) ? ToolReply("Ready.") : .refused("Use a place and a size, such as: top left 30")
-        case .look, .read, .see, .done: return ToolReply(step.target)
+        case .list:
+            let parts = step.target.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            guard parts.count > 1 else { return .refused("Write a title and at least one row: @list Title | row | row") }
+            AnswerCard.shared.show(title: parts[0], rows: Array(parts.dropFirst()))
+            return ToolReply("Shown.")
+        case .copy:
+            NSPasteboard.general.clearContents()
+            return NSPasteboard.general.setString(step.target.replacingOccurrences(of: "\\n", with: "\n"), forType: .string) ? ToolReply("Copied.") : .refused("Copying failed.")
+        case .look, .read, .see, .ignore, .done: return ToolReply(step.target)
         default: break
         }
         guard AXIsProcessTrusted() else { return .refused(ControllerResult.needsAccessibility.message) }
@@ -314,7 +323,7 @@ final class ControlTools {
             let directions: [Substring: DesktopOp] = ["up": .scrollUp, "down": .scrollDown, "left": .scrollLeft, "right": .scrollRight]
             guard let op = parts.first.flatMap({ directions[$0] }), let amount = parts.count > 1 ? Int(parts[1]) : 3,
                   (1...10).contains(amount), ready(turn), app.isActive else { return Self.invalid }
-            let result = await DesktopController.shared.perform(DesktopCommand(op: op, value: amount))
+            let result = await DesktopController.shared.perform(DesktopCommand(op: op, place: parts.contains("sidebar") ? "sidebar" : parts.count > 2 && parts[2] == "right" ? "right" : "", value: amount))
             return ToolReply(result.message, success: result.success)
         default: return Self.invalid
         }
@@ -344,7 +353,7 @@ final class ControlTools {
         AX.wake(app.processIdentifier)
         return await settled(turn) {
             // Anything visible can be pointed at; only controls can be clicked.
-            let elements = all ? await ScreenReader.elements(pid: app.processIdentifier) : await Self.controls(app.processIdentifier, limit: 400)
+            let elements = all ? await ScreenReader.elements(pid: app.processIdentifier) + Self.menuBar() : await Self.controls(app.processIdentifier, limit: 400)
             let exact = elements.filter { $0.label.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
             let found = exact.count == 1 ? exact : ScreenReader.match(name, noun: "", in: elements)
             return found.isEmpty ? nil : found
@@ -470,8 +479,24 @@ final class ControlTools {
                       !label.contains("://") else { continue }
                 found.append(ScreenElement(element: item, label: label, role: role, frame: CGRect(origin: origin, size: size)))
             }
-            return found
+            return found + menuBar()
         }.value
+    }
+
+    /// Wi-Fi, clock and the other icons at the top right belong to a system app.
+    nonisolated private static func menuBar() -> [ScreenElement] {
+        guard let agent = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MenuBarAgent").first
+            ?? NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter").first else { return [] }
+        let app = AXUIElementCreateApplication(agent.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        guard let bar = AX.element(app, "AXExtrasMenuBar") else { return [] }
+        let items = (AX.value(bar, kAXChildrenAttribute) as? [AXUIElement] ?? []).flatMap { item -> [AXUIElement] in
+            AX.string(item, kAXRoleAttribute) == "AXMenuBarItem" ? [item] : AX.value(item, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        }
+        return items.compactMap { item in
+            guard let frame = AX.frame(item), frame.width > 1, let name = AX.string(item, kAXDescriptionAttribute) ?? AX.string(item, kAXTitleAttribute), !name.isEmpty, !sensitive(name) else { return nil }
+            return ScreenElement(element: item, label: "Menu bar: " + name.replacingOccurrences(of: "\u{2011}", with: "-"), role: "AXMenuBarItem", frame: frame)
+        }
     }
 
     /// Puts the caret in a field and checks that it is there, so typing cannot land in another one.
@@ -479,7 +504,7 @@ final class ControlTools {
         AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
         for wait in 0..<50 {
             guard ready(turn), app.isActive else { return Self.stopped }
-            if let focus = Self.focus(app), ScreenReader.isSame(focus, as: field) { return ToolReply("Clicked.") }
+            if let focus = Self.focus(app), ScreenReader.isSame(focus, as: field) { ScreenReader.selectSearch(focus); return ToolReply("Clicked.") }
             // Some fields only listen to a real click.
             if wait == 12, let box = AX.frame(field), let window = Self.window(app) { _ = await PageScroller.click(app, at: CGPoint(x: box.midX, y: box.midY), in: window) }
             try? await Task.sleep(for: .milliseconds(25))

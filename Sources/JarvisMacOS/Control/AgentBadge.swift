@@ -8,52 +8,42 @@ final class BadgeModel: ObservableObject {
     enum Phase: Equatable {
         case listening, muted
         case hearing(String)
-        case working(request: String, step: String, done: [String])
+        case ignored(String)
+        case working(request: String, step: String, done: Int)
         case reply(String, good: Bool)
     }
     @Published var phase = Phase.muted
-    /// The camera housing on a MacBook. Text goes below it.
+    /// The camera housing on a MacBook. The orb floats below it.
     @Published var notch: CGFloat = 0
-
-    /// The black shape's size for a phase, without its shoulders.
-    static func size(_ phase: Phase, notch: CGFloat) -> CGSize {
-        switch phase {
-        case .listening, .muted: return CGSize(width: notch > 0 ? 250 : 154, height: notch + 30)
-        case .hearing(let words):
-            let width = measure(words, .systemFont(ofSize: 14, weight: .medium), 900).width
-            return CGSize(width: min(520, max(220, width + 82)), height: notch + 42)
-        case .working: return CGSize(width: 430, height: notch + 66)
-        case .reply(let text, _):
-            let box = measure(text, .systemFont(ofSize: 14, weight: .medium), 372)
-            return CGSize(width: min(460, max(230, box.width + 86)), height: notch + min(204, box.height) + 30)
-        }
-    }
-
-    private static func measure(_ text: String, _ font: NSFont, _ width: CGFloat) -> CGSize {
-        let box = NSAttributedString(string: text, attributes: [.font: font])
-            .boundingRect(with: CGSize(width: width, height: 204), options: [.usesLineFragmentOrigin, .usesFontLeading])
-        return CGSize(width: ceil(box.width), height: ceil(box.height))
-    }
+    /// Longer replies scroll.
+    @Published var tallest: CGFloat = 360
+    /// The parts that take clicks, measured from the top left of the window.
+    var clickable: [String: CGRect] = [:]
 }
 
-/// The Jarvis display at the top centre of the screen in assistant mode: what
-/// it hears, what it is doing, and what it answers.
+/// The Jarvis orb at the top centre of the screen in assistant mode: what it
+/// hears, what it is doing, and what it answers.
 @MainActor
 final class AgentBadge {
     static let shared = AgentBadge()
     private let model = BadgeModel()
     private var panel: NSPanel?
     private var watching: Set<AnyCancellable> = []
-    private var reply: (text: String, good: Bool)?
-    private var fading: Task<Void, Never>?
-    private var shrinking: Task<Void, Never>?, hovering: Task<Void, Never>?
+    private var reply: BadgeModel.Phase?
+    private var fading: Task<Void, Never>?, hovering: Task<Void, Never>?
+    static let width: CGFloat = 600
 
     /// Shows an answer long enough to read it. A question stays longer.
-    func say(_ text: String, good: Bool = true) {
-        reply = (String(text.prefix(600)), good)
+    func say(_ text: String, good: Bool = true) { show(.reply(text, good: good), for: Self.readingTime(text)) }
+
+    /// Shows words that were heard but not taken as a request.
+    func ignored(_ words: String) { show(.ignored(words), for: 3.5) }
+
+    private func show(_ phase: BadgeModel.Phase, for seconds: Double) {
+        reply = phase
         fading?.cancel()
         fading = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.readingTime(text)))
+            try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             self?.reply = nil
             self?.update()
@@ -80,47 +70,38 @@ final class AgentBadge {
 
     private func update() {
         let agent = LiveAgent.shared
-        guard agent.isReady, let screen = NSScreen.main ?? NSScreen.screens.first else { panel?.orderOut(nil); hovering?.cancel(); reply = nil; return }
+        guard agent.isReady, let screen = NSScreen.main ?? NSScreen.screens.first else {
+            panel?.orderOut(nil)
+            hovering?.cancel()
+            hovering = nil
+            reply = nil
+            return
+        }
         let app = AppState.shared, heard = app?.livePartial ?? "", phase: BadgeModel.Phase
         switch agent.activity {
         case .idle where !heard.isEmpty: phase = .hearing(heard)
-        case .idle: phase = reply.map { .reply($0.text, good: $0.good) } ?? (app?.micActive == true ? .listening : .muted)
-        case .thinking: (phase, reply) = (.working(request: agent.asking, step: "Thinking", done: agent.trail), nil)
-        case .acting(let step): (phase, reply) = (.working(request: agent.asking, step: step, done: agent.trail), nil)
+        case .idle: phase = reply ?? (app?.micActive == true ? .listening : .muted)
+        case .thinking: (phase, reply) = (.working(request: agent.asking, step: "Thinking", done: agent.trail.count), nil)
+        case .acting(let step): (phase, reply) = (.working(request: agent.asking, step: step, done: agent.trail.count), nil)
         }
         let window = panel ?? prepare(app)
         model.notch = screen.safeAreaInsets.top
+        model.tallest = screen.frame.height * 0.4
         if model.phase != phase { model.phase = phase }
-        fit(window, to: phase, on: screen)
+        // One clear window that never changes size, so nothing is cut off or jumps.
+        let height = model.notch + model.tallest + 130
+        window.setFrame(CGRect(x: (screen.frame.midX - Self.width / 2).rounded(), y: screen.frame.maxY - height, width: Self.width, height: height), display: true)
         window.orderFrontRegardless()
+        if hovering == nil { hovering = Task { [weak self] in await self?.passClicks() } }
     }
 
-    /// The window is as large as both shapes while one turns into the other,
-    /// then only as large as it looks, so it never covers more than it shows.
-    private func fit(_ window: NSPanel, to phase: BadgeModel.Phase, on screen: NSScreen) {
-        func frame(_ size: CGSize) -> CGRect {
-            CGRect(x: (screen.frame.midX - size.width / 2).rounded(), y: screen.frame.maxY - size.height, width: size.width, height: size.height)
-        }
-        let size = BadgeModel.size(phase, notch: model.notch), room = CGSize(width: size.width + 60, height: size.height + 34)
-        let now = window.frame.size
-        window.setFrame(frame(CGSize(width: max(now.width, room.width), height: max(now.height, room.height))), display: true)
-        // Only the Stop button takes clicks; the rest lets them through.
-        window.ignoresMouseEvents = true
-        hovering?.cancel()
-        if case .working = phase {
-            let shape = frame(size), stop = CGRect(x: shape.maxX - 53, y: shape.minY, width: 42, height: 66)
-            hovering = Task { [weak window] in
-                while !Task.isCancelled, let window {
-                    let over = stop.contains(NSEvent.mouseLocation)
-                    if window.ignoresMouseEvents == over { window.ignoresMouseEvents = !over }
-                    try? await Task.sleep(for: .milliseconds(50))
-                }
-            }
-        }
-        shrinking?.cancel()
-        shrinking = Task { [weak window] in
-            try? await Task.sleep(for: .milliseconds(550))
-            if !Task.isCancelled { window?.setFrame(frame(room), display: true) }
+    /// Everything except the button and a scrolling answer lets clicks through.
+    private func passClicks() async {
+        while !Task.isCancelled, let window = panel {
+            let mouse = NSEvent.mouseLocation, point = CGPoint(x: mouse.x - window.frame.minX, y: window.frame.maxY - mouse.y)
+            let over = model.clickable.values.contains { $0.contains(point) }
+            if window.ignoresMouseEvents == over { window.ignoresMouseEvents = !over }
+            try? await Task.sleep(for: .milliseconds(60))
         }
     }
 
@@ -129,37 +110,26 @@ final class AgentBadge {
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false
+        window.ignoresMouseEvents = true
         window.hidesOnDeactivate = false
         window.becomesKeyOnlyIfNeeded = true
         window.level = .statusBar + 1
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        window.contentView = NSHostingView(rootView: AgentBadgeView(model: model, voice: app?.audioTelemetry ?? AudioTelemetryStore()) { LiveAgent.shared.stop() })
+        window.contentView = NSHostingView(rootView: AgentBadgeView(model: model, voice: app?.audioTelemetry ?? AudioTelemetryStore()) {
+            if LiveAgent.shared.activity != .idle { LiveAgent.shared.stop() } else { AppState.shared?.endAssistantMode() }
+        })
         panel = window
         return window
     }
 }
 
-/// Hangs from the top edge, with small curves where it meets the edge.
-struct BadgeShape: Shape {
-    var corner: CGFloat
-    /// Leaves out the line along the top of the screen.
-    var isOpen = false
-    var animatableData: CGFloat { get { corner } set { corner = newValue } }
-    static let shoulder: CGFloat = 9
-
-    func path(in rect: CGRect) -> Path {
-        let s = Self.shoulder, r = min(corner, rect.height - s, rect.width / 2)
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX - s, y: rect.minY))
-        path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.minY + s), control: CGPoint(x: rect.minX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - r))
-        path.addCurve(to: CGPoint(x: rect.minX + r, y: rect.maxY), control1: CGPoint(x: rect.minX, y: rect.maxY - r * 0.4), control2: CGPoint(x: rect.minX + r * 0.4, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.maxY))
-        path.addCurve(to: CGPoint(x: rect.maxX, y: rect.maxY - r), control1: CGPoint(x: rect.maxX - r * 0.4, y: rect.maxY), control2: CGPoint(x: rect.maxX, y: rect.maxY - r * 0.4))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + s))
-        path.addQuadCurve(to: CGPoint(x: rect.maxX + s, y: rect.minY), control: CGPoint(x: rect.maxX, y: rect.minY))
-        if !isOpen { path.closeSubpath() }
-        return path
+/// The dark glass that the pill, the answers and the list card share.
+struct JarvisGlass<S: InsettableShape>: ViewModifier {
+    let shape: S
+    func body(content: Content) -> some View {
+        content.background(shape.fill(Color(red: 0.09, green: 0.10, blue: 0.13).opacity(0.94)))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.24), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1))
+            .shadow(color: .black.opacity(0.32), radius: 14, y: 6)
     }
 }
 
@@ -169,30 +139,25 @@ struct AgentBadgeView: View {
     let stop: () -> Void
     @Environment(\.accessibilityReduceMotion) private var still
 
-    static let mint = Color(red: 0.45, green: 0.93, blue: 0.84), blue = Color(red: 0.42, green: 0.56, blue: 1), violet = Color(red: 0.72, green: 0.52, blue: 1)
+    static let mint = Color(red: 0.45, green: 0.93, blue: 0.84), blue = Color(red: 0.42, green: 0.56, blue: 1)
 
-    private var working: Bool { if case .working = model.phase { true } else { false } }
     /// Words change constantly while someone speaks; only a new kind of content fades.
     private var kind: Int {
-        switch model.phase { case .listening, .muted: 0; case .hearing: 1; case .working: 2; case .reply: 3 }
+        switch model.phase { case .listening, .muted: 0; case .hearing: 1; case .working: 2; case .reply: 3; case .ignored: 4 }
     }
 
     var body: some View {
-        let size = BadgeModel.size(model.phase, notch: model.notch), shape = BadgeShape(corner: kind == 0 ? 15 : 24)
-        ZStack(alignment: .top) {
-            shape.fill(.black)
-            if working { Glow(shape: BadgeShape(corner: 24, isOpen: true), still: still) }
-            content
-                .padding(.top, model.notch)
-                .frame(width: size.width, height: size.height)
-                .id(kind)
-                .transition(still ? .opacity : .asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.94, anchor: .top)).animation(.easeOut(duration: 0.22).delay(0.08)),
-                                                           removal: .opacity.animation(.easeIn(duration: 0.09))))
+        VStack(spacing: -9) {
+            Orb(voice: voice, mood: model.phase == .muted ? .asleep : kind == 2 ? .busy : kind == 1 ? .alert : .calm, still: still)
+                .frame(width: 58, height: 58).zIndex(1)
+            content.id(kind)
+                .transition(still ? .opacity : .scale(scale: 0.86, anchor: .top).combined(with: .opacity))
         }
-        .frame(width: size.width, height: size.height)
-        .shadow(color: .black.opacity(kind == 0 ? 0.15 : 0.38), radius: kind == 0 ? 4 : 14, y: 4)
-        .animation(still ? .easeOut(duration: 0.15) : .spring(response: 0.38, dampingFraction: 0.78), value: size)
+        .padding(.top, model.notch + 6)
+        .animation(still ? .easeOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.8), value: kind)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .coordinateSpace(name: "badge")
+        .onPreferenceChange(ClickArea.self) { areas in MainActor.assumeIsolated { model.clickable = areas } }
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
@@ -201,67 +166,69 @@ struct AgentBadgeView: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .listening, .muted:
-            HStack(spacing: 8) {
-                JarvisMark(active: false).frame(width: 15, height: 15)
-                Text(model.phase == .muted ? "Microphone off" : "Listening").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.82))
-                if model.phase == .listening { VoiceBars(voice: voice, height: 12) }
-            }
+            pill { Text(model.phase == .muted ? "Microphone off" : "Listening").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.9)) }
         case .hearing(let words):
-            HStack(spacing: 11) {
-                VoiceBars(voice: voice, height: 18).frame(width: 22)
-                // The end of a long sentence matters most while it is spoken.
-                Text(words).font(.system(size: 14, weight: .medium)).foregroundStyle(.white).lineLimit(1).truncationMode(.head)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(.horizontal, 18)
+            // The end of a long sentence matters most while it is spoken.
+            pill { Text(words).font(.system(size: 14, weight: .medium)).foregroundStyle(.white).lineLimit(1).truncationMode(.head).frame(maxWidth: 470).fixedSize(horizontal: true, vertical: false) }
+        case .ignored(let words):
+            VStack(spacing: 3) {
+                Text(words).font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.55)).lineLimit(1).truncationMode(.middle)
+                Text("Say it again as a request, or start with “Jarvis”").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.8))
+            }.padding(.horizontal, 20).padding(.top, 15).padding(.bottom, 10).frame(maxWidth: 480)
+                .fixedSize().modifier(JarvisGlass(shape: RoundedRectangle(cornerRadius: 20, style: .continuous)))
         case .working(let request, let step, let done):
-            HStack(spacing: 13) {
-                JarvisMark(active: true).frame(width: 30, height: 30)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(request).lineLimit(1).truncationMode(.tail)
-                        if !done.isEmpty {
-                            Label("\(done.count)", systemImage: "checkmark").labelStyle(.titleAndIcon).foregroundStyle(Self.mint).contentTransition(.numericText())
-                                .fixedSize().accessibilityLabel("\(done.count) steps done")
-                        }
-                    }.font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.55))
-                    ShimmerText(text: step, still: still).id(step)
-                        .transition(still ? .opacity : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .move(edge: .top).combined(with: .opacity)))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).clipped()
-                .animation(.easeOut(duration: 0.22), value: step)
-                Button(action: stop) {
-                    Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 30, height: 30).background(.white.opacity(0.16), in: Circle()).contentShape(Circle())
-                }.buttonStyle(.plain).help("Stop").accessibilityLabel("Stop Jarvis")
-            }.padding(.horizontal, 17)
+            pill {
+                HStack(spacing: 8) {
+                    ShimmerText(text: step, still: still).id(step).transition(.opacity)
+                    if done > 0 {
+                        Label("\(done)", systemImage: "checkmark").labelStyle(.titleAndIcon).font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Self.mint).contentTransition(.numericText()).accessibilityLabel("\(done) steps done")
+                    }
+                }.frame(maxWidth: 440).fixedSize(horizontal: true, vertical: false).animation(.easeOut(duration: 0.2), value: step).help(request)
+            }
         case .reply(let text, let good):
-            HStack(alignment: .top, spacing: 12) {
-                Group {
-                    if text.hasSuffix("?") { Image(systemName: "questionmark.circle.fill").foregroundStyle(Self.blue) }
-                    else if good { Image(systemName: "checkmark.circle.fill").foregroundStyle(Self.mint) }
-                    else { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-                }.font(.system(size: 17, weight: .semibold)).frame(width: 20, height: 18).accessibilityHidden(true)
-                Text(text).font(.system(size: 14, weight: .medium)).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(.horizontal, 19).padding(.vertical, 14).frame(maxHeight: .infinity, alignment: .top).clipped()
+            ViewThatFits(in: .vertical) {
+                answer(text, good)
+                ScrollView { answer(text, good) }.clickArea("answer")
+            }
+            .frame(maxHeight: model.tallest).fixedSize(horizontal: false, vertical: true)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .modifier(JarvisGlass(shape: RoundedRectangle(cornerRadius: 22, style: .continuous)))
+            .frame(maxWidth: 460)
         }
+    }
+
+    private func pill(@ViewBuilder _ words: () -> some View) -> some View {
+        HStack(spacing: 11) {
+            words()
+            Button(action: stop) {
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(Color(white: 0.12)).frame(width: 8, height: 8)
+                    .frame(width: 20, height: 20).background(.white, in: Circle()).contentShape(Circle())
+            }
+            .buttonStyle(.plain).clickArea("stop").help(kind == 2 ? "Stop" : "Turn off assistant mode")
+            .accessibilityLabel(kind == 2 ? "Stop" : "Turn off assistant mode")
+        }
+        .padding(.leading, 17).padding(.trailing, 7).frame(height: 36).modifier(JarvisGlass(shape: Capsule()))
+    }
+
+    private func answer(_ text: String, _ good: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            if text.hasSuffix("?") { Image(systemName: "questionmark.circle.fill").foregroundStyle(Self.blue) }
+            else if !good { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+            Text(text).foregroundStyle(.white).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.system(size: 14, weight: .medium)).padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 14)
     }
 }
 
-/// A light that travels around the edge while Jarvis works.
-private struct Glow: View {
-    let shape: BadgeShape
-    let still: Bool
+private struct ClickArea: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) { value.merge(nextValue()) { $1 } }
+}
 
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: still)) { context in
-            let angle = still ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3) * 120
-            let light = AngularGradient(colors: [AgentBadgeView.mint, AgentBadgeView.blue, AgentBadgeView.violet, .clear, .clear, AgentBadgeView.mint], center: .center, angle: .degrees(angle))
-            ZStack {
-                shape.stroke(light, lineWidth: 5).blur(radius: 7).opacity(0.8)
-                shape.stroke(light, lineWidth: 1.6)
-            }
-        }.allowsHitTesting(false).accessibilityHidden(true)
+private extension View {
+    func clickArea(_ name: String) -> some View {
+        background(GeometryReader { box in Color.clear.preference(key: ClickArea.self, value: [name: box.frame(in: .named("badge")).insetBy(dx: -4, dy: -4)]) })
     }
 }
 
@@ -270,7 +237,7 @@ private struct ShimmerText: View {
     let still: Bool
 
     var body: some View {
-        let label = Text(text).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+        let label = Text(text).font(.system(size: 14, weight: .semibold)).lineLimit(1)
         TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { context in
             let x = still ? 0.5 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.7) / 1.7 * 2 - 0.5
             label.foregroundStyle(LinearGradient(colors: [.white.opacity(0.72), .white, .white.opacity(0.72)],
@@ -298,26 +265,106 @@ private struct VoiceBars: View {
     }
 }
 
-/// Animates only while working, so a ready Jarvis costs nothing.
-private struct JarvisMark: View {
-    let active: Bool
-    @Environment(\.accessibilityReduceMotion) private var still
+/// A soft petalled orb. Core Animation turns it, so it costs the app nothing while it waits.
+struct Orb: NSViewRepresentable {
+    enum Mood { case asleep, calm, alert, busy }
+    @ObservedObject var voice: AudioTelemetryStore
+    let mood: Mood
+    let still: Bool
 
-    var body: some View {
-        GeometryReader { box in
-            let size = box.size.width
-            TimelineView(.animation(minimumInterval: 1 / 60, paused: !active || still)) { context in
-                let time = active && !still ? context.date.timeIntervalSinceReferenceDate : 0
-                ZStack {
-                    if active { Circle().fill(AgentBadgeView.blue).blur(radius: size * 0.28).opacity(0.55 + 0.2 * sin(time * 3.2)) }
-                    Circle().fill(AngularGradient(colors: [AgentBadgeView.mint, AgentBadgeView.blue, AgentBadgeView.violet, AgentBadgeView.mint], center: .center, angle: .degrees(time * 140)))
-                    Circle().fill(AgentBadgeView.mint).blur(radius: size * 0.16).frame(width: size * 0.55)
-                        .offset(x: cos(time * 1.9) * size * 0.16, y: sin(time * 2.6) * size * 0.16).blendMode(.screen)
-                    Circle().fill(RadialGradient(colors: [.white.opacity(0.9), .white.opacity(0)], center: UnitPoint(x: 0.34, y: 0.27), startRadius: 0, endRadius: size * 0.42))
-                }
-                .clipShape(Circle().inset(by: active ? -size * 0.4 : 0))
-                .scaleEffect(active ? 0.95 + 0.05 * sin(time * 3.6) : 1)
-            }
-        }.accessibilityHidden(true)
+    func makeNSView(context: Context) -> OrbView { OrbView(frame: CGRect(x: 0, y: 0, width: 58, height: 58)) }
+    func updateNSView(_ view: OrbView, context: Context) {
+        // Room noise sits near the lower third of the scale.
+        view.show(mood, level: max(0, min(1, (voice.normalized - 0.35) / 0.45)), still: still)
+    }
+}
+
+final class OrbView: NSView {
+    private let body = CALayer(), colours = CAGradientLayer(), petals = CAShapeLayer(), rim = CAShapeLayer(), light = CAGradientLayer(), glow = CAShapeLayer()
+    private var mood: Orb.Mood?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        let box = CGRect(x: 0, y: 0, width: 58, height: 58), middle = CGPoint(x: 29, y: 29)
+        func colour(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGColor { CGColor(srgbRed: r, green: g, blue: b, alpha: a) }
+        for part in [body, colours, petals, rim, light, glow] { part.frame = box }
+        glow.path = Self.petals(5, radius: 20, depth: 0.1)
+        glow.fillColor = colour(0.36, 0.52, 1, 0.9)
+        glow.shadowColor = colour(0.36, 0.52, 1)
+        glow.shadowOpacity = 0.75
+        glow.shadowRadius = 7
+        glow.shadowOffset = .zero
+        colours.type = .conic
+        colours.startPoint = CGPoint(x: 0.5, y: 0.5)
+        colours.endPoint = CGPoint(x: 0.5, y: 0)
+        colours.colors = [colour(0.45, 0.93, 0.84), colour(0.36, 0.66, 1), colour(0.42, 0.46, 1), colour(0.72, 0.52, 1), colour(0.45, 0.76, 0.98), colour(0.45, 0.93, 0.84)]
+        petals.path = Self.petals(5, radius: 22, depth: 0.1)
+        rim.path = petals.path
+        rim.fillColor = nil
+        rim.strokeColor = colour(1, 1, 1, 0.45)
+        rim.lineWidth = 1.6
+        light.type = .radial
+        light.colors = [colour(1, 1, 1, 0.85), colour(1, 1, 1, 0.22), colour(1, 1, 1, 0)]
+        light.locations = [0, 0.38, 1]
+        light.startPoint = CGPoint(x: 0.42, y: 0.6)
+        light.endPoint = CGPoint(x: 0.8, y: 0.98)
+        let round = CAShapeLayer()
+        round.frame = box
+        round.path = CGPath(ellipseIn: box.insetBy(dx: 12, dy: 12), transform: nil)
+        light.mask = round
+        // The colours turn inside petals that turn the other way.
+        let window = CALayer()
+        window.frame = box
+        window.mask = petals
+        window.addSublayer(colours)
+        for part in [glow, window, rim, light] { body.addSublayer(part) }
+        body.position = middle
+        layer?.addSublayer(body)
+        layer?.masksToBounds = false
+    }
+    required init?(coder: NSCoder) { nil }
+
+    static func petals(_ count: Int, radius: CGFloat, depth: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        for step in 0..<180 {
+            let angle = CGFloat(step) / 180 * 2 * .pi, length = radius * (1 + depth * cos(angle * CGFloat(count)))
+            let point = CGPoint(x: 29 + cos(angle) * length, y: 29 + sin(angle) * length)
+            step == 0 ? path.move(to: point) : path.addLine(to: point)
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    func show(_ mood: Orb.Mood, level: Double, still: Bool) {
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.14)
+        let size = mood == .asleep ? 0.86 : 1 + (mood == .busy ? 0 : level * 0.16)
+        body.transform = CATransform3DMakeScale(size, size, 1)
+        body.opacity = mood == .asleep ? 0.55 : 1
+        CATransaction.commit()
+        guard self.mood != mood else { return }
+        self.mood = mood
+        let parts: [(CALayer, Double)] = [(colours, 1), (petals, -0.6), (rim, -0.6), (glow, -0.6)]
+        guard !still, mood != .asleep else { return parts.forEach { $0.0.removeAllAnimations() } }
+        let turn = mood == .busy ? 2.2 : mood == .alert ? 6 : 16.0
+        for (part, way) in parts {
+            // From where it is now, so a new speed never jumps.
+            let angle = (part.presentation()?.value(forKeyPath: "transform.rotation.z") as? Double) ?? 0
+            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+            spin.fromValue = angle
+            spin.toValue = angle + 2 * .pi * (way > 0 ? 1 : -1)
+            spin.duration = turn / abs(way)
+            spin.repeatCount = .infinity
+            part.add(spin, forKey: "spin")
+        }
+        let breathe = CABasicAnimation(keyPath: "opacity")
+        breathe.fromValue = 0.55
+        breathe.toValue = 1
+        breathe.duration = mood == .busy ? 0.6 : 2.4
+        breathe.autoreverses = true
+        breathe.repeatCount = .infinity
+        breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        light.add(breathe, forKey: "breathe")
     }
 }

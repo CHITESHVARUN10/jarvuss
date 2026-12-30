@@ -174,6 +174,8 @@ final class AppState: ObservableObject {
     private var pendingWakeWordDetectedAt = Date.distantPast
     private var isStoppingMicrophone = false
     var lastIgnored = ""
+    /// The last words in assistant mode, because a pause can cut one request in two.
+    private var lastSpoken: (text: String, at: Date, sent: Bool)?
     @Published private(set) var livePartial = ""
     /// The wake word was said alone, so the next phrase is the command.
     private var awaitingCommandAfterWake = false
@@ -899,6 +901,11 @@ final class AppState: ObservableObject {
             if ActionConfirmation.reply(transcript) != nil { return }
         }
         if recoverDisplayIfRequested(transcript) { return }
+        // The name of the app is also the wake word, so it needs its own rule.
+        if Self.opensJarvis(rawTranscript) {
+            appendLog("[Voice] Opening the Jarvis window.")
+            return showMainWindow()
+        }
 
         if voiceModeEnabled && TranscriptSanitizer.containsWakeWord(transcript) {
             pendingWakeWordDetected = true
@@ -1157,19 +1164,74 @@ final class AppState: ObservableObject {
             return LiveAgent.shared.stop()
         }
         // People nearby are heard too, so only what sounds meant for Jarvis is sent.
-        guard named || LiveAgent.shared.asksBack || isActionable(spoken) || Self.isRequest(spoken) else {
+        let before = lastSpoken, gap = before.map { Date().timeIntervalSince($0.at) } ?? .infinity
+        let clear = named || LiveAgent.shared.asksBack || isActionable(spoken) || Self.isRequest(spoken)
+        var request = spoken
+        switch Self.joining(spoken, to: before?.text, gap: gap, sent: before?.sent ?? false, clear: clear) {
+        case .wait:
+            lastSpoken = (spoken, Date(), false)
+            appendLog("[Assistant] '\(spoken)' is the start of something — listening for the rest.")
+            return
+        case .new: break
+        case .joined(let whole, let replaces):
+            // What was sent was only half of it, or wrong.
+            if replaces {
+                if ActionConfirmation.shared.isWaiting { _ = ActionConfirmation.shared.answer("cancel") }
+                LiveAgent.shared.stop()
+            }
+            appendLog("[Assistant] Together with the words before: '\(whole)'")
+            request = whole
+        case .none:
             // A noisy room can repeat one word for minutes.
-            if spoken != lastIgnored { appendLog("[Assistant] Ignored: '\(spoken)' does not sound like a request.") }
+            if spoken != lastIgnored {
+                appendLog("[Assistant] Ignored: '\(spoken)' does not sound like a request.")
+                if words.count > 1, presentsUI { AgentBadge.shared.ignored(spoken) }
+            }
             lastIgnored = spoken
             return
         }
-        guard let command = TranscriptSanitizer.cleanVoiceSegment(spoken, onLog: { [weak self] in self?.appendLog($0) }).map(repairSpokenCommand)
-        else { return }
+        lastSpoken = (request, Date(), true)
+        // The checks for short voice commands refuse longer sentences, which the assistant understands.
+        let command = TranscriptSanitizer.cleanVoiceSegment(request).map(repairSpokenCommand) ?? request
         assistantLastUsed = Date()
         let exits = sessionExits
         _ = commandQueue.enqueue(text: command, priority: .normal) { [weak self] in
             await self?.runLiveCommand(command, sessionExits: exits)
         }
+    }
+
+    enum Joining: Equatable { case none, wait, new, joined(String, replaces: Bool) }
+
+    /// Decides whether words stand alone, continue the ones before, or correct them.
+    nonisolated static func joining(_ text: String, to before: String?, gap: TimeInterval, sent: Bool, clear: Bool) -> Joining {
+        let words = LiveEndpoint.words(text), phrase = words.joined(separator: " ")
+        let openings: Set<String> = ["can", "could", "would", "will", "you", "please", "i", "want", "to", "need", "okay", "ok", "so", "and", "now", "also", "the"]
+        if words.allSatisfy(openings.contains) { return .wait }
+        // People in the room talk about each other, and start with "yeah" or "I will".
+        let chatter = phrase.range(of: "^(yeah|yes|yep|hello|hi|hmm|oh|haha|thanks|thank) |\\b(he|she|they|we|him|her|them|us|we're|he's|she's|i'll|i will|i was|i am|i'm)\\b", options: .regularExpression) != nil
+        guard let before else { return clear ? .new : .none }
+        if !sent, gap < 8 { return .joined("\(before) \(text)", replaces: false) }
+        if gap < 20, phrase.range(of: "^(no |not |i meant|i mean|i said|actually|instead)", options: .regularExpression) != nil, words.count > 1 {
+            return .joined("\(before). Correction: \(text)", replaces: true)
+        }
+        // "Can you see all" … "Wi-Fi is available"
+        if !clear, !chatter, gap < 3.5, LiveEndpoint.isUnfinished(before) { return .joined("\(before) \(text)", replaces: true) }
+        if clear { return .new }
+        // In the middle of a conversation the assistant decides whether it was meant.
+        return words.count >= 3 && gap < 30 && !chatter ? .new : .none
+    }
+
+    nonisolated static func opensJarvis(_ text: String) -> Bool {
+        LiveEndpoint.words(TranscriptSanitizer.canonicalizeWakeWord(text)).joined(separator: " ")
+            .range(of: "^(?:(?:hey|ok|okay|please|can you|could you) )*(?:open|show|show me|launch|bring up|go to|switch to|take me to) (?:the |up )?jarvis(?: (?:app|application|window|screen|settings|itself))?(?: please)?$", options: .regularExpression) != nil
+    }
+
+    func showMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.windows.first(where: \.canBecomeMain) {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        } else if let url = URL(string: "jarvis://main") { NSWorkspace.shared.open(url) }
     }
 
     // MARK: - Live commands
@@ -1224,7 +1286,7 @@ final class AppState: ObservableObject {
         "send", "reply", "draft", "email", "message", "call", "remind", "add", "book", "delete", "remove", "move", "rename", "save", "download",
         "minimize", "minimise", "maximize", "maximise", "put", "bring", "use", "read", "summarize", "summarise", "explain", "tell", "give",
         "help", "check", "look", "list", "name", "count", "describe", "watch", "erase", "wipe", "rub", "sketch", "paint", "zoom", "drag", "tick", "enter", "hide",
-        "arrange", "sort", "filter", "order", "pick", "choose", "subscribe", "join", "answer", "translate", "compare", "change", "fix", "fill", "log", "refresh", "reload", "rewind", "continue", "again",
+        "arrange", "sort", "filter", "order", "pick", "choose", "subscribe", "join", "answer", "outline", "mark", "underline", "locate", "expand", "collapse", "drop", "speak", "say", "test", "try", "translate", "compare", "change", "fix", "fill", "log", "refresh", "reload", "rewind", "continue", "again",
     ]
     private static let questionOpeners: Set<String> = ["what", "what's", "whats", "where", "where's", "how", "who", "when", "why", "which",
                                                        "is", "are", "does", "do", "did", "i", "let's", "lets", "could", "would", "will"]

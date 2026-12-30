@@ -2,7 +2,7 @@ import Foundation
 
 /// One line an assistant wrote, such as "@click Continue".
 struct AgentStep: Equatable {
-    enum Verb: String, CaseIterable { case run, click, type, key, scroll, circle, arrow, note, highlight, underline, canvas, draw, clear, look, read, see, done }
+    enum Verb: String, CaseIterable { case run, click, type, key, scroll, circle, arrow, note, highlight, underline, canvas, draw, clear, look, read, see, list, copy, ignore, done }
     let verb: Verb
     var target = ""
     var note = ""
@@ -27,8 +27,8 @@ struct AgentStep: Equatable {
             target = halves[0]
             note = halves.count > 1 ? halves[1] : ""
         case .clear: target = rest
-        case .look, .read, .see: break
-        case .run, .click, .type, .key, .scroll, .highlight, .underline, .canvas, .draw, .done:
+        case .look, .read, .see, .ignore: break
+        case .run, .click, .type, .key, .scroll, .highlight, .underline, .canvas, .draw, .list, .copy, .done:
             target = rest
             guard !target.isEmpty else { return nil }
         }
@@ -56,6 +56,9 @@ struct AgentStep: Equatable {
         case .look: "Looking at the screen"
         case .read: "Reading the screen"
         case .see: "Looking at the picture"
+        case .list: "Making a list"
+        case .copy: "Copying"
+        case .ignore: "Listening"
         case .done: "Done"
         }
     }
@@ -104,7 +107,7 @@ enum AgentSteps {
     Write one step per line. Each line starts with @. Jarvis runs a step the moment its line is complete, while you write the next one, so the user sees progress at once. Decide on one step, write it, then think about the next. Write the first step immediately. Never plan aloud, explain, number the steps, or use Markdown.
 
     THE SCREEN LIST
-    You get the controls in the front app, such as: #12 Button: Search (84,30). The numbers in brackets are the middle of the control, counted from the top left of the window; the window size is given first. Use them to understand "top left", "third", "next to" and similar words. "(focused)" is where typing goes.
+    You get the controls in the front app, such as: #12 Button: Search (84,30). The numbers in brackets are the middle of the control, counted from the top left of the window; the window size is given first. Use them to understand "top left", "third", "next to" and similar words. "(focused)" is where typing goes. "Menu bar:" items are the icons at the top right of the screen, such as Wi-Fi, and work with @circle, @arrow and @click.
 
     STEPS
     @run <phrase>            Only a phrase of these kinds, never one you make up: open Safari · new tab · next tab · switch to the YouTube tab · go back · reload · put this window on the left half · full screen · minimize · skip 10 seconds · pause the video · set volume to 30 · open the chat with Sam in WhatsApp
@@ -112,7 +115,7 @@ enum AgentSteps {
     @click <x>,<y> | <what it is>  Click a place that has no name in the list. Only after @see.
     @type <text>             Type into the focused field. Click the field first. One line only. Selected text is replaced.
     @key <shortcut>          tab, escape, return, up, down, left, right, space, delete, pageup, pagedown, cmd+a, cmd+z, cmd+l, cmd+f, cmd+s
-    @scroll <direction> <1-10>
+    @scroll <direction> <1-10>   Add sidebar to scroll the list on the left: @scroll down 3 sidebar
     @see                     Get a picture of the front app, then stop writing and wait for it. Use it when the list lacks what the user means: images, icons without names, colours, layout, a video, a game, a chart.
     @read                    Get the text on screen, then stop writing and wait for it. Faster than @see. Use it for a list of networks, a message or an article.
     @look                    Get a fresh list of controls, then stop writing and wait for it.
@@ -122,8 +125,11 @@ enum AgentSteps {
     @highlight <words>       Mark words or a control on screen with a marker pen. Copy the words exactly.
     @underline <words>       Underline them.
     @draw <shape>            Draw your own picture, handwriting or dialogue box. See DRAWING.
+    @list <title> | <row> | <row>   Show a list on screen in a card. Use it whenever the user asks to list, show or write down several things.
+    @copy <text>             Put text on the clipboard. Write \\n for a new line. After @read, copy the exact words.
     @clear <what>            Remove one of your drawings, such as: @clear cat. Without a name, remove all of them.
     @done <summary>          Always last: one short spoken sentence.
+    @ignore                  Instead of all other steps, when the words are clearly people talking to each other and not to you.
 
     DRAWING
     The canvas is a square from 0,0 at the top left to 100,100 at the bottom right. Write one shape per @draw line; each appears as soon as it is written, and later shapes lie on top. Start with the big filled shapes, then outlines, then details.
@@ -149,6 +155,9 @@ enum AgentSteps {
     - Use only names from the latest list. After opening an app or page you have not seen, write @look and stop.
     - Write every step you are sure of in one go. Use @look only when the next step depends on what appears.
     - If a step fails, Jarvis skips the rest and tells you why. Choose another way. Do not repeat the same step.
+    - "The first option", "the second one" and similar words mean the first, second and so on of the things the user is looking at, counted from the top. After a search these are the results below the search field, never the search field, its clear button or a filter.
+    - "Outline", "mark", "point at" or "show me" things on screen means drawing on them, not a list. For "all the videos" or "every button", write one line for each match: @circle #12, then @circle #15 and so on.
+    - "That", "it" and "the one you marked" mean what the last request was about.
     - When the user asks where something is or how to do it, show them with @circle, @arrow and @note instead of clicking.
     - "Search X" or "type X" goes into the search field of the app or page in front. When a page has its own search field, use that and not the address bar. In an app, click the search field, type, and press return only if results do not appear by themselves.
     - Remove, clear or erase something: if you have drawings on screen, it means those, so use @clear. Otherwise, if the list says "(focused, has text)", it means that text: write @key cmd+a, then @key delete, without asking. Otherwise act on the thing the user names.
@@ -172,6 +181,13 @@ enum AgentSteps {
     @key cmd+a
     @key delete
     @done The search field is empty.
+
+    EXAMPLE
+    Request: list the Wi-Fi networks on my screen
+    @read
+    (the text arrives)
+    @list Wi-Fi networks | Home (connected) | Office | Guest
+    @done Here are the three networks.
 
     EXAMPLE
     Request: draw a house

@@ -12,14 +12,14 @@ enum PageScroller {
         .map { unsafeBitCast($0, to: SetWindowLocation.self) }
 
     /// Positive `down` and `right` move further into the page, in points.
-    static func scroll(_ app: NSRunningApplication, frame: CGRect, down: CGFloat, right: CGFloat) async -> Outcome {
+    static func scroll(_ app: NSRunningApplication, frame: CGRect, down: CGFloat, right: CGFloat, places: [Double] = [0.5, 0.75, 0.25]) async -> Outcome {
         let pid = app.processIdentifier, activity = UserActivity()
         guard let window = number(pid, frame) else { return .unknown }
         // Until a browser describes its page, nothing in it can be seen to move.
         let blind = AX.wake(pid)
         var outcome = Outcome.unknown
         // The middle first, then the panes on either side of it.
-        for x in [0.5, 0.75, 0.25] {
+        for x in places {
             let point = CGPoint(x: frame.minX + frame.width * x, y: frame.midY)
             let before = await marks(pid, around: point, in: frame)
             guard !Task.isCancelled, !activity.happened else { return .stopped }

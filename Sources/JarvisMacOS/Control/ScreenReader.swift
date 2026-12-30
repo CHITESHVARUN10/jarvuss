@@ -129,6 +129,15 @@ enum ScreenReader {
         isField(AX.string(element, kAXRoleAttribute) ?? "") || AX.string(element, kAXSubroleAttribute) == "AXSearchField"
     }
 
+    /// A new search replaces the old one, so its words are selected first.
+    static func selectSearch(_ field: AXUIElement) {
+        let names = [kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue"].compactMap { AX.string(field, $0)?.lowercased() }
+        guard AX.string(field, kAXSubroleAttribute) == "AXSearchField" || names.contains(where: { $0.hasPrefix("search") }),
+              let text = AX.string(field, kAXValueAttribute), !text.isEmpty else { return }
+        var range = CFRange(location: 0, length: text.utf16.count)
+        if let value = AXValueCreate(.cfRange, &range) { AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value) }
+    }
+
     /// Some search fields hand the caret to a smaller field inside them.
     static func isSame(_ focus: AXUIElement, as field: AXUIElement) -> Bool {
         if CFEqual(focus, field) { return true }
