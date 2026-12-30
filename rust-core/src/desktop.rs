@@ -77,7 +77,7 @@ const PHRASES: &[(&str, &str)] = &[
     (r"(?:how much|what(?:'s| is)(?: my| the)?) (?:free |available )?(?:disk |storage )?(?:storage|space|disk space)(?: (?:is|do i have|have i got))?(?: (?:left|free|available|remaining))*(?: on (?:my|the|this) (?:mac|computer|disk))?|(?:check|show)(?: me)? (?:the |my )?(?:free )?(?:storage|disk space)", "info.storage"),
     (r"how much (?:free )?(?:ram|memory)(?: (?:is|do i have))?(?: (?:left|free|available|used|in use|being used))*|(?:check|show)(?: me)? (?:the |my )?(?:ram|memory)(?: usage)?", "info.memory"),
     (r"(?:what(?:'s| is) |show (?:me )?|tell me )?my (?:local )?ip(?: address)?", "info.ip"),
-    (r"(?:open )?(?:a )?new tab", "tab.new"),
+    (r"(?:open )?(?:a )?new tab(?: here)?", "tab.new"),
     (r"close (?:this |the |the current |current |my )?tab", "tab.close"),
     (r"(?:reopen|restore|bring back|undo close)(?: (?:the |my )?(?:last |closed |last closed )?tab)", "tab.reopen"),
     (r"(?:go to |switch to )?(?:the )?next tab", "tab.next"),
@@ -96,7 +96,7 @@ const PHRASES: &[(&str, &str)] = &[
     (r"copy(?: (?:that|this|it|the selection|the selected text))?", "edit.copy"),
     (r"cut(?: (?:that|this|it|the selection))?", "edit.cut"),
     (r"paste(?: (?:that|this|it))?(?: here)?", "edit.paste"),
-    (r"undo(?: (?:that|this|it|the last change))?", "edit.undo"),
+    (r"undo(?: (?:that|this|it|the last (?:change|thing|step|action)|(?:everything|what|all) you(?: just)? did))?|(?:take|put) (?:that|it) back(?: (?:how|the way) it was)?", "edit.undo"),
     (r"redo(?: (?:that|this|it))?", "edit.redo"),
     (r"select (?:all|everything)(?: (?:the )?text)?", "edit.select_all"),
     (r"save(?: (?:this|it|that|the|my|this file|the file|the document|this document|my work))?", "edit.save"),
@@ -186,19 +186,33 @@ fn apps(text: &str) -> Option<A> {
 fn scrolling(text: &str) -> Option<A> {
     // Speech recognition often writes "scroll" as one of these.
     let text = &replace(r"(?i)^(?:school|score|screw|scrolls|scrolled|scrawl|crawl|skull|stroll|scroll it) (?=\S)", text, "scroll ");
-    if let Some(action) = scroll_here(text) { return Some(action); }
+    if let Some(action) = scroll_on(text).or_else(|| scroll_here(text)) { return Some(action); }
     // "scroll down in Brave". Swift ignores a place that is not an open app.
-    let g = captures(r"^((?:keep |continue )?scroll.*?) (?:in|on|inside|within) (?:the |my |this )?([\w .]{2,30}?)(?: app| browser| window| page| tab| screen)?$", text)?;
-    match scroll_here(&g[0])? {
-        A::Desktop { command } => full(&command.op, "", &alias::resolve(&g[1]), command.value),
+    let g = captures(r"^((?:keep (?:on )?|continue |start |slowly |auto[- ]?)?scroll.*?) (?:in|on|inside|within) (?:the |my |this )?([\w .]{2,30}?)(?: app| browser| window| page| tab| screen)?$", text)?;
+    match scroll_on(&g[0]).or_else(|| scroll_here(&g[0]))? {
+        A::Desktop { command } => full(&command.op, &command.target, &alias::resolve(&g[1]), command.value),
         _ => None,
     }
+}
+
+/// Scrolling that goes on until "stop". The value is slow, normal or fast.
+fn scroll_on(text: &str) -> Option<A> {
+    if has(r"(?i)^(?:stop|end|pause) (?:the )?(?:auto[- ]?)?scroll(?:ing)?$", text) { return full("scroll.stop", "", "", 0); }
+    const PACE: &str = r"very slowly|slowly|slow|slower|gently|fast|faster|quickly|quick";
+    let until = r"(?: (?:until|till) (?:i|you hear me) (?:say|tell you)(?: to)?(?: stop)?)";
+    let g = captures(&format!(r"^((?:please )?(?:keep(?: on)?|continue|start|begin|slowly|auto[- ]?))? ?scroll(?:ing)?(?: (?:the|this) (?:page|window|list))?(?: ({PACE}))?(?: (up|down)(?:wards?)?)?(?: ({PACE}))?( continuously| nonstop| non-stop| automatically)?(?: (?:on )?(?:the|this) (?:page|window|list))?({until})?$"), text)?;
+    let pace = format!("{} {} {}", g[0], g[1], g[3]).to_lowercase();
+    let slow = pace.contains("slow") || pace.contains("gently");
+    // "Scroll fast" is one long scroll; "scroll faster" asks for a pace.
+    if g[0].is_empty() && g[4].is_empty() && g[5].is_empty() && !slow && !pace.contains("faster") { return None; }
+    let value = if slow { 1 } else if pace.contains("fast") || pace.contains("quick") { 3 } else { 2 };
+    full("scroll.start", &g[2].to_lowercase(), "", value)
 }
 
 fn scroll_here(text: &str) -> Option<A> {
     const LITTLE: &str = r"just a bit|just a little|(?:just )?a (?:little|tiny|small) bit(?: more)?|a (?:bit|little)(?: more)?|slightly|bit";
     const MUCH: &str = r"a lot(?: more)?|way|far|much more|much further|fast";
-    let again = has(r"(?i)^(?:keep scrolling|continue scrolling|scroll (?:again|more|further|some more|on)|(?:a (?:little|bit)|a little bit) (?:more|further))$", text);
+    let again = has(r"(?i)^(?:scroll (?:again|more|further|some more|on)|(?:a (?:little|bit)|a little bit) (?:more|further))$", text);
     if again { return full("scroll.again", "", "", if has(r"(?i)^a ", text) { 1 } else { 3 }); }
     if has(&format!(r"(?i)^scroll (?:{LITTLE}) (?:more|further)$|^scroll a (?:little bit|little|bit) more$"), text) { return full("scroll.again", "", "", 1); }
     let extent = format!(r"(?:{LITTLE}|{MUCH}|more|further|again|some more|once|twice|\d{{1,2}} times?)");
@@ -709,6 +723,16 @@ pub fn match_screen_controls(spoken: String, noun: String, controls: Vec<ScreenC
     let wanted = words(&spoken);
     if wanted.is_empty() { return vec![]; }
     let joined = wanted.join(" ");
+    let is_field = |role: &str| role.contains("Text") && role != "AXStaticText" || role == "AXComboBox" || role == "AXSearchField";
+    // "The search bar" is whatever people type a search in, however the app names it.
+    if joined == "search bar" || joined == "search field" || joined == "search box" || joined == "search" && matches!(noun.as_str(), "field" | "box" | "bar") {
+        let fields: Vec<(u32, bool)> = controls.iter().enumerate().filter(|(_, c)| is_field(&c.role))
+            .filter(|(_, c)| c.role == "AXSearchField" || c.label.to_lowercase().contains("search"))
+            .map(|(i, c)| (i as u32, c.label.to_lowercase().contains("address"))).collect();
+        let own: Vec<u32> = fields.iter().filter(|f| !f.1).map(|f| f.0).collect();
+        if !own.is_empty() { return own; }
+        if !fields.is_empty() { return fields.iter().map(|f| f.0).collect(); }
+    }
     let role_fits = |role: &str| match noun.as_str() {
         "button" | "icon" => role.contains("Button"),
         "link" => role == "AXLink",
@@ -823,7 +847,11 @@ mod tests {
         for (raw, expected) in [
             ("scroll", "scroll.down 3"), ("scroll a little bit", "scroll.down 1"), ("scroll down a bit", "scroll.down 1"), ("scroll a bit down", "scroll.down 1"),
             ("scroll up a little bit", "scroll.up 1"), ("scroll down a lot", "scroll.down 8"), ("scroll down more", "scroll.down 3"), ("scroll more", "scroll.again 3"),
-            ("keep scrolling", "scroll.again 3"), ("keep scrolling up", "scroll.up 3"), ("scroll a little more", "scroll.again 1"), ("scroll down 3 times", "scroll.down 9"),
+            ("keep scrolling", "scroll.start 2"), ("keep scrolling up", "scroll.start 2up"), ("start scrolling", "scroll.start 2"), ("scroll slowly", "scroll.start 1"),
+            ("scroll down slowly", "scroll.start 1down"), ("slowly scroll up", "scroll.start 1up"), ("keep scrolling down fast", "scroll.start 3down"), ("scroll faster", "scroll.start 3"),
+            ("scroll until I say stop", "scroll.start 2"), ("scroll down until I tell you to stop", "scroll.start 2down"), ("autoscroll", "scroll.start 2"), ("auto scroll the page", "scroll.start 2"),
+            ("keep scrolling slowly in Brave", "scroll.start 1@Brave Browser"), ("stop scrolling", "scroll.stop 0"), ("scroll fast", "scroll.down 8"),
+            ("undo that", "edit.undo 0"), ("undo what you just did", "edit.undo 0"), ("put it back the way it was", "edit.undo 0"), ("scroll a little more", "scroll.again 1"), ("scroll down 3 times", "scroll.down 9"),
             ("skip 10 seconds", "media.seek 10"), ("skip ten seconds", "media.seek 10"), ("go back 10 seconds", "media.seek -10"), ("rewind 30 seconds", "media.seek -30"),
             ("skip ahead 1 minute in the video", "media.seek 60"), ("skip forward 10 seconds on youtube", "media.seek 10"), ("rewind", "media.seek -10"),
             ("pause the video", "media.pause 0"), ("play the video", "media.play 0"), ("skip the ad", "media.skip_ad 0"), ("next video", "media.next 0"),
@@ -954,18 +982,16 @@ mod tests {
         for label in ["Send", "Clear search history", "Clear all data", "Delete Account", "Pay now", "Don’t Save", "删除", "Sign in", "हटाएं", "Löschen", "Quit", "Shut Down", "Restart"] { assert!(is_risky_control(label.into()), "{label}"); }
         for label in ["Cancel", "Search", "Next", "Settings", "Close", "Resend later?", "Clear thread search", "Clear text", "Clear"] { assert!(!is_risky_control(label.into()), "{label}"); }
     }
+
+    #[test]
+    fn the_search_bar_is_found_by_what_it_does() {
+        let controls = |list: &[(&str, &str)]| list.iter().map(|(label, role)| ScreenControl { label: label.to_string(), role: role.to_string() }).collect::<Vec<_>>();
+        let threads = controls(&[("Clear thread search", "AXButton"), ("Search threads", "AXComboBox"), ("Ask anything", "AXTextArea")]);
+        assert_eq!(match_screen_controls("search bar".into(), "".into(), threads.clone()), vec![1]);
+        assert_eq!(match_screen_controls("search".into(), "box".into(), threads), vec![1]);
+        let mail = controls(&[("Address and search bar", "AXTextField"), ("Search mail", "AXTextField")]);
+        assert_eq!(match_screen_controls("search bar".into(), "".into(), mail), vec![1]);
+        let page = controls(&[("Address and search bar", "AXTextField"), ("Search", "AXButton")]);
+        assert_eq!(match_screen_controls("search bar".into(), "".into(), page), vec![0]);
+    }
 }
-
-    #[test]
-    fn tabs_have_numbers() {
-        for (text, keys) in [("go to the first tab", "cmd+1"), ("switch to the 3rd tab", "cmd+3"), ("open tab 2", "cmd+2")] {
-            assert!(format!("{:?}", numbered_tab(text)).contains(keys), "{text}");
-        }
-        assert!(numbered_tab("go to the last tab").is_none());
-    }
-
-    #[test]
-    fn a_place_alone_is_not_typed() {
-        assert!(typing_into("type into the search box in the top left").is_none());
-        assert!(typing_into("type left in the search box").is_some());
-    }

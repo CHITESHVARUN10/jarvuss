@@ -114,14 +114,17 @@ enum KeySender {
 }
 
 /// Whether the person has stepped in since a moment. Reads hardware input
-/// only, so Jarvis's own events never count. A hand resting on the mouse may
-/// shift it a little, so tiny movements are ignored.
+/// only, so Jarvis's own events never count.
 struct UserActivity {
     private let started = ProcessInfo.processInfo.systemUptime
     private let pointer = CGEvent(source: nil)?.location ?? .zero
+    /// Jarvis has its own cursor, so moving the mouse alone gets in nobody's way.
+    var countsPointer = false
+
+    init(countsPointer: Bool = false) { self.countsPointer = countsPointer }
 
     var happened: Bool {
-        if let now = CGEvent(source: nil)?.location, hypot(now.x - pointer.x, now.y - pointer.y) > 6 { return true }
+        if countsPointer, let now = CGEvent(source: nil)?.location, hypot(now.x - pointer.x, now.y - pointer.y) > 6 { return true }
         let elapsed = ProcessInfo.processInfo.systemUptime - started
         let types: [CGEventType] = [.leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel, .keyDown]
         return types.contains { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) < elapsed }

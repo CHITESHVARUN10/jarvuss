@@ -49,13 +49,19 @@ enum PageScroller {
             let y = (down * eased).rounded() - (down * sent).rounded(), x = (right * eased).rounded() - (right * sent).rounded()
             sent = eased
             if x != 0 || y != 0 {
-                guard let event = CGEvent(scrollWheelEvent2Source: CGEventSource(stateID: .privateState), units: .pixel, wheelCount: 2,
-                                          wheel1: Int32(-y), wheel2: Int32(-x), wheel3: 0) else { return false }
-                aim(event, at: point, window: window, in: frame)
-                event.postToPid(pid)
+                guard wheel(pid, window: window, at: point, in: frame, down: Int32(y), right: Int32(x)) else { return false }
             }
             try? await Task.sleep(for: .milliseconds(8))
         }
+        return true
+    }
+
+    /// One turn of the wheel over a window, without the user's pointer.
+    static func wheel(_ pid: pid_t, window: Int, at point: CGPoint, in frame: CGRect, down: Int32, right: Int32) -> Bool {
+        guard let event = CGEvent(scrollWheelEvent2Source: CGEventSource(stateID: .privateState), units: .pixel, wheelCount: 2,
+                                  wheel1: -down, wheel2: -right, wheel3: 0) else { return false }
+        aim(event, at: point, window: window, in: frame)
+        event.postToPid(pid)
         return true
     }
 
@@ -90,10 +96,10 @@ enum PageScroller {
         return match?[kCGWindowNumber as String] as? Int
     }
 
-    private struct Mark: @unchecked Sendable { let element: AXUIElement, frame: CGRect }
+    struct Mark: @unchecked Sendable { let element: AXUIElement, frame: CGRect }
 
     /// A few things on the page and where they are now.
-    private static func marks(_ pid: pid_t, around point: CGPoint, in frame: CGRect) async -> [Mark] {
+    static func marks(_ pid: pid_t, around point: CGPoint, in frame: CGRect) async -> [Mark] {
         await Task.detached {
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, 0.3)
@@ -109,7 +115,7 @@ enum PageScroller {
         }.value
     }
 
-    private static func moved(_ marks: [Mark]) async -> Bool {
+    static func moved(_ marks: [Mark]) async -> Bool {
         await Task.detached {
             marks.contains { mark in
                 guard let now = AX.frame(mark.element) else { return true }

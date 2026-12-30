@@ -61,7 +61,8 @@ final class ActionPlanner {
         // The word filter stops "remove" anywhere. The assistant's own check looks at what would be lost.
         var stopped = false
         if assisted, ["blocked", "install"].contains(preparation.branch), case .allowed = SafetyGuard.validate(request: raw) { stopped = true }
-        if assisted, let native = preparation.actions, Self.needsSight(RustPipeline.map(native), pointing: await ScreenMarks.shared.isPointing) { stopped = true }
+        if assisted, let native = preparation.actions, await Self.countsScreen(RustPipeline.map(native), cleaned) { stopped = true }
+        if assisted, let native = preparation.actions, Self.needsSight(RustPipeline.map(native), pointing: await Self.mustLook) { stopped = true }
         if !stopped, let native = preparation.actions {
             let actions = RustPipeline.map(native)
             logPlanEvent(branch: preparation.branch, text: cleaned, requestID: requestID, actions: actions)
@@ -139,10 +140,32 @@ final class ActionPlanner {
 
     /// "The first option" and "the one you marked" are places, not names on a button.
     static func needsSight(_ actions: [PlannedAction], pointing: Bool) -> Bool {
-        guard actions.count == 1, case .desktop(let command) = actions[0] else { return false }
+        guard actions.count == 1 else { return false }
+        // "Open the first thread" is something on screen, not an app.
+        if case .openApp(let name) = actions[0] {
+            return name.range(of: #"(?i)^(the |a |any |that |this )?(first|second|third|fourth|fifth|last|next|other|\d+(st|nd|rd|th))\b.*\b\w+|^(the|a|any|this|that) (thread|chat|mail|email|message|result|link|video|note|conversation|item|option|one)$"#, options: .regularExpression) != nil
+        }
+        guard case .desktop(let command) = actions[0] else { return false }
         if command.op == .clickPointer { return pointing }
         guard [.click, .point].contains(command.op) else { return false }
         return command.target.range(of: #"(?i)^(the )?(first|second|third|fourth|fifth|last|next|top|bottom|other|\d(st|nd|rd|th))\b|\b(that|which) (you|i|is|are)\b|\b(you|i) (just )?(marked|circled|showed|searched|typed)\b"#, options: .regularExpression) != nil
+    }
+
+    /// "How many videos can you see" is about the page, not the Movies folder.
+    @MainActor private static func countsScreen(_ actions: [PlannedAction], _ text: String) -> Bool {
+        guard actions.count == 1, case .fileQuery = actions[0] else { return false }
+        return isAboutScreen(text, inBrowser: DesktopController.browsers.contains(FrontApp.shared.target?.bundleIdentifier ?? ""))
+    }
+
+    nonisolated static func isAboutScreen(_ text: String, inBrowser: Bool) -> Bool {
+        func has(_ pattern: String) -> Bool { text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+        if has(#"\b(can|do) (you|i) see\b|\b(this|the|my) (screen|page|website|site|tab|window)\b|\bthumbnails?\b"#) { return true }
+        return inBrowser && !has(#"\b(files?|folders?|downloads?|documents?|desktop|movies|pictures|music|mac|computer|disk)\b"#)
+    }
+
+    /// A mark is showing and Jarvis does not know which control it belongs to.
+    @MainActor private static var mustLook: Bool {
+        ScreenMarks.shared.isPointing && FrontApp.shared.target.flatMap { ScreenMemory.shared.recall("that", in: $0) } == nil
     }
 
     /// "Search Sam" means the search field of the app in front. Browsers search the web.

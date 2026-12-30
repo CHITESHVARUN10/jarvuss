@@ -35,6 +35,7 @@ final class LiveControl: ObservableObject {
             let arrived = await JarvisCursor.shared.glide(to: CGPoint(x: item.frame.midX, y: item.frame.midY), activity: activity)
             guard arrived else { return Self.interrupted }
             JarvisCursor.shared.highlight([item.frame], seconds: 4)
+            if let front = app ?? FrontApp.shared.target { ScreenMemory.shared.remember(item, in: front, request: "\(spoken) \(noun)", pointed: true) }
             return ControllerResult(message: "‘\(item.label.prefix(60))’ is here.", success: true, verification: .verified)
         }
     }
@@ -73,6 +74,7 @@ final class LiveControl: ObservableObject {
         guard AXIsProcessTrusted() else { return .needsAccessibility }
         guard let app = chosen ?? FrontApp.shared.target else { return ControllerResult(message: "Open the app you want me to use first.", success: false) }
         let activity = UserActivity(), started = session
+        if let known = ScreenMemory.shared.recall(spoken, noun: noun, in: app) { return await body(app, known, UserActivity()) }
         var matches = ScreenReader.match(spoken, noun: noun, in: await ScreenReader.elements(pid: app.processIdentifier))
         if matches.isEmpty {
             // A page that was only just woken needs time to appear.
@@ -91,7 +93,9 @@ final class LiveControl: ObservableObject {
             JarvisCursor.shared.highlight(matches.map(\.frame), seconds: 6)
             return ControllerResult(message: "\(name) has \(matches.count) controls named ‘\(item.label.prefix(60))’. Point at the one you want and say “click that”.", success: false)
         }
-        return await body(app, item, activity)
+        ScreenMemory.shared.begin()
+        ScreenMemory.shared.remember(item, in: app, request: "\(spoken) \(noun)")
+        return await body(app, item, UserActivity())
     }
 
     /// Clicks an element found earlier, after checking it is still the same one.
@@ -99,7 +103,7 @@ final class LiveControl: ObservableObject {
         guard isActive else { return Self.disabled }
         let cursor = JarvisCursor.shared, started = session
         let label = String(item.label.prefix(60))
-        var activity = first
+        var activity = first, asked = false
         // The label may sit inside the control that really receives the click.
         guard let target = ScreenReader.pressable(item.element) else {
             return ControllerResult(message: "‘\(label)’ can’t be clicked this way yet.", success: false)
@@ -117,6 +121,7 @@ final class LiveControl: ObservableObject {
             }
             // Answering the question used the mouse, so watching starts again.
             activity = UserActivity()
+            asked = true
         }
         // The screen may have changed while the cursor moved or the question was open.
         guard let now = AX.frame(item.element), now.distance(to: item.frame) < 6,
@@ -126,7 +131,7 @@ final class LiveControl: ObservableObject {
         cursor.press()
         let before = await signature(app, target)
         guard !activity.happened, !Task.isCancelled, session == started, !app.isTerminated else { return Self.interrupted }
-        let error: AXError
+        let error: AXError, state = UndoJournal.switchState(target)
         if ScreenReader.isField(identity.role) {
             app.activate()
             error = AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
@@ -137,6 +142,8 @@ final class LiveControl: ObservableObject {
         guard error == .success || error == .cannotComplete else {
             return ControllerResult(message: "\(app.localizedName ?? "The app") didn’t accept the click on ‘\(label)’.", success: false)
         }
+        if state != nil { UndoJournal.shared.pressed(target, label: label, before: state) }
+        else if asked { UndoJournal.shared.cannotUndo(label.isEmpty ? "that click" : "clicking ‘\(label)’") }
         let deadline = ContinuousClock.now + .milliseconds(700)
         while ContinuousClock.now < deadline, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(50))

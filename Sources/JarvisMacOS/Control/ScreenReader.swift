@@ -7,6 +7,8 @@ struct ScreenElement: @unchecked Sendable {
     let label: String
     let role: String
     let frame: CGRect
+    /// The headline of a video, result or post, which people count.
+    var isEntry = false
 }
 
 /// Reads the front window's controls. Attributes are fetched in batches because

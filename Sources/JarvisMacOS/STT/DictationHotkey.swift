@@ -80,7 +80,8 @@ private func dictationHotkeyEventHandler(
     )
 
     guard err == noErr else { return noErr }
-    guard hkID.signature == gDictationHotKeySignature || hkID.signature == gActionHotKeySignature else { return noErr }
+    // Other shortcuts, such as Tab for a question, go on to their own handler.
+    guard hkID.signature == gDictationHotKeySignature || hkID.signature == gActionHotKeySignature else { return OSStatus(eventNotHandledErr) }
     let isRecovery = hkID.id == 3
     let isAction = hkID.signature == gActionHotKeySignature
 

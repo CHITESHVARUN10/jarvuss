@@ -13,7 +13,17 @@ final class DesktopController {
 
     func perform(_ command: DesktopCommand) async -> ControllerResult {
         let op = command.op
+        // Two things must not move the same page.
+        if !["info.", "system.", "timer.", "media.", "scroll.start", "scroll.stop"].contains(where: op.rawValue.hasPrefix) { AutoScroller.shared.stop() }
         switch op {
+        case .undo:
+            if let result = await UndoJournal.shared.undo(spoken: true) { return result }
+            return await keys(op.shortcut!, done: op.title)
+        case .scrollStart: return await keepScrolling(command)
+        case .scrollStop:
+            let running = AutoScroller.shared.state != nil
+            AutoScroller.shared.stop()
+            return ControllerResult(message: running ? "Stopped." : "Nothing is scrolling.", success: true, verification: .verified)
         case .minimize, .maximize, .center, .nextDisplay, .fullscreen, .exitFullscreen, .left, .right, .top, .bottom, .closeWindow, .restoreWindow:
             return await WindowController.perform(op, app: command.target)
         case .scrollUp, .scrollDown, .scrollLeft, .scrollRight, .scrollAgain:
@@ -25,7 +35,7 @@ final class DesktopController {
                 let result = await NativeSpotifyController().execute(op == .back ? .previousTrack : .nextTrack)
                 return ControllerResult(message: result.message, success: result.success, verification: result.verification)
             }
-            return await keys(op.shortcut!, done: op.title)
+            return await reversible(op)
         case .mediaSeek, .mediaSpeed, .mediaPlay, .mediaPause, .mediaMute, .mediaUnmute, .mediaRestart, .skipAd, .mediaNext, .mediaPrevious, .mediaFullscreen, .captions:
             return await player(command)
         case .openChat, .searchChats:
@@ -37,7 +47,12 @@ final class DesktopController {
         case .typeText: return await type(command.target, into: command.place, submits: command.value == 1)
         case .click: return await LiveControl.shared.click(command.target, noun: command.place)
         case .point: return await LiveControl.shared.point(command.target, noun: command.place)
-        case .clickPointer: return await LiveControl.shared.clickPointer()
+        case .clickPointer:
+            // "Click that" after Jarvis marked something means the mark.
+            if let app = FrontApp.shared.target, ScreenMarks.shared.isPointing || ScreenMemory.shared.justPointed, let item = ScreenMemory.shared.recall("that", in: app) {
+                return await LiveControl.shared.press(item, in: app)
+            }
+            return await LiveControl.shared.clickPointer()
         case .controlOn: return LiveControl.shared.setEnabled(true)
         case .controlOff:
             AppState.shared?.endAssistantMode()
@@ -48,6 +63,7 @@ final class DesktopController {
                 return failed("I can’t find a drawing of ‘\(command.target)’.")
             }
             if command.target.isEmpty { ScreenMarks.shared.clear() }
+            if !empty { UndoJournal.shared.cannotUndo("clearing drawings") }
             return ControllerResult(message: empty ? "Nothing is drawn on screen." : "Cleared.", success: true, verification: .verified)
         case .assistantOn: return await AppState.shared?.startAssistantMode() ?? failed("Open Jarvis first.")
         case .assistantOff:
@@ -74,10 +90,12 @@ final class DesktopController {
         case .createFile, .createFolder:
             let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(command.place.capitalized)
             let files = JarvisFileManager(creationDirectory: folder)
+            let url = folder.appendingPathComponent(command.target), existed = FileManager.default.fileExists(atPath: url.path)
             let result = op == .createFile ? files.createFileResult(named: command.target) : files.createFolderResult(named: command.target)
+            if result.success, !existed { UndoJournal.shared.created(url) }
             return ControllerResult(message: result.message, success: result.success, verification: .verified)
         default:
-            if let shortcut = op.shortcut { return await keys(shortcut, done: op.title) }
+            if op.shortcut != nil { return await reversible(op) }
             return await system(op)
         }
     }
@@ -123,12 +141,39 @@ final class DesktopController {
 
     // MARK: - Keyboard and scrolling
 
+    /// Sends the app's own shortcut and remembers the one that takes it back.
+    private func reversible(_ op: DesktopOp) async -> ControllerResult {
+        let app = FrontApp.shared.target, isBrowser = Self.browsers.contains(app?.bundleIdentifier ?? "")
+        var tabs: UndoJournal.Tabs?
+        if op == .newTab, isBrowser, let app { tabs = await UndoJournal.tabs(app) }
+        let caret = [.cut, .paste].contains(op) ? app.flatMap(UndoJournal.caret) : nil
+        let result = await keys(op.shortcut!, done: op.title)
+        guard result.success, let app else { return result }
+        let journal = UndoJournal.shared
+        let back: [DesktopOp: (DesktopOp, String)] = [
+            .nextTab: (.previousTab, "changing tabs"), .previousTab: (.nextTab, "changing tabs"), .back: (.forward, "going back"),
+            .forward: (.back, "going forward"), .zoomIn: (.zoomOut, "zooming in"), .zoomOut: (.zoomIn, "zooming out")]
+        switch op {
+        case .newTab: await journal.openedTab(in: app, before: tabs)
+        case .closeTab where isBrowser: journal.record("closing a tab") { await UndoJournal.press(DesktopOp.reopenTab.shortcut!, in: app) }
+        case .cut, .paste: await journal.edited(op == .cut ? "cutting" : "pasting", at: caret)
+        case .closeTab: journal.cannotUndo("closing a tab")
+        case .newWindow: journal.cannotUndo("opening a window")
+        default:
+            if let (other, title) = back[op] { journal.record(title, minor: true) { await UndoJournal.press(other.shortcut!, in: app) } }
+        }
+        return result
+    }
+
     private func keys(_ combo: String, done title: String, in expected: NSRunningApplication? = nil) async -> ControllerResult {
         guard AXIsProcessTrusted() else { return .needsAccessibility }
         guard let app = await FrontApp.shared.activateTarget() else { return failed("Click the app you want to use first.") }
         guard expected == nil || expected == app else { return failed("A different app came to the front, so I stopped.") }
         if combo == "cmd+v" {
             if Self.passwordFieldFocused(app) { return failed("This is a password field, so I didn’t paste. Enter passwords yourself.") }
+            if Self.isTerminal(app), let text = NSPasteboard.general.string(forType: .string) {
+                guard case .allowed = SafetyGuard.validate(request: text) else { return failed("Jarvis does not paste that command into a terminal.") }
+            }
             if expected == nil, Self.isTerminal(app) {
                 guard await ActionConfirmation.shared.ask("Paste into \(app.localizedName ?? "the terminal")?", detail: "Pasted text can run commands.", action: "Paste") else { return failed("Didn’t paste.") }
                 return await keys(combo, done: title, in: app)
@@ -201,6 +246,7 @@ final class DesktopController {
                                                       action: sends ? "Send" : "Press") else {
                 return failed(sends ? "Didn’t send it." : "Didn’t press \(spoken).")
             }
+            UndoJournal.shared.cannotUndo(sends ? "sending" : "pressing \(spoken)")
         }
         return await keys(combo, done: "Pressed \(spoken)", in: combo == "cmd+v" ? nil : app)
     }
@@ -226,9 +272,12 @@ final class DesktopController {
             guard await ActionConfirmation.shared.ask("Type this into \(app.localizedName ?? "the app")?", detail: String(text.prefix(200)), action: "Type"),
                   await FrontApp.shared.activateTarget() == app else { return failed("Didn’t type it.") }
         }
+        let caret = UndoJournal.caret(in: app)
         let outcome = await DictationInsertion.insert(text)
+        if outcome == .confirmed { UndoJournal.shared.typed(text, at: caret) }
         // Only a search field gets Return, because elsewhere it may send or pay.
         if submits, outcome == .confirmed, FrontApp.shared.target == app, Self.returnOnlySearches(app) {
+            UndoJournal.shared.submitted()
             return await keys("return", done: "Searched for ‘\(text.prefix(60))’", in: app)
         }
         return outcome == .confirmed ? done("Typed it in \(app.localizedName ?? "the front app").", verified: true) : failed(outcome.notice)
@@ -241,26 +290,57 @@ final class DesktopController {
         return AX.element(element, kAXFocusedUIElementAttribute).flatMap { AX.string($0, kAXSubroleAttribute) } == "AXSecureTextField"
     }
 
-    private func scroll(_ op: DesktopOp, amount: Int, place: String) async -> ControllerResult {
-        guard AXIsProcessTrusted() else { return .needsAccessibility }
+    private enum Pane { case found(NSRunningApplication, AXUIElement, CGRect, [Double]), missing(ControllerResult) }
+
+    /// The app, window and part of it that a scroll is for.
+    private func pane(_ place: String) async -> Pane {
+        guard AXIsProcessTrusted() else { return .missing(.needsAccessibility) }
         let side = place.lowercased().replacingOccurrences(of: " ", with: "")
         let places = side.contains("sidebar") || side.contains("left") ? [0.09, 0.18] : side.contains("right") ? [0.91, 0.8] : [0.5, 0.75, 0.25]
         if !place.isEmpty, places.count == 3, let named = FrontApp.running(named: place), named != FrontApp.shared.target {
             named.activate()
             for _ in 0..<30 where FrontApp.shared.target != named { try? await Task.sleep(for: .milliseconds(20)) }
         }
-        guard let app = FrontApp.shared.target else { return failed("Open something to scroll first.") }
+        guard let app = FrontApp.shared.target else { return .missing(failed("Open something to scroll first.")) }
         let element = AXUIElementCreateApplication(app.processIdentifier), name = app.localizedName ?? "This app"
         AXUIElementSetMessagingTimeout(element, 0.5)
         guard let window = AX.element(element, kAXFocusedWindowAttribute) ?? AX.element(element, kAXMainWindowAttribute),
-              let frame = AX.frame(window) else { return failed("\(name) has no window to scroll.") }
+              let frame = AX.frame(window) else { return .missing(failed("\(name) has no window to scroll.")) }
+        return .found(app, window, frame, places)
+    }
+
+    /// Goes on until "stop", in the last direction unless one was named.
+    private func keepScrolling(_ command: DesktopCommand) async -> ControllerResult {
+        if !command.target.isEmpty { lastScroll = command.target == "up" ? .scrollUp : .scrollDown }
+        else if lastScroll != .scrollUp { lastScroll = .scrollDown }
+        switch await pane(command.place) {
+        case .missing(let problem): return problem
+        case .found(let app, let window, let frame, let places):
+            guard !Task.isCancelled else { return failed("Stopped.") }
+            return AutoScroller.shared.start(app, window: window, frame: frame, places: places, isDown: lastScroll == .scrollDown, level: command.value)
+        }
+    }
+
+    private func scroll(_ op: DesktopOp, amount: Int, place: String) async -> ControllerResult {
+        let app: NSRunningApplication, frame: CGRect, places: [Double]
+        switch await pane(place) {
+        case .missing(let problem): return problem
+        case .found(let found, _, let box, let shares): (app, frame, places) = (found, box, shares)
+        }
+        let name = app.localizedName ?? "This app"
         // "A little" is a quarter of the window, a plain "scroll" most of it.
         let share = CGFloat(max(1, amount)) * 0.24
         let down = op == .scrollDown ? share : op == .scrollUp ? -share : 0
         let right = op == .scrollRight ? share : op == .scrollLeft ? -share : 0
+        func back() {
+            UndoJournal.shared.record("scrolling", minor: true) {
+                let outcome = await PageScroller.scroll(app, frame: frame, down: -down * frame.height, right: -right * frame.width, places: places)
+                return outcome == .moved || outcome == .unknown
+            }
+        }
         switch await PageScroller.scroll(app, frame: frame, down: down * frame.height, right: right * frame.width, places: places) {
-        case .moved: return done("\(op.title) in \(name).", verified: true)
-        case .unknown: return done("\(op.title) in \(name).")
+        case .moved: back(); return done("\(op.title) in \(name).", verified: true)
+        case .unknown: back(); return done("\(op.title) in \(name).")
         case .stopped: return failed("Stopped, because you took over.")
         case .still: return failed("\(name) didn’t scroll. It may already be at the end.")
         }
@@ -365,13 +445,17 @@ final class DesktopController {
             return done(names.isEmpty ? "No other apps are open." : "\(names.count) open: \(names.joined(separator: ", ")).", verified: true)
         case .hideOthers:
             guard let front = FrontApp.shared.target else { return failed("No app is in front.") }
-            for app in open where app.processIdentifier != front.processIdentifier { app.hide() }
+            let hidden = open.filter { $0.processIdentifier != front.processIdentifier && !$0.isHidden }
+            hidden.forEach { $0.hide() }
+            UndoJournal.shared.record("hiding apps") { hidden.forEach { $0.unhide() }; return await UndoJournal.bringForward(front) }
             return done("Hid everything except \(front.localizedName ?? "the front app").")
         case .hide:
             guard let app = command.target.isEmpty ? FrontApp.shared.target : FrontApp.running(named: command.target) else {
                 return failed("\(command.target) isn’t open.")
             }
+            let name = app.localizedName ?? command.target
             app.hide()
+            UndoJournal.shared.record("hiding \(name)") { app.unhide(); return await UndoJournal.bringForward(app) }
             for _ in 0..<20 {
                 if app.isHidden { return done("Hid \(app.localizedName ?? command.target).", verified: true) }
                 try? await Task.sleep(for: .milliseconds(25))
@@ -384,6 +468,7 @@ final class DesktopController {
                 return failed("Left \(name) open.")
             }
             app.forceTerminate()
+            UndoJournal.shared.cannotUndo("force quitting \(name)")
             for _ in 0..<40 {
                 if app.isTerminated { return done("Force quit \(name).", verified: true) }
                 try? await Task.sleep(for: .milliseconds(50))
@@ -396,6 +481,7 @@ final class DesktopController {
                 return failed("Left your apps open.")
             }
             closing.forEach { $0.terminate() }
+            UndoJournal.shared.cannotUndo("quitting apps")
             return done("Asked \(closing.count) apps to quit. Any with unsaved work will ask you first.")
         }
     }
@@ -416,15 +502,32 @@ final class DesktopController {
             case .displaySleep: return try await run("/usr/bin/pmset", ["displaysleepnow"], "Turned off the display.")
             case .darkOn, .darkOff, .darkToggle:
                 let value = op == .darkOn ? "true" : op == .darkOff ? "false" : "not dark mode"
-                let dark = try await MacScript.run("tell application \"System Events\" to tell appearance preferences\nset dark mode to \(value)\nreturn dark mode\nend tell")
+                let answer = try await MacScript.run("tell application \"System Events\" to tell appearance preferences\nset earlier to dark mode\nset dark mode to \(value)\nreturn (earlier as text) & \",\" & (dark mode as text)\nend tell").components(separatedBy: ",")
+                let before = answer.first ?? "", dark = answer.last ?? ""
+                if before != dark, ["true", "false"].contains(before) {
+                    UndoJournal.shared.record("changing dark mode") {
+                        (try? await MacScript.run("tell application \"System Events\" to tell appearance preferences to set dark mode to \(before)")) != nil
+                    }
+                }
                 return done(dark == "true" ? "Dark mode is on." : "Dark mode is off.", verified: true)
             case .wifiOn, .wifiOff:
                 guard let wifi = CWWiFiClient.shared().interface() else { return failed("This Mac has no Wi-Fi.") }
                 let on = op == .wifiOn
-                if wifi.powerOn() != on { try wifi.setPower(on) }
+                if wifi.powerOn() != on {
+                    try wifi.setPower(on)
+                    UndoJournal.shared.record("turning \(on ? "on" : "off") Wi-Fi") {
+                        try? wifi.setPower(!on)
+                        return await UndoJournal.wait(3) { wifi.powerOn() != on }
+                    }
+                }
                 for _ in 0..<20 where wifi.powerOn() != on { try? await Task.sleep(for: .milliseconds(100)) }
                 return wifi.powerOn() == on ? done("Wi-Fi is \(on ? "on" : "off").", verified: true) : failed("macOS didn’t change Wi-Fi.")
-            case .bluetoothOn, .bluetoothOff: return await bluetooth(op == .bluetoothOn)
+            case .bluetoothOn, .bluetoothOff:
+                let on = op == .bluetoothOn, result = await bluetooth(on)
+                if result.success, !result.message.contains("already") {
+                    UndoJournal.shared.record("turning \(on ? "on" : "off") Bluetooth") { await self.bluetooth(!on).success }
+                }
+                return result
             case .focus:
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Focus-Settings.extension")!)
                 return failed("macOS doesn’t let apps switch Focus, so I opened its settings.")
@@ -435,6 +538,7 @@ final class DesktopController {
                     return failed("Kept everything in the Trash.")
                 }
                 try await MacScript.run("with timeout of 60 seconds\ntell application \"Finder\" to empty trash without warns before emptying\nend timeout", timeout: 65)
+                UndoJournal.shared.cannotUndo("emptying the Trash")
                 return done("Emptied the Trash.", verified: true)
             case .restart, .shutdown, .logout:
                 guard await ActionConfirmation.shared.ask("\(op.title)?", detail: "Apps with unsaved work will ask you to save.", action: op == .restart ? "Restart" : op == .shutdown ? "Shut Down" : "Log Out") else {

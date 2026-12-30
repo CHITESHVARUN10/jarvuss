@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import os
 
 /// Moves and resizes other apps' windows through Accessibility.
 @MainActor
@@ -22,6 +23,7 @@ enum WindowController {
             guard let hidden else { return ControllerResult(message: "\(label) has no minimized window.", success: false) }
             AXUIElementSetAttributeValue(hidden, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
             app.activate()
+            UndoJournal.shared.record("bringing back \(label)") { AXUIElementSetAttributeValue(hidden, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success }
             return await confirm("Brought back \(label).") { AX.bool(hidden, kAXMinimizedAttribute) == false }
         }
         guard let window = AX.element(element, kAXFocusedWindowAttribute) ?? AX.element(element, kAXMainWindowAttribute)
@@ -33,17 +35,29 @@ enum WindowController {
         switch op {
         case .minimize:
             AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+            UndoJournal.shared.record("minimizing \(label)") {
+                AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                app.activate()
+                return await UndoJournal.wait(1.6) { AX.bool(window, kAXMinimizedAttribute) == false }
+            }
             return await confirm("Minimized \(label).") { AX.bool(window, kAXMinimizedAttribute) == true }
         case .closeWindow:
             guard let button = AX.element(window, kAXCloseButtonAttribute) else {
                 return ControllerResult(message: "This window has no close button.", success: false)
             }
             AXUIElementPerformAction(button, kAXPressAction as CFString)
+            UndoJournal.shared.cannotUndo("closing the \(label) window")
             return await confirm("Closed the \(label) window.", otherwise: "\(label) may be waiting for you to save something.") {
                 !(AX.value(element, kAXWindowsAttribute) as? [AXUIElement] ?? []).contains { CFEqual($0, window) }
             }
         case .fullscreen, .exitFullscreen:
             let wanted = op == .fullscreen
+            if AX.bool(window, "AXFullScreen") == !wanted {
+                UndoJournal.shared.record(wanted ? "going full screen" : "leaving full screen") {
+                    AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, wanted ? kCFBooleanFalse : kCFBooleanTrue)
+                    return await UndoJournal.wait(2) { AX.bool(window, "AXFullScreen") == !wanted }
+                }
+            }
             AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, wanted ? kCFBooleanTrue : kCFBooleanFalse)
             return await confirm(wanted ? "\(label) is full screen." : "\(label) left full screen.") { AX.bool(window, "AXFullScreen") == wanted }
         default: break
@@ -63,20 +77,30 @@ enum WindowController {
             home = screens[(index + 1) % screens.count]
         }
         let frame = layout(op, window: current, from: flipped(screen.visibleFrame), to: flipped(home.visibleFrame))
+        put(window, of: element, at: frame)
+        try? await Task.sleep(for: .milliseconds(80))
+        guard let result = AX.frame(window) else { return ControllerResult(message: "Moved \(label).", success: true) }
+        if result == current, frame.distance(to: current) > 4 {
+            return ControllerResult(message: "\(label) doesn’t allow its window to be moved.", success: false)
+        }
+        if result != current {
+            UndoJournal.shared.record("moving \(label)") {
+                put(window, of: element, at: current)
+                return await UndoJournal.wait { AX.frame(window).map { $0.distance(to: current) <= 12 } ?? false }
+            }
+        }
+        let fits = frame.distance(to: result) <= 12
+        return ControllerResult(message: fits ? "\(op.title): \(label)." : "Moved \(label), but it wouldn’t take that exact size.",
+                                success: true, verification: fits ? .verified : .submitted)
+    }
+
+    private static func put(_ window: AXUIElement, of element: AXUIElement, at frame: CGRect) {
         // This setting animates moves in Chromium, which leaves them half done.
         let animated = AX.bool(element, "AXEnhancedUserInterface") == true
         if animated { AXUIElementSetAttributeValue(element, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) }
         defer { if animated { AXUIElementSetAttributeValue(element, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) } }
         // Some apps limit size by position, so the position is set on both sides.
         AX.set(window, position: frame.origin); AX.set(window, size: frame.size); AX.set(window, position: frame.origin)
-        try? await Task.sleep(for: .milliseconds(80))
-        guard let result = AX.frame(window) else { return ControllerResult(message: "Moved \(label).", success: true) }
-        if result == current, frame.distance(to: current) > 4 {
-            return ControllerResult(message: "\(label) doesn’t allow its window to be moved.", success: false)
-        }
-        let fits = frame.distance(to: result) <= 12
-        return ControllerResult(message: fits ? "\(op.title): \(label)." : "Moved \(label), but it wouldn’t take that exact size.",
-                                success: true, verification: fits ? .verified : .submitted)
     }
 
     /// All rectangles use Accessibility coordinates: the origin is the top left of the main display.
@@ -175,11 +199,15 @@ enum AX {
         let app = AXUIElementCreateApplication(pid), chromium = "AXEnhancedUserInterface", electron = "AXManualAccessibility"
         AXUIElementSetMessagingTimeout(app, 0.3)
         if bool(app, chromium) == true || bool(app, electron) == true { return false }
+        // Some Electron apps never report the setting back.
+        guard woken.withLock({ $0.insert(pid).inserted }) else { return false }
         if AXUIElementSetAttributeValue(app, electron as CFString, kCFBooleanTrue) != .success {
             AXUIElementSetAttributeValue(app, chromium as CFString, kCFBooleanTrue)
         }
         return true
     }
+
+    private static let woken = OSAllocatedUnfairLock(initialState: Set<pid_t>())
 
     static func names(_ element: AXUIElement) -> [String] {
         var names: CFArray?

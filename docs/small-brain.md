@@ -1,8 +1,8 @@
 # A local fallback for Mac voice commands
 
 **Pick Qwen3.5 2B Q8 with eight examples in llama.cpp for a trial with execution disabled.** Keep the larger model as the live fallback after a Rust miss.
-I prioritized avoiding wrong actions. Qwen made 35/120, the fewest near the size target, and correctly ignored 12/15 non-commands.
-Frost AI Lab’s mini-agent-v2 1.5B led on exact results (79 vs 77) and speed among those two, but ignored only 4/15 and made 39 wrong calls.
+I prioritized avoiding wrong actions. Qwen proposed 35 wrong calls in 120 cases, the fewest near the size target, and correctly ignored 12/15 non-commands.
+Frost AI Lab’s mini-agent-v2 1.5B was faster (110 vs 204 ms median) and scored more exact matches (79 vs 77), but ignored only 4/15 non-commands and proposed 39 wrong calls.
 That two-case accuracy gap is inconclusive. The 4B reference scored highest overall but exceeds the target size.
 For a Mac app, load the text GGUF once on Metal, serialize requests and reuse the prompt prefix. Keep target resolution, range checks and confirmation in Rust and Swift.
 
@@ -44,13 +44,13 @@ Each request starts a fresh chat with the same system instructions, optional dem
 A JSON Schema union allows one named key with a scalar, ordered pair or null. Temperature 0, 2,048 context, 48 generated tokens, reasoning off.
 Tool counts include both non-action routes. Exact requires every field after case and whitespace normalization, with literal dictation preserved.
 Wrong means any mismatched local call, including wrong arguments, partial actions on multi-step requests and actions on chatter.
-The denominator is all 120, so this is a conservative measure of proposed errors, including label formatting mistakes. Invalid replies, ignores and deferrals never count as actions. Invalid replies must fail closed.
+The rate uses all 120 cases. Even a control label with an extra word counts as a mismatch. Invalid replies, ignores and deferrals never count as actions. Reject invalid replies before dispatch.
 
 llama.cpp build 13368 used Metal, one slot, four CPU threads and the embedded chat template. Ollama 0.31.1 used the chat API.
 First measures model load through the first zero-shot reply, once per model. OS caches were left intact.
 Warm times include loopback HTTP and prefix reuse, after one warm-up per prompt. Concurrent builds can affect timing.
 Memory is the larger of two end-of-pass server RSS readings. Ollama reports model allocation via `/api/ps` instead. Neither measures peak system usage.
-Ollama returned 36 invalid replies in the first 72 Qwen3.5 0.8B trials despite the schema. That partial run is excluded.
+Ollama returned 36 invalid replies in 71 scored Qwen3.5 0.8B trials before I stopped that run. A separate eight-example Qwen3.5 2B smoke test through Ollama returned 4 invalid replies in 12 trials. Both partial runs are excluded.
 
 ## Safeguard
 
@@ -59,7 +59,7 @@ For Qwen3.5 2B this cut wrong actions from **35/120 (29.2%) to 10/120 (8.3%)**. 
 Correct hand-offs rose from 8 to 20 of 30, correct ignores fell from 12 to 10 of 15 and 53 inputs were deferred in total.
 Seven of the ten remaining errors acted on complex requests. For example, both proposed only closing a tab when asked to close it and start a fresh one.
 Summing separately warmed calls gave 502/714 ms median/p95. Switching prompts live may cost more.
-The Rust `route_audit` marked 93 inputs for model routing before any model fallback (57 local, 21 complex, 15 non-commands).
+The Rust `route_audit` snapshot marked 93 inputs for model routing (57 local, 21 complex, 15 non-commands). The saved `rule_miss` flags stay fixed as the rules evolve.
 On this subset agreement cut wrong actions from 26/93 to 7/93, retaining 30 of 42 correct calls. **Seven of 37 accepted actions were wrong.**
 For comparison, mini-agent-v2 agreement retained 53/75 local calls with 15/120 wrong actions. Even the 4B reference made 9/120 with agreement.
 

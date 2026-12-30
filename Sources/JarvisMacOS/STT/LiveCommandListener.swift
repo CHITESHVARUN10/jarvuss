@@ -229,7 +229,7 @@ enum LiveEndpoint {
     /// Complete by themselves, so they run without waiting for full silence.
     private static let instantCommands: Set<String> = [
         "pause", "pause music", "pause the music", "mute", "unmute", "next song", "previous song",
-        "volume up", "volume down",
+        "volume up", "volume down", "faster", "slower", "stop scrolling",
     ]
 
     static func words(_ text: String) -> [String] {

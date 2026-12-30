@@ -172,7 +172,21 @@ before sharing. Stopping/cancelling cannot undo completed actions.
     shows a password field, code or key.
   - The orb at the top centre of the screen shows the words it hears, the step it
     is on and the answer. Its white button stops the running request, or turns
-    assistant mode off when nothing runs. Moving the mouse or typing also stops it.
+    assistant mode off when nothing runs. Clicking, scrolling or typing
+    yourself also stops it; moving the mouse does not.
+  - “Undo that”, or the Undo button beside the answer, takes back the last request:
+    typed text, a new tab, moved or renamed files, an opened app, volume,
+    brightness, drawings and window moves. It works for ten minutes. Sent
+    messages and closed windows cannot be taken back, and Jarvis says so.
+  - “Start scrolling” or “keep scrolling down slowly” scrolls until you say “stop”.
+    “Faster” and “slower” change the speed. A click, a key, your own scrolling or
+    the end of the page also stops it.
+  - It remembers what it marked or clicked: after “mark the search bar”, “click it”
+    works at once, without the assistant.
+  - It knows which text box is active and what is selected, and can copy and paste.
+    It asks before pasting something that looks like a password or key, or when
+    you did not mention pasting.
+  - “Open the fifth video” counts the ones you can see, from the top left.
   - “List the Wi-Fi networks” writes the list on a card you can drag, copy or close.
   - “Search …” uses the search field of the app in front; in a browser it searches
     the web. “The first option” after that means the first result.
@@ -194,7 +208,7 @@ before sharing. Stopping/cancelling cannot undo completed actions.
 - **Live control** (off by default; Settings → General → Assistant behavior, or
   “turn on Live control”): “click Continue”, “click that” for whatever is under
   your pointer, “point to Search”. Jarvis draws its own cursor, never moves
-  yours, and stops as soon as you move the mouse or type.
+  yours, and stops as soon as you click, scroll or type.
 - Web: search and open URLs.
 - Chained commands: "open spotify, open whatsapp and also open youtube, in spotify play a song" — split and executed in order.
 - **Routines**: reusable multi-action workflows, persisted.

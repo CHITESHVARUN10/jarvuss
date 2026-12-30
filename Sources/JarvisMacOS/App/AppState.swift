@@ -890,6 +890,7 @@ final class AppState: ObservableObject {
         guard isFinal else {
             if livePartial.isEmpty, assistantState == .listening { assistantState = .recording }
             livePartial = transcript
+            AutoScroller.shared.hear(transcript)
             return
         }
         livePartial = ""
@@ -963,6 +964,13 @@ final class AppState: ObservableObject {
         // ── TTS feedback loop guard ──────────────────────────────────
         if isTTSSpeaking {
             appendLog("[Echo] Dropped transcript: TTS is speaking (feedback loop prevention)")
+            return
+        }
+
+        // While a page scrolls, "faster" and "stop" need no "Jarvis".
+        if AutoScroller.shared.obey(transcript) {
+            assistantLastUsed = Date()
+            appendLog("[Scroll] '\(transcript)'")
             return
         }
 
@@ -1137,6 +1145,7 @@ final class AppState: ObservableObject {
     func endAssistantMode(_ message: String? = nil) {
         guard LiveAgent.shared.isEnabled else { return }
         LiveAgent.shared.isEnabled = false
+        AutoScroller.shared.stop()
         ScreenMarks.shared.clear()
         appendLog("[Assistant] Mode off.")
         if !wasListening { stopMicrophone(cancelPill: false) }
@@ -1163,6 +1172,10 @@ final class AppState: ObservableObject {
            ["stop", "cancel", "stop it", "stop that", "never mind", "nevermind", "wait"].contains(words.joined(separator: " ")) {
             return LiveAgent.shared.stop()
         }
+        // "Scroll" said alone is often heard as one of these.
+        if words.count == 1, ["school", "screw", "scroll", "skull", "scrawl", "stroll"].contains(words[0]) { return sendToAssistant("scroll") }
+        // Undo takes back what the running request did so far.
+        if LiveAgent.shared.isBusy, corePrepareCommandPlan(raw: spoken).actions.map(RustPipeline.map) == [.desktop(DesktopCommand(op: .undo))] { LiveAgent.shared.stop() }
         // People nearby are heard too, so only what sounds meant for Jarvis is sent.
         let before = lastSpoken, gap = before.map { Date().timeIntervalSince($0.at) } ?? .infinity
         let clear = named || LiveAgent.shared.asksBack || isActionable(spoken) || Self.isRequest(spoken)
@@ -1190,6 +1203,10 @@ final class AppState: ObservableObject {
             lastIgnored = spoken
             return
         }
+        sendToAssistant(request)
+    }
+
+    private func sendToAssistant(_ request: String) {
         lastSpoken = (request, Date(), true)
         // The checks for short voice commands refuse longer sentences, which the assistant understands.
         let command = TranscriptSanitizer.cleanVoiceSegment(request).map(repairSpokenCommand) ?? request
@@ -1332,7 +1349,11 @@ final class AppState: ObservableObject {
 
     private func showLiveFeedback(_ text: String, icon: String) {
         guard presentsUI else { return }
-        if LiveAgent.shared.isEnabled { return AgentBadge.shared.say(text, good: icon == "checkmark") }
+        if LiveAgent.shared.isEnabled {
+            // The scrolling display already says this.
+            if text == AutoScroller.started { return }
+            return AgentBadge.shared.say(text, good: icon == "checkmark", offersUndo: UndoJournal.shared.offersUndo)
+        }
         FloatPanel.show(text: text, icon: icon, duration: 2, title: "Jarvis", meta: "Live listening")
     }
 

@@ -105,6 +105,8 @@ extension AppState {
             return
         }
         if testTrace == nil { trackRecentCommand(command) }
+        UndoJournal.shared.begin()
+        ScreenMemory.shared.begin()
         var outcome = CommandOutcome.failure
         let startedAt = ContinuousClock.now
         var resultMessage = "No actions completed."

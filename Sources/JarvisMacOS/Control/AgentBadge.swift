@@ -10,7 +10,8 @@ final class BadgeModel: ObservableObject {
         case hearing(String)
         case ignored(String)
         case working(request: String, step: String, done: Int)
-        case reply(String, good: Bool)
+        case reply(String, good: Bool, offersUndo: Bool)
+        case scrolling(AutoScroller.State)
     }
     @Published var phase = Phase.muted
     /// The camera housing on a MacBook. The orb floats below it.
@@ -34,7 +35,9 @@ final class AgentBadge {
     static let width: CGFloat = 600
 
     /// Shows an answer long enough to read it. A question stays longer.
-    func say(_ text: String, good: Bool = true) { show(.reply(text, good: good), for: Self.readingTime(text)) }
+    func say(_ text: String, good: Bool = true, offersUndo: Bool = false) {
+        show(.reply(text, good: good, offersUndo: offersUndo), for: max(Self.readingTime(text), offersUndo ? 7 : 0))
+    }
 
     /// Shows words that were heard but not taken as a request.
     func ignored(_ words: String) { show(.ignored(words), for: 3.5) }
@@ -61,6 +64,7 @@ final class AgentBadge {
         let agent = LiveAgent.shared
         Publishers.Merge5(agent.$activity.map { _ in () }, agent.$isEnabled.map { _ in () }, agent.$trail.map { _ in () },
                           app.$livePartial.map { _ in () }, app.$micActive.map { _ in () })
+            .merge(with: AutoScroller.shared.$state.map { _ in () })
             .merge(with: NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).map { _ in () })
             // Published values change after they are announced.
             .receive(on: DispatchQueue.main)
@@ -80,7 +84,7 @@ final class AgentBadge {
         let app = AppState.shared, heard = app?.livePartial ?? "", phase: BadgeModel.Phase
         switch agent.activity {
         case .idle where !heard.isEmpty: phase = .hearing(heard)
-        case .idle: phase = reply ?? (app?.micActive == true ? .listening : .muted)
+        case .idle: phase = reply ?? AutoScroller.shared.state.map { .scrolling($0) } ?? (app?.micActive == true ? .listening : .muted)
         case .thinking: (phase, reply) = (.working(request: agent.asking, step: "Thinking", done: agent.trail.count), nil)
         case .acting(let step): (phase, reply) = (.working(request: agent.asking, step: step, done: agent.trail.count), nil)
         }
@@ -115,9 +119,17 @@ final class AgentBadge {
         window.becomesKeyOnlyIfNeeded = true
         window.level = .statusBar + 1
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        window.contentView = NSHostingView(rootView: AgentBadgeView(model: model, voice: app?.audioTelemetry ?? AudioTelemetryStore()) {
-            if LiveAgent.shared.activity != .idle { LiveAgent.shared.stop() } else { AppState.shared?.endAssistantMode() }
-        })
+        window.contentView = NSHostingView(rootView: AgentBadgeView(model: model, voice: app?.audioTelemetry ?? AudioTelemetryStore(), stop: {
+            if LiveAgent.shared.activity != .idle { LiveAgent.shared.stop() }
+            else if AutoScroller.shared.state != nil { AutoScroller.shared.stop() }
+            else { AppState.shared?.endAssistantMode() }
+        }, undo: { [weak self] in
+            Task {
+                guard !LiveAgent.shared.isBusy else { return }
+                let result = await UndoJournal.shared.undo(spoken: false)
+                self?.say(result?.message ?? "There is nothing left to undo.", good: result?.success ?? false)
+            }
+        }))
         panel = window
         return window
     }
@@ -137,18 +149,19 @@ struct AgentBadgeView: View {
     @ObservedObject var model: BadgeModel
     let voice: AudioTelemetryStore
     let stop: () -> Void
+    var undo: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var still
 
     static let mint = Color(red: 0.45, green: 0.93, blue: 0.84), blue = Color(red: 0.42, green: 0.56, blue: 1)
 
     /// Words change constantly while someone speaks; only a new kind of content fades.
     private var kind: Int {
-        switch model.phase { case .listening, .muted: 0; case .hearing: 1; case .working: 2; case .reply: 3; case .ignored: 4 }
+        switch model.phase { case .listening, .muted: 0; case .hearing: 1; case .working: 2; case .reply: 3; case .ignored: 4; case .scrolling: 5 }
     }
 
     var body: some View {
         VStack(spacing: -9) {
-            Orb(voice: voice, mood: model.phase == .muted ? .asleep : kind == 2 ? .busy : kind == 1 ? .alert : .calm, still: still)
+            Orb(voice: voice, mood: model.phase == .muted ? .asleep : kind == 2 || kind == 5 ? .busy : kind == 1 ? .alert : .calm, still: still)
                 .frame(width: 58, height: 58).zIndex(1)
             content.id(kind)
                 .transition(still ? .opacity : .scale(scale: 0.86, anchor: .top).combined(with: .opacity))
@@ -186,10 +199,18 @@ struct AgentBadgeView: View {
                     }
                 }.frame(maxWidth: 440).fixedSize(horizontal: true, vertical: false).animation(.easeOut(duration: 0.2), value: step).help(request)
             }
-        case .reply(let text, let good):
+        case .scrolling(let state):
+            pill {
+                HStack(spacing: 8) {
+                    Image(systemName: state.isDown ? "arrow.down" : "arrow.up").font(.system(size: 12, weight: .bold)).foregroundStyle(Self.mint)
+                    Text("Scrolling").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                    Text("Say “faster”, “slower” or “stop”").font(.system(size: 12.5, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+                }
+            }
+        case .reply(let text, let good, let offersUndo):
             ViewThatFits(in: .vertical) {
-                answer(text, good)
-                ScrollView { answer(text, good) }.clickArea("answer")
+                answer(text, good, offersUndo)
+                ScrollView { answer(text, good, offersUndo) }.clickArea("answer")
             }
             .frame(maxHeight: model.tallest).fixedSize(horizontal: false, vertical: true)
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -205,17 +226,23 @@ struct AgentBadgeView: View {
                 RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(Color(white: 0.12)).frame(width: 8, height: 8)
                     .frame(width: 20, height: 20).background(.white, in: Circle()).contentShape(Circle())
             }
-            .buttonStyle(.plain).clickArea("stop").help(kind == 2 ? "Stop" : "Turn off assistant mode")
-            .accessibilityLabel(kind == 2 ? "Stop" : "Turn off assistant mode")
+            .buttonStyle(.plain).clickArea("stop").help(kind == 2 || kind == 5 ? "Stop" : "Turn off assistant mode")
+            .accessibilityLabel(kind == 2 || kind == 5 ? "Stop" : "Turn off assistant mode")
         }
         .padding(.leading, 17).padding(.trailing, 7).frame(height: 36).modifier(JarvisGlass(shape: Capsule()))
     }
 
-    private func answer(_ text: String, _ good: Bool) -> some View {
+    private func answer(_ text: String, _ good: Bool, _ offersUndo: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 9) {
             if text.hasSuffix("?") { Image(systemName: "questionmark.circle.fill").foregroundStyle(Self.blue) }
             else if !good { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             Text(text).foregroundStyle(.white).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+            if offersUndo {
+                Button(action: undo) {
+                    Label("Undo", systemImage: "arrow.uturn.backward").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 10).frame(height: 24).background(.white.opacity(0.16), in: Capsule()).contentShape(Capsule())
+                }.buttonStyle(.plain).clickArea("undo").padding(.leading, 5)
+            }
         }
         .font(.system(size: 14, weight: .medium)).padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 14)
     }

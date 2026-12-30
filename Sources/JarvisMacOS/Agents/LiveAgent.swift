@@ -97,6 +97,8 @@ final class LiveAgent: ObservableObject {
     private var stale = false
     /// Finished requests, so "now make it bigger" keeps its meaning in a new conversation.
     private var history: [(request: String, outcome: String)] = []
+    /// What happened outside the conversation since the last request.
+    private var news: [(request: String, outcome: String)] = []
     private var request = ""
     private var began = ContinuousClock.now
     private var idle: Task<Void, Never>?
@@ -126,7 +128,8 @@ final class LiveAgent: ObservableObject {
     /// A direct command found nothing, so the assistant gets the same words.
     func run(_ spoken: String, afterFailed action: String, because reason: String) async -> ControllerResult {
         log("The direct command failed, so \(kind.name) tries: \(reason)")
-        return await run("\(spoken)\n(Jarvis already tried “\(action)”: \(reason))")
+        let hint = reason.hasPrefix("I couldn’t find an app") ? "No app or file has that name, so it is probably something on screen." : "Jarvis already tried “\(action)”: \(reason)"
+        return await run("\(spoken)\n(\(hint))")
     }
 
     private func log(_ text: String) {
@@ -210,9 +213,16 @@ final class LiveAgent: ObservableObject {
         agent.setModel(model.isEmpty ? nil : model, effort: effort.isEmpty ? nil : effort)
     }
 
+    /// An undo changes what "it" or "the last one" means.
+    func tell(_ request: String, _ outcome: String) {
+        guard isEnabled else { return }
+        history = history.suffix(5) + [(request, outcome)]
+        news = news.suffix(3) + [(request, outcome)]
+    }
+
     /// Forgets earlier requests.
     func startOver() {
-        history = []
+        (history, news) = ([], [])
         if pending == nil, agent != nil { drop(); warm() }
     }
 
@@ -225,7 +235,7 @@ final class LiveAgent: ObservableObject {
             tools.mayRead = false
             close("Switched to \(kind.name).")
             // What one company was told is not passed on to another.
-            history = []
+            (history, news) = ([], [])
             ScreenMarks.shared.clear()
             self.kind = kind
             defaults.set(kind.rawValue, forKey: Self.kindKey)
@@ -249,6 +259,7 @@ final class LiveAgent: ObservableObject {
         log("→ \(kind.name) (\(model.isEmpty ? "default model" : model)\(effort.isEmpty ? "" : ", " + effort)), front app \(FrontApp.shared.target?.localizedName ?? "none"): '\(request)'")
         idle?.cancel()
         tools.bind(turn)
+        tools.asksToPaste = ControlTools.asksToPaste(request)
         ScreenMarks.shared.begin(request)
         trail = []
         asking = request.components(separatedBy: "\n").first ?? request
@@ -274,7 +285,8 @@ final class LiveAgent: ObservableObject {
         if writing { drop() }
         guard self.turn === turn else { return }
         let agent = session()
-        var message = AgentSteps.message(request, screen: await tools.readScreen(), drawings: ScreenMarks.shared.drawings, earlier: asked == 0 ? history : [])
+        var message = AgentSteps.message(request, screen: await tools.readScreen(), drawings: ScreenMarks.shared.drawings, earlier: asked == 0 ? history : news)
+        news = []
         var image: Data?
         for _ in 0..<12 {
             guard self.turn === turn else { return }

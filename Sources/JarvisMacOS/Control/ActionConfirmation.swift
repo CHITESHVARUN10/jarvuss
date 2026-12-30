@@ -18,7 +18,9 @@ final class ActionConfirmation {
     private var hotKeys: [EventHotKeyRef] = []
     private var handler: EventHandlerRef?
     private var asked = ContinuousClock.now
-    private static let signature = OSType(0x4A565359)
+    /// For the log.
+    private var answeredBy = ""
+    static let signature = OSType(0x4A565359)
     static let seconds = 20.0
 
     var isWaiting: Bool { pending != nil }
@@ -27,6 +29,7 @@ final class ActionConfirmation {
         if let override { return override(title) }
         guard !Task.isCancelled else { return false }
         finish(false)
+        answeredBy = "timeout or cancel"
         let id = UUID()
         current = id
         show(["id": id.uuidString, "title": title, "text": detail, "action": action, "duration": Self.seconds * 1000])
@@ -42,6 +45,7 @@ final class ActionConfirmation {
         } onCancel: {
             Task { @MainActor in self.finish(false, for: id) }
         }
+        AppState.shared?.appendLog("[Confirm] \(title.replacingOccurrences(of: "‘[^’]*’", with: "‘…’", options: .regularExpression)) \(approved ? "allowed" : "not allowed") by \(answeredBy)")
         return approved && !Task.isCancelled
     }
 
@@ -49,6 +53,7 @@ final class ActionConfirmation {
     /// speech without "Jarvis", where only a refusal counts.
     func answer(_ raw: String, named: Bool = true) -> Bool {
         guard isWaiting, let reply = Self.reply(raw), named || !reply else { return false }
+        answeredBy = "voice"
         finish(reply)
         return true
     }
@@ -95,7 +100,7 @@ final class ActionConfirmation {
             }
             surface.onAction = { [weak self] action in
                 let parts = action.split(separator: ":").map(String.init)
-                if parts.count == 2, let id = UUID(uuidString: parts[1]) { self?.finish(parts[0] == "approve", for: id) }
+                if parts.count == 2, let id = UUID(uuidString: parts[1]) { self?.answeredBy = "mouse"; self?.finish(parts[0] == "approve", for: id) }
                 return nil
             }
             self.surface = surface
@@ -111,7 +116,8 @@ final class ActionConfirmation {
     private func listenForKeys() {
         asked = .now
         var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+        // The dispatcher asks the newest handler first, ahead of the dictation shortcuts.
+        InstallEventHandler(GetEventDispatcherTarget(), { _, event, _ in
             var key = EventHotKeyID()
             GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &key)
             // Other shortcuts go on to their own handler.
@@ -122,13 +128,14 @@ final class ActionConfirmation {
         }, 1, &pressed, nil, &handler)
         for (id, code) in [(1, kVK_Tab), (2, kVK_Escape)] {
             var key: EventHotKeyRef?
-            if RegisterEventHotKey(UInt32(code), 0, EventHotKeyID(signature: Self.signature, id: UInt32(id)), GetApplicationEventTarget(), 0, &key) == noErr, let key { hotKeys.append(key) }
+            if RegisterEventHotKey(UInt32(code), 0, EventHotKeyID(signature: Self.signature, id: UInt32(id)), GetEventDispatcherTarget(), 0, &key) == noErr, let key { hotKeys.append(key) }
         }
     }
 
     /// A Tab typed just as the question appears was meant for something else.
     func keyPressed(accepts: Bool) {
         guard isWaiting, !accepts || ContinuousClock.now - asked > .milliseconds(500) else { return }
+        answeredBy = accepts ? "Tab" : "Escape"
         finish(accepts)
     }
 

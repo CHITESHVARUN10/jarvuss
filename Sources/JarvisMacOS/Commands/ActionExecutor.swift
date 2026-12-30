@@ -138,7 +138,8 @@ final class ActionExecutor {
         switch action {
         case .openApp: message.hasPrefix("I couldn’t find an app")
         case .app(let command): command.op == "tabs.find" && (message.hasPrefix("I couldn’t find a match") || message.hasPrefix("Open Safari"))
-        case .desktop(let command): [.click, .point, .clickPointer, .typeText, .clearMarks].contains(command.op) && message.hasPrefix("I can’t find ")
+        case .desktop(let command) where command.op == .openChat: message == "I couldn’t confirm the chat search." || message.hasPrefix("No matching chat")
+        case .desktop(let command): [.click, .point, .clickPointer, .typeText, .clearMarks].contains(command.op) && (message.hasPrefix("I can’t find ") || message.contains(" controls named "))
         default: false
         }
     }
@@ -152,7 +153,9 @@ final class ActionExecutor {
             let result = await ProjectWorkspaceController.shared.execute(command)
             return ActionResult(action: action, success: result.success, message: result.message, verification: result.verification)
         case .openApp(let name):
+            let (running, front) = await MainActor.run { (FrontApp.running(named: name), FrontApp.shared.target) }
             let result = await appController.openAndWaitForLaunch(appName: name)
+            if result.success { await Self.opened(name, was: running, front: front) }
             // "Open resume" may mean a file when no app has that name.
             if !result.success, !Task.isCancelled, AppController.applicationURL(AppAliasResolver.resolveSpoken(name)) == nil {
                 let files = await finderFiles()
@@ -167,7 +170,15 @@ final class ActionExecutor {
                                 message: result.message, verification: result.verification)
 
         case .closeApp(let name):
+            let url = await MainActor.run { FrontApp.running(named: name)?.bundleURL }
             let result = await appController.close(appName: name)
+            if result.success, let url {
+                await MainActor.run {
+                    UndoJournal.shared.record("closing \(url.deletingPathExtension().lastPathComponent)") {
+                        (try? await NSWorkspace.shared.openApplication(at: url, configuration: .init())) != nil
+                    }
+                }
+            }
             return ActionResult(action: action, success: result.success,
                                 message: result.message, verification: result.verification)
 
@@ -195,16 +206,21 @@ final class ActionExecutor {
             return await executeMediaAction(mediaAction)
 
         case .volumeControl(let volumeAction):
+            let before = await volumeController.snapshot()
             let result = await volumeController.perform(volumeAction)
+            if result.success { await restoreVolume(before) }
             return ActionResult(action: action, success: result.success, message: result.message, verification: result.verification)
 
         case .createFile(let name):
             let result = fileManager.createFileResult(named: name)
+            if result.success { await created(name) }
             return ActionResult(action: action, success: result.success,
                                 message: result.message)
 
         case .createFolder(let name):
+            let existed = Foundation.FileManager.default.fileExists(atPath: createdURL(name).path)
             let result = fileManager.createFolderResult(named: name)
+            if result.success, !existed { await created(name) }
             return ActionResult(action: action, success: result.success,
                                 message: result.message)
 
@@ -237,7 +253,13 @@ final class ActionExecutor {
                                 message: "🔒 Install blocked: '\(pkg)'. Source: \(source).")
 
         case .displayControl(let displayAction):
+            let back = undoing(displayAction)
             let result = displayController.executeResult(displayAction)
+            if result.success, let back {
+                await MainActor.run { [displayController] in
+                    UndoJournal.shared.record(back.title) { displayController.executeResult(back.action).success }
+                }
+            }
             return ActionResult(action: action, success: result.success, message: result.message)
 
         case .fileQuery(let query):
@@ -262,6 +284,58 @@ final class ActionExecutor {
             let result = await pane.open()
             return ActionResult(action: action, success: result.success, message: result.message)
         }
+    }
+
+    // MARK: - Undo
+
+    /// Quits an app that was not open before, or goes back to the one that was in front.
+    @MainActor private static func opened(_ name: String, was running: NSRunningApplication?, front: NSRunningApplication?) {
+        if running == nil, let app = FrontApp.running(named: name) {
+            let opened = ProcessInfo.processInfo.systemUptime
+            return UndoJournal.shared.record("opening \(app.localizedName ?? name)") {
+                // Someone may have started writing in it.
+                if CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) < ProcessInfo.processInfo.systemUptime - opened {
+                    guard await ActionConfirmation.shared.ask("Quit \(app.localizedName ?? name)?", detail: "You may have unsaved work in it.", action: "Quit") else { return false }
+                }
+                app.terminate()
+                return await UndoJournal.wait(4) { app.isTerminated }
+            }
+        }
+        guard let front, front != running else { return }
+        UndoJournal.shared.record("switching to \(running?.localizedName ?? name)", minor: true) { await UndoJournal.bringForward(front) }
+    }
+
+    @MainActor private func restoreVolume(_ before: SystemVolumeSnapshot) {
+        let volume = volumeController
+        UndoJournal.shared.record("changing the volume") {
+            guard let output = before.output else { return false }
+            var worked = before.level != nil || before.isMuted != nil
+            if let level = before.level, before.canSetVolume {
+                worked = await volume.perform(.setLevel(Int((level * 100).rounded())), expectedOutput: output).success
+            }
+            if let muted = before.isMuted, await volume.snapshot().isMuted != muted {
+                worked = await volume.perform(muted ? .mute : .unmute, expectedOutput: output).success && worked
+            }
+            return worked
+        }
+    }
+
+    private func undoing(_ action: DisplayAction) -> (title: String, action: DisplayAction)? {
+        switch action {
+        case .setBrightness, .increaseBrightness, .decreaseBrightness:
+            displayController.getCurrentBrightness().map { ("changing the brightness", .setBrightness($0)) }
+        case .setContrast, .increaseContrast, .decreaseContrast:
+            displayController.getCurrentContrast().map { ("changing the contrast", .setContrast($0)) }
+        case .setResolution, .listResolutions: nil
+        }
+    }
+
+    private func createdURL(_ name: String) -> URL {
+        fileManager.creationDirectory.appendingPathComponent(name.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    private func created(_ name: String) async {
+        let url = createdURL(name)
+        await MainActor.run { UndoJournal.shared.created(url) }
     }
 
     @MainActor private func searchController() -> FileSearchController {

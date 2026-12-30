@@ -9,7 +9,7 @@ final class ScreenMarks {
     private struct Group { var name: String, layers: [CALayer], isDrawing: Bool }
     private var groups: [Group] = []
     private var panels: [NSPanel] = []
-    private var request = ""
+    private(set) var request = ""
     private var expiry: Task<Void, Never>?
     /// Where the next lines go: the middle and height, as shares of the screen.
     private var spot = CGPoint(x: 0.5, y: 0.5), size: CGFloat = 0.55
@@ -103,6 +103,13 @@ final class ScreenMarks {
     }
 
     func clear() { remove { _ in true } }
+
+    /// Takes away only what one request drew.
+    func undo(_ request: String) -> Bool {
+        guard groups.contains(where: { $0.name == request }) else { return false }
+        remove { $0.name == request }
+        return true
+    }
 
     private func add(_ layer: CALayer, to root: CALayer, isDrawing: Bool) {
         root.addSublayer(layer)

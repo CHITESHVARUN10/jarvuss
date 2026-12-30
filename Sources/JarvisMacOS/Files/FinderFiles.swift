@@ -145,7 +145,13 @@ struct FinderFiles {
                 return ControllerResult(message: "Kept \(name).", success: false)
             }
             do {
-                for url in urls { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
+                var trashed: [(now: URL, before: URL)] = []
+                defer { if !trashed.isEmpty { UndoJournal.shared.moved(trashed, "moving \(name) to the Trash") } }
+                for url in urls {
+                    var place: NSURL?
+                    try FileManager.default.trashItem(at: url, resultingItemURL: &place)
+                    if let place { trashed.append((place as URL, url)) }
+                }
                 return ControllerResult(message: "Moved \(name) to the Trash. You can still put it back.", success: true, verification: .verified)
             } catch { return ControllerResult(message: "Couldn’t move \(name) to the Trash: \(error.localizedDescription)", success: false) }
         case .move:
@@ -160,7 +166,13 @@ struct FinderFiles {
                         return ControllerResult(message: "\(folder.lastPathComponent) already has a file named ‘\(url.lastPathComponent)’, so I left both alone.", success: false)
                     }
                 }
-                for url in urls { try FileManager.default.moveItem(at: url, to: folder.appendingPathComponent(url.lastPathComponent)) }
+                var moved: [(now: URL, before: URL)] = []
+                defer { if !moved.isEmpty { UndoJournal.shared.moved(moved, "moving \(name)") } }
+                for url in urls {
+                    let target = folder.appendingPathComponent(url.lastPathComponent)
+                    try FileManager.default.moveItem(at: url, to: target)
+                    moved.append((target, url))
+                }
                 return ControllerResult(message: "Moved \(name) to \(folder.lastPathComponent).", success: true, verification: .verified)
             } catch { return ControllerResult(message: "Couldn’t move \(name): \(error.localizedDescription)", success: false) }
         }
@@ -222,6 +234,7 @@ struct FinderFiles {
                 return ControllerResult(message: "This folder already has ‘\(name)’.", success: false)
             }
             try FileManager.default.moveItem(at: url, to: target)
+            UndoJournal.shared.moved([(target, url)], "renaming ‘\(url.lastPathComponent)’")
             return ControllerResult(message: "Renamed ‘\(url.lastPathComponent)’ to ‘\(name)’.", success: true, verification: .verified)
         } catch { return ControllerResult(message: error.localizedDescription, success: false) }
     }
