@@ -26,7 +26,7 @@ else
     fi
   fi
   BUILD_PYTHON="$TOOLS_DIR/bin/python"
-  REQ_HASH="$(cat "$ROOT_DIR/backend/requirements.txt" "$ROOT_DIR/scripts/native-build-requirements.txt" | shasum -a 256 | awk '{print $1}')"
+  REQ_HASH="$(shasum -a 256 < "$ROOT_DIR/scripts/native-build-requirements.txt" | awk '{print $1}')"
   CACHED_HASH="$(cat "$TOOLS_DIR/.native_req_hash" 2>/dev/null || true)"
   if [[ "$REQ_HASH" != "$CACHED_HASH" ]]; then
     "$BUILD_PYTHON" -m pip install -r "$ROOT_DIR/scripts/native-build-requirements.txt"

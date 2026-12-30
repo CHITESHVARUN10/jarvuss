@@ -809,7 +809,7 @@ function renderSub() {
     services: () => section('Local services', [
       line('Local helper', setup.helper, setupButton('helper'))
     ]) + section('History', [
-      line('Save what Jarvis hears', 'Keeps spoken requests and their results in a file on this Mac. Usage totals are always kept.', switchFor('eventLog', 'Save what Jarvis hears'))
+      line('Save what Jarvis hears', 'Keeps spoken requests and their results on this Mac, in your history and the logs. Usage totals are always kept.', switchFor('eventLog', 'Save what Jarvis hears'))
     ]) + section('Spotify', [line('Spotify desktop app', setup.spotify, setupButton('spotify'))]),
     safeguards: () => section('Command safeguards', [
       line('Destructive actions', 'Jarvis never deletes files or erases disks.', '<span class="pill bad">Always blocked</span>'),

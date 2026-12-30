@@ -26,7 +26,7 @@ fn pause_floor(samples: &[f32], above_noise: f32, below_speech: f32) -> f32 {
 /// True when nothing was said from `start` on, so words decoded up to there are complete.
 /// Stricter than finding a pause: a wrong answer here would drop speech.
 pub fn quiet_since(samples: &[f32], start: usize) -> bool {
-    let floor = pause_floor(samples, 1.6, 0.1);
+    let floor = pause_floor(samples, 1.3, 0.1);
     samples[start.min(samples.len())..].chunks(FRAME)
         .filter(|frame| {
             let power: f32 = frame.iter().map(|s| s * s).sum();
@@ -201,6 +201,10 @@ mod tests {
         assert!(quiet_since(&samples, pause));
         samples.extend(room(3200, 0.012));
         assert!(!quiet_since(&samples, pause), "speech 18 dB softer still counts");
+        let mut noisy = room(32_000, 0.1);
+        noisy.extend(room(8000, 0.005));
+        noisy.extend(room(3200, 0.007));
+        assert!(!quiet_since(&noisy, 40_000), "a soft ending just above the room noise still counts");
         assert!(!quiet_since(&[room(32_000, 0.1), vec![f32::NAN; 3200]].concat(), 32_000));
         assert!(!quiet_since(&room(64_000, 0.05), 48_000), "constant sound is never a pause");
     }

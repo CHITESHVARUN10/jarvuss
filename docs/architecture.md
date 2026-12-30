@@ -32,7 +32,7 @@ interrupted by that flag. `InferenceBudget` limits concurrent intent jobs. It do
 measure or cap an OS speech service’s memory.
 
 `MemoryGuard` observes both app footprint and system memory-pressure signals.
-Before its existing hard backstop, it requests unloading idle intent, Whisper and punctuation contexts. Active inference
+Before its existing hard backstop, it requests unloading idle intent, speech and punctuation models. Active inference
 continues. Voice inference runs in a bounded, separate Rust helper.
 
 ### Direct commands and Live control
@@ -76,12 +76,9 @@ accepts phrases that read as commands; "Jarvis" alone accepts the next phrase.
 "Jarvis, stop listening" turns the microphone off.
 
 Both shortcuts share one model setting. Rust owns microphone capture, silence
-detection and recording generations for all four shortcut models. The decoder
-starts loading when capture opens. All four models can decode at a breath
-pause after 1.8 seconds of voiced audio. Whisper caps new audio at four seconds
-per chunk. Moonshine, SpeedASR and Fluid Speech Pro retain a 20-second ceiling
-and a one-second overlap. The alternative-model helper releases its model after
-Stop. The Whisper worker schedules idle release with a monotonic deadline.
+detection and recording generations for Fluid Speech Pro and Moonshine. The
+model starts loading when capture opens. Both can decode during a breath pause,
+with a 20-second ceiling on new audio and a one-second overlap.
 The idle timeout defaults to 15 minutes and can be changed under Voice & Speech
 → Recognition.
 Jarvis merges overlapping text and decodes the remaining audio at Stop.

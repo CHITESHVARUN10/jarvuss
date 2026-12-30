@@ -92,16 +92,18 @@ often ready when the recording stops. The noisy clips add steady room noise and 
 
 | Clip | Wait after stopping | Word errors | Peak footprint |
 | --- | ---: | ---: | ---: |
-| 2 s | 35 ms | 0.0% | 732 MB |
-| 15 s | 500 ms | 0.0% | 920 MB |
-| 2 s, noisy | 29 ms | 0.0% | 736 MB |
-| 15 s, noisy | 22 ms | 0.0% | 938 MB |
+| 2 s | 18 ms | 0.0% | 735 MB |
+| 15 s | 513 ms | 0.0% | 920 MB |
+| 2 s, noisy | 30 ms | 0.0% | 736 MB |
+| 15 s, noisy | 93 ms | 0.0% | 939 MB |
 
 Peak footprint grew because the faster weights are private memory instead of a mapped file. Peak resident memory
 grew by about 8-11% on the 15 s clips and 3% on the short ones, and all of it still returns after each recording.
 Moonshine is unchanged.
 
-A faster-than-real-time replay of 78 LibriSpeech dev-clean recordings (26 people, 2,016 words) gave:
+These include a stricter check that never drops a soft last word. It raised the 15 s noisy wait from 22 to 93 ms.
+
+Before that check, a faster-than-real-time replay of 78 LibriSpeech dev-clean recordings (26 people, 2,016 words) gave:
 
 | Room | Median wait | Word errors |
 | --- | ---: | ---: |

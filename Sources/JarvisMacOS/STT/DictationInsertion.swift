@@ -51,7 +51,8 @@ enum DictationInsertion {
             let field = element as! AXUIElement
             AXUIElementSetMessagingTimeout(field, DictationInsertion.axTimeout)
             let role = attribute(field, kAXRoleAttribute) as? String ?? ""
-            guard attribute(field, kAXSubroleAttribute) as? String != "AXSecureTextField",
+            guard !ScreenReader.protected(role, subrole: attribute(field, kAXSubroleAttribute) as? String,
+                                          content: attribute(field, "AXProtectedContent") as? Bool),
                   attribute(field, kAXEnabledAttribute) as? Bool != false else { return nil }
             let editable = attribute(field, "AXEditable") as? Bool == true
             let textRole = ["AXTextField", "AXTextArea", "AXComboBox"].contains(role) || editable
@@ -217,10 +218,16 @@ enum DictationInsertion {
     private static func awaitTarget() async -> Target? {
         if let target = Target.focused() { return target }
         let deadline = ContinuousClock.now + wakeBudget
+        let own = ProcessInfo.processInfo.processIdentifier
         var lastPID: pid_t?
         while ContinuousClock.now < deadline {
             let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            if pid != lastPID { lastPID = pid; prepareFrontmostApp() }
+            if pid != lastPID {
+                // The words were meant for the app the wait began in, unless that was Jarvis.
+                if let lastPID, lastPID != own { return nil }
+                lastPID = pid
+                prepareFrontmostApp()
+            }
             do { try await Task.sleep(for: .milliseconds(50)) } catch { return nil }
             if let target = Target.focused() { return target }
         }
@@ -231,10 +238,11 @@ enum DictationInsertion {
     /// usually lands, and the copy card stays up because nothing can prove it.
     /// Never used when the app did report an element that cannot take text,
     /// or while a password field has secure input on.
-    private static func pasteBlind(_ text: String, _ started: ContinuousClock.Instant) -> Outcome {
+    private static func pasteBlind(_ text: String, meantFor original: pid_t?, _ started: ContinuousClock.Instant) -> Outcome {
         guard !Task.isCancelled, !IsSecureEventInputEnabled(),
               let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              pid != ProcessInfo.processInfo.processIdentifier else { return .noEditableFocus }
+              pid != ProcessInfo.processInfo.processIdentifier,
+              original == pid || original == ProcessInfo.processInfo.processIdentifier else { return .noEditableFocus }
         let application = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(application, axTimeout)
         guard Target.attribute(application, kAXFocusedUIElementAttribute) == nil,
@@ -262,7 +270,8 @@ enum DictationInsertion {
     static func insert(_ text: String) async -> Outcome {
         let started = ContinuousClock.now
         guard AXIsProcessTrusted(), has_event_posting_permission() else { return .permissionRequired }
-        guard let target = await awaitTarget() else { return pasteBlind(text, started) }
+        let original = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        guard let target = await awaitTarget() else { return pasteBlind(text, meantFor: original, started) }
         let pasteLength = text.utf16.count
         let before = snapshot(target, window: nil, pasteLength: pasteLength)
         guard !Task.isCancelled, let (down, up) = pasteKeystroke() else {

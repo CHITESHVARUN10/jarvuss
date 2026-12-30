@@ -48,6 +48,30 @@ final class PrivateDataTests: XCTestCase {
         XCTAssertTrue(FileSearchController.runsCode(link))
     }
 
+    /// "Save what Jarvis hears" also covers the logs.
+    func testSwitchedOffHistoryLeavesNoWordsInTheLogs() throws {
+        let saved = UserDefaults.standard.object(forKey: RuntimeConfiguration.savesRequestsKey)
+        defer { UserDefaults.standard.set(saved, forKey: RuntimeConfiguration.savesRequestsKey) }
+        let logs = RuntimeConfiguration.dataDirectory.appendingPathComponent("logs"), words = "phrase-\(UUID().uuidString)"
+        func written() -> Bool {
+            ["commands.log", "intent_router.jsonl"].contains { (try? String(contentsOf: logs.appendingPathComponent($0), encoding: .utf8))?.contains(words) == true }
+        }
+        let logger = Logger(), router = IntentRouterLog()
+        UserDefaults.standard.set(false, forKey: RuntimeConfiguration.savesRequestsKey)
+        XCTAssertTrue(logger.log(event: words).contains(words), "the open window still shows it")
+        router.append(["event": "plan", "text": words])
+        XCTAssertFalse(written())
+        UserDefaults.standard.set(true, forKey: RuntimeConfiguration.savesRequestsKey)
+        logger.log(event: words)
+        XCTAssertTrue(written())
+    }
+
+    func testEveryRiskyFileIsNamedBeforeOpening() {
+        let names = ["a.png", "b.command", "c.app", "d.sh", "e.tool"]
+        for name in names { XCTAssertTrue(ListPicker.warning(names).contains(name), name) }
+        XCTAssertTrue(ListPicker.warning([String(repeating: "x", count: 200) + ".command"]).contains(".command"))
+    }
+
     @MainActor func testLinksToScriptsAreRefused() async throws {
         let script = folder.appendingPathComponent("run.command")
         try Data("#!/bin/sh\nexit 0\n".utf8).write(to: script)

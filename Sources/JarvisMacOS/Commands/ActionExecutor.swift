@@ -373,6 +373,10 @@ final class ActionExecutor {
         let result = FileExplorer.answer(op: query.op, folder: folder, ext: query.ext)
 
         if let target = result.open {
+            guard !FileSearchController.runsCode(target) else {
+                return ActionResult(action: action, success: false,
+                                    message: "That file is \(target.lastPathComponent), which runs code. Open it yourself if you trust it.")
+            }
             // NSWorkspace picks the right app — Preview for PDFs and images,
             // Keynote/PowerPoint for decks, QuickTime for video.
             guard NSWorkspace.shared.open(target) else {
@@ -641,6 +645,6 @@ final class ActionExecutor {
 
     private func emitSpotify(_ message: String) {
         onLog?(message)
-        NSLog("%@", message)
+        logWords("%@", message)
     }
 }

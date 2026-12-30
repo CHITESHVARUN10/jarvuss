@@ -9,6 +9,11 @@ enum RuntimeConfiguration {
                 .appendingPathComponent("Library/Application Support/Jarvis", isDirectory: true)
     }
 
+    static let savesRequestsKey = "jarvis.eventLogging.enabled"
+
+    /// "Save what Jarvis hears" covers the history and every log on disk.
+    static var savesRequests: Bool { UserDefaults.standard.object(forKey: savesRequestsKey) as? Bool ?? true }
+
     /// Unit tests write to a folder of their own, never to the user's logs. The
     /// Rust core reads the same variable.
     private static let testDirectory: URL? = {

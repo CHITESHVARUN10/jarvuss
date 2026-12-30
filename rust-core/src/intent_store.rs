@@ -1,4 +1,4 @@
-//! Same immutable-release contract as backend/intent_model_store.py.
+//! Verified intent model releases. A release never changes once it is written.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -181,14 +181,16 @@ pub fn remember_good(root: &Path, selected: &Receipt) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
-    fn fixture(root: &Path) -> (Receipt, PathBuf) {
+    fn fixture(root: &Path) -> (Receipt, PathBuf) { install(root, 'a', "1.0.2") }
+    pub(crate) fn install(root: &Path, id: char, version: &str) -> (Receipt, PathBuf) {
+        let id = id.to_string();
         let mut r = Receipt {
-            commit: "a".repeat(40),
-            directory: format!("{}-{}", "a".repeat(40), "b".repeat(32)),
-            version: "1.0.2".into(),
+            commit: id.repeat(40),
+            directory: format!("{}-{}", id.repeat(40), "b".repeat(32)),
+            version: version.into(),
             manifest_sha256: String::new(),
             generation: "test".into(),
         };
@@ -224,6 +226,33 @@ mod tests {
         let (r, folder) = fixture(dir.path());
         fs::write(folder.join("model-release.json"), "{}").unwrap();
         assert!(verify(dir.path(), &r).is_err());
+    }
+    #[test]
+    fn reject_other_runtimes_and_missing_license_notices() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut r, folder) = fixture(dir.path());
+        let path = folder.join("model-release.json");
+        let original: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut check = |m: &Value| {
+            fs::write(&path, m.to_string()).unwrap();
+            r.manifest_sha256 = fingerprint(&path).unwrap();
+            verify(dir.path(), &r).is_ok()
+        };
+        let mut m = original.clone();
+        m["runtime"] = json!("something-else");
+        assert!(!check(&m));
+
+        let mut m = original;
+        m["license"] = json!("apache-2.0");
+        assert!(!check(&m));
+        for name in ["LICENSE", "NOTICE"] {
+            let data = b"license text";
+            fs::write(folder.join(name), data).unwrap();
+            m["files"].as_array_mut().unwrap().push(json!({"name":name,"size_bytes":data.len(),"sha256":format!("{:x}",Sha256::digest(data))}));
+        }
+        assert!(check(&m));
+        fs::write(folder.join("NOTICE"), "changed text").unwrap();
+        assert!(!check(&m));
     }
     #[test]
     fn reject_traversal_and_symlink() {

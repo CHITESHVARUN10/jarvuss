@@ -108,10 +108,10 @@ final class AppState: ObservableObject {
     @Published var spotifyNativeAvailable: Bool = false
     @Published var spotifyLinked: Bool = false
     @Published var spotifyStatusText: String = "Not connected"
-    /// Keeps spoken commands and their results in the local database.
-    @Published var eventLoggingEnabled: Bool = UserDefaults.standard.object(forKey: "jarvis.eventLogging.enabled") as? Bool ?? true {
+    /// Keeps spoken commands and their results in the local database and logs.
+    @Published var eventLoggingEnabled: Bool = RuntimeConfiguration.savesRequests {
         didSet {
-            UserDefaults.standard.set(eventLoggingEnabled, forKey: "jarvis.eventLogging.enabled")
+            UserDefaults.standard.set(eventLoggingEnabled, forKey: RuntimeConfiguration.savesRequestsKey)
             dbManager.loggingEnabled = eventLoggingEnabled
         }
     }

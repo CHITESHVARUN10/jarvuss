@@ -61,7 +61,7 @@ final class IntentModelRouter {
                 "latency_ms": response.latencyMs,
                 "total_ms": elapsedMs,
             ])
-            NSLog("[IntentModel] hit (%.2f, %dms): %@",
+            logWords("[IntentModel] hit (%.2f, %dms): %@",
                   response.confidence, elapsedMs, actions.map(\.description).joined(separator: ", "))
             return actions
         } catch {
@@ -85,6 +85,6 @@ final class IntentModelRouter {
             "confidence": confidence,
             "total_ms": elapsedMs,
         ])
-        NSLog("[IntentModel] miss (%@): '%@'", reason, text)
+        logWords("[IntentModel] miss (%@): '%@'", reason, text)
     }
 }

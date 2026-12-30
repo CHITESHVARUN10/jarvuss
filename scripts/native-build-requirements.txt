@@ -1,2 +1,4 @@
-# Development tools only; none of this venv ships in the app.
--r ../backend/requirements.txt
+# Development tools only; none of this ships in the app.
+numpy>=1.26.4
+onnxruntime==1.31.0
+sentencepiece==0.2.2

@@ -1,10 +1,19 @@
 import Foundation
 
+/// For lines that can contain what the user said or asked for. They reach the
+/// saved session log, so "Save what Jarvis hears" turns them off.
+func logWords(_ format: String, _ values: CVarArg...) {
+    guard RuntimeConfiguration.savesRequests else { return }
+    withVaList(values) { NSLogv(format, $0) }
+}
+
 final class Logger {
     private let fileManager = Foundation.FileManager.default
     private let logURL: URL
+    private let usesDefaultPath: Bool
 
     init(logURL: URL? = nil) {
+        usesDefaultPath = logURL == nil
         let support = logURL?.deletingLastPathComponent() ?? RuntimeConfiguration.dataDirectory
             .appendingPathComponent("logs", isDirectory: true)
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
@@ -29,6 +38,8 @@ final class Logger {
         let safe = privateNote ? "(app note left out)" : Self.entersSecret(event) ? "(a request to enter a password was left out)" : event
         let line = "[\(timestamp)] \(safe)"
         let persisted = line + "\n"
+        // Standard output is saved with the crash reports, so it follows the switch too.
+        guard !usesDefaultPath || RuntimeConfiguration.savesRequests else { return line }
 
         print(line)
 

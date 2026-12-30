@@ -202,7 +202,9 @@ std::string contents(const std::filesystem::path &path) {
 /// A signed app is never written to; packaging prepares its copy.
 std::string encoderGraph(const std::filesystem::path &original, bool prepare) {
     try {
-        const auto expected = withInt8Compute(contents(original));
+        const auto graph = contents(original);
+        if (graph.empty()) throw std::runtime_error("Could not read the encoder graph");
+        const auto expected = withInt8Compute(graph);
         auto fast = original;
         fast.replace_filename("encoder-model.int8-compute.onnx");
         if (contents(fast) == expected) return fast.string();
@@ -248,7 +250,18 @@ SherpaRecognizer loadRecognizer(const std::string &model, const std::string &dir
     config.decoding_method = speed ? "modified_beam_search" : "greedy_search";
     config.max_active_paths = 4;
 
-    SherpaRecognizer recognizer(SherpaOnnxCreateOfflineRecognizer(&config), SherpaOnnxDestroyOfflineRecognizer);
+    SherpaRecognizer recognizer(nullptr, SherpaOnnxDestroyOfflineRecognizer);
+    try {
+        recognizer.reset(SherpaOnnxCreateOfflineRecognizer(&config));
+    } catch (const std::exception &error) {
+        if (graph == encoder) throw;
+        std::cerr << error.what() << '\n';
+    }
+    // The original graph is slower, but it is the one the model came with.
+    if (!recognizer && graph != encoder) {
+        config.model_config.transducer.encoder = encoder.c_str();
+        recognizer.reset(SherpaOnnxCreateOfflineRecognizer(&config));
+    }
     if (!recognizer) throw std::runtime_error("Could not load " + model);
     return recognizer;
 }

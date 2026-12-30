@@ -278,7 +278,7 @@ before sharing. Stopping/cancelling cannot undo completed actions.
 - **Recording duration**: Voice & speech → Dictation → *Maximum recording time* accepts 1–60 minutes (default 5). It applies to the next ⌘⇧D or ⌘⇧A recording; the floating panel shows elapsed audio time and the active limit. Capture stops and transcribes automatically at that limit, preserving the beginning and end. The bundled English punctuation model can format long prose.
 - **On-demand local helper (default: Automatic)**: the bundled native helper shares the command model with developer tools on this Mac. Jarvis itself does not need it. It idles out after 2 minutes. Learned intent inference runs inside Jarvis without starting a helper. Settings → General → Local services → Local helper → *When to run* offers Automatic / Always running / Off; Off also disables learned parsing. Python is used only by development/training tools. See [native runtime migration and benchmarks](native-runtime-migration.md).
 - **Insights**: local stats on dictation, commands and success rates.
-- **History**: usage totals and spoken requests are kept in one SQLite file, `~/Library/Application Support/Jarvis/jarvis.sqlite`. Turn off **Settings → General → Local services → Save what Jarvis hears** to stop saving spoken requests there. No database server is needed.
+- **History**: usage totals and spoken requests are kept in one SQLite file, `~/Library/Application Support/Jarvis/jarvis.sqlite`. Turn off **Settings → General → Local services → Save what Jarvis hears** to stop saving spoken requests in the history and the logs. What was saved before stays. No database server is needed.
 - **Connections**: Spotify (native macOS controls).
 - **rail + panes shell**: Setup, Assistant, Voice, Routines, Connections, Insights, System, About.
 - **Start at login**: Settings → General → Open Jarvis at login — macOS opens Jarvis for you when you log in (Login Items via `SMAppService`; no helper app).
@@ -361,7 +361,7 @@ activation; a failed update preserves the working model. Managed releases live
 in `~/Library/Application Support/Jarvis/models/intent` and survive app updates.
 The local helper reloads an accepted release when it next handles an intent.
 Offline use keeps the installed or bundled model. This model is optional for
-dictation and native commands and is separate from Whisper.
+dictation and native commands and is separate from the speech models.
 Existing app installations need one rebuild to gain these update controls;
 subsequent compatible intent releases can be installed from Setup.
 
@@ -527,7 +527,7 @@ brew install cmake ffmpeg portaudio rust
 
 ### 2) Local models
 
-Live commands use Apple’s on-device `SpeechAnalyzer`/`DictationTranscriber`; macOS installs the selected language when listening starts. Voice & Speech → Recognition selects the live language and the shortcut engine. Shortcut speech defaults to Whisper (`large-v3-turbo`, via Rust `stt-core`). Setup can install Moonshine, SpeedASR, and Fluid Speech Pro as alternatives. Partial downloads survive restarts and are published only after size, header and SHA-256 verification against the [pinned upstream revision](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin).
+Live commands use Apple’s on-device `SpeechAnalyzer`/`DictationTranscriber`; macOS installs the selected language when listening starts. Voice & Speech → Recognition selects the live language and the shortcut engine. Both shortcuts use Fluid Speech Pro by default, and Setup also offers Moonshine v2 Medium for English. Partial downloads survive restarts and are used only after their size and SHA-256 checksum match.
 
 ### 3) Native runtime and development tools
 
@@ -535,7 +535,7 @@ The packaged app includes its native inference libraries.
 Python is not required at runtime. Packaging provisions Python 3.11+ export and
 test tools under `.build/native-tools/venv`, outside the app, then tests the
 native helper before staging its libraries. Training/export scripts remain
-Python. The Python reference backend is documented in [backend/README.md](../backend/README.md).
+Python. The command model lives in `backend/models`; [training](../dataset/README.md) uses the same files.
 
 ---
 
@@ -568,17 +568,10 @@ During development:
 swift build --build-system native   # development executable; package for permissions
 ```
 
-Manual backend + app:
-
-```zsh
-python3 -m uvicorn voice_auth_service:app --app-dir backend --host 127.0.0.1 --port 8000 --workers 1
-swift run
-```
-
 ### Sharing the app with a friend (no Apple Developer account)
 
-The packaged bundle is self-contained (app, Whisper STT core, intent model,
-backend) and signed with your development certificate — it is **not**
+The packaged bundle is self-contained (app, speech runtime and
+intent model) and signed with your development certificate — it is **not**
 notarized, which costs $99/year. That only affects the *first launch*: macOS
 quarantines the zip and shows "unidentified developer". The friend does this
 once:
@@ -594,7 +587,7 @@ xattr -dr com.apple.quarantine /Applications/Jarvis.app
 (Or: right-click the app → **Open** → **Open** again.)
 
 On their first launch, Jarvis opens on **Setup**, which handles the rest:
-microphone + Accessibility grants, the Whisper model download (~1.5 GB) and
+microphone + Accessibility grants, a speech model download and
 Spotify. Dictation works once the mic and
 selected speech model are ready.
 
@@ -609,7 +602,7 @@ bundle.** Replace the app and the friend's setup carries over:
 | What | Where it lives | Survives an update |
 |:---|:---|:---|
 | Usage totals and history | `~/Library/Application Support/Jarvis/jarvis.sqlite` | Yes |
-| Whisper model | `~/Library/Application Support/Jarvis/models`, an existing AgentTalk model, or the folder picked in Setup | Yes |
+| Speech models | `~/Library/Application Support/Jarvis/speech-models`, or inside the app when bundled | Yes |
 | Settings (toggles, backend mode, follow-up window, setup state) | `~/Library/Preferences/local.jarvis.macos.plist` | Yes (same bundle id) |
 | Microphone + Accessibility grants | macOS TCC, keyed to the signing identity | Yes — **sign every build with the same certificate**; an ad-hoc or different-cert build breaks the grants |
 | Downloaded intent model | `~/Library/Application Support/Jarvis/models/intent` | Yes; update independently in Setup |
@@ -705,7 +698,7 @@ it does not isolate the app from processes that can read files as the same user.
   destructive operations, protected paths (system dirs), and install commands
   are blocked or previewed, never run.
 - Usage totals and spoken requests are stored in a SQLite file on this Mac, readable
-  only by your user account. The history switch stops saving spoken requests. Nothing
+  only by your user account. The history switch stops saving spoken requests in the history and the logs. Nothing
   is sent anywhere.
 - Settings and history live in `~/Library/Application Support/Jarvis` (or
   `JARVIS_DATA_DIR`). Runtime updates never modify the signed app bundle.
@@ -720,8 +713,8 @@ swift test                              # real system actions are opt-in
 cargo test --locked --manifest-path rust-core/Cargo.toml
 zsh scripts/test_stt.zsh                 # no microphone/model required
 python3 -m venv /tmp/jarvis-tests
-/tmp/jarvis-tests/bin/pip install -r backend/requirements-test.txt
-/tmp/jarvis-tests/bin/python -B -m unittest discover -s backend/tests -v
+/tmp/jarvis-tests/bin/pip install numpy
+/tmp/jarvis-tests/bin/python -B -m unittest discover -s training -v
 ```
 
 `JARVIS_RUN_SYSTEM_TESTS=1 swift test --filter SystemPipelineE2ETests` runs the

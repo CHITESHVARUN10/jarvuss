@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -28,8 +27,6 @@ class NativeBackendTests(unittest.TestCase):
         cls.data.mkdir()
         cls.backend = cls.root / "backend"
         cls.backend.mkdir()
-        for path in (ROOT / "backend").glob("*.py"):
-            shutil.copy2(path, cls.backend / path.name)
         native = cls.root / "native"
         native.mkdir()
         (native / "libonnxruntime.1.31.0.dylib").symlink_to(RUNTIME_ASSETS / "libonnxruntime.1.31.0.dylib")

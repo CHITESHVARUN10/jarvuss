@@ -1,29 +1,15 @@
-"""Run: python -m unittest discover -s backend/tests -v
-
-Uses real FastAPI/NumPy. No model downloads or live Spotify calls.
-"""
+"""Checks how requests are encoded and which logged requests may become training data."""
 from __future__ import annotations
 
-import importlib.util
 import json
-import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "backend"))
+import intent_engine as intent
+import post_train as training
 
-import intent_router_model as intent
-
-# Loading a script by file path does not add its directory to sys.path.
-# Match `python training/post_train.py` so its sibling imports work in CI too.
-sys.path.insert(0, str(ROOT / "training"))
-spec = importlib.util.spec_from_file_location("post_train_review_tests", ROOT / "training/post_train.py")
-training = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(training)
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class Tokenizer:
@@ -51,15 +37,6 @@ class IntentEncodingTests(unittest.TestCase):
         engine = self.engine()
         self.assertEqual(len(engine.encode("word " * (intent.MAX_SOURCE_LEN - 1))), intent.MAX_SOURCE_LEN)
         with self.assertRaises(intent.InputTooLong): engine.encode("word " * intent.MAX_SOURCE_LEN)
-
-    def test_overflow_endpoint_returns_miss_instead_of_partial_plan(self):
-        engine = Mock()
-        engine.generate.side_effect = intent.InputTooLong()
-        with patch.object(intent, "_load"), patch.object(intent, "_engine", engine):
-            result = intent.parse_intent(intent.ParseIntentRequest(text="long input"))
-        self.assertFalse(result["parse_ok"])
-        self.assertIsNone(result["actions"])
-        self.assertEqual(result["reason"], "input_too_long")
 
 
 class TrainingLabelTests(unittest.TestCase):

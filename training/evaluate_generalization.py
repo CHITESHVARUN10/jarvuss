@@ -17,8 +17,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/'backend'))
-from intent_router_model import _OnnxIntentEngine
+from intent_engine import _OnnxIntentEngine
 from post_train import schema_score, load_schema
 from leakage_report import signature
 
@@ -164,7 +163,7 @@ def main():
         receipt.parent.mkdir(parents=True,exist_ok=True)
         receipt.write_text(json.dumps(dict(started_utc=datetime.now(timezone.utc).isoformat(),model=str(args.model),files=files),indent=2)+'\n')
     report=dict(model=str(args.model.resolve()),created_utc=datetime.now(timezone.utc).isoformat(),files=files,
-                decoder_sha256=sha(ROOT/'backend/intent_router_model.py'),
+                decoder_sha256=sha(ROOT/'training/intent_engine.py'),
                 schema_sha256=sha(ROOT/'training/intent_schema.json'),
                 weights={p.name:sha(p) for p in args.model.glob('*quantized.onnx')},
                 suites=evaluate(args.model,suites))

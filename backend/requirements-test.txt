@@ -1,4 +1,0 @@
-# Lightweight unit tests need no model download.
-fastapi==0.115.0
-numpy>=1.26.4,<3
-httpx>=0.27,<1

@@ -107,7 +107,7 @@ final class ActionPlanner {
                 }.count
                 let expected = max(1, verbCount - searches)
                 if learned.count < expected {
-                    NSLog("[Plan] model truncated: %d actions for %d action verbs — falling through to rules",
+                    logWords("[Plan] model truncated: %d actions for %d action verbs — falling through to rules",
                           learned.count, verbCount)
                     intentLog.append([
                         "event": "model_miss",
@@ -119,12 +119,12 @@ final class ActionPlanner {
                         "total_ms": 0,
                     ])
                 } else {
-                    NSLog("[Plan] Intent model: %@", learned.map(\.description).joined(separator: ", "))
+                    logWords("[Plan] Intent model: %@", learned.map(\.description).joined(separator: ", "))
                     logPlanEvent(branch: "model", text: cleaned, requestID: requestID, actions: learned)
                     return learned
                 }
             } else {
-                NSLog("[Plan] Intent model: %@", learned.map(\.description).joined(separator: ", "))
+                logWords("[Plan] Intent model: %@", learned.map(\.description).joined(separator: ", "))
                 logPlanEvent(branch: "model", text: cleaned, requestID: requestID, actions: learned)
                 return learned
             }

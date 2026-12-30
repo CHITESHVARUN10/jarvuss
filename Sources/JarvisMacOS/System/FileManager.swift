@@ -102,7 +102,7 @@ final class JarvisFileManager {
             "trash":      home.appendingPathComponent(".Trash"),
         ]
         if let hit = exactAliases[normalized], fileManager.fileExists(atPath: hit.path) {
-            NSLog("[Folder] Exact match: %@", hit.path)
+            logWords("[Folder] Exact match: %@", hit.path)
             return hit
         }
 
@@ -120,7 +120,7 @@ final class JarvisFileManager {
         ]
         for entry in prefixAliases {
             if normalized.hasPrefix(entry.prefix) && fileManager.fileExists(atPath: entry.url.path) {
-                NSLog("[Folder] Prefix match '%@' → %@", entry.prefix, entry.url.path)
+                logWords("[Folder] Prefix match '%@' → %@", entry.prefix, entry.url.path)
                 return entry.url
             }
         }
@@ -155,7 +155,7 @@ final class JarvisFileManager {
 
                 let candidateName = item.lastPathComponent.lowercased()
                 let dist = StringDistance.levenshtein(normalized, candidateName)
-                NSLog("[Folder] Fuzzy candidate '%@' dist=%d", item.lastPathComponent, dist)
+                logWords("[Folder] Fuzzy candidate '%@' dist=%d", item.lastPathComponent, dist)
                 if dist < bestDistance {
                     bestDistance = dist
                     bestURL = item
@@ -164,7 +164,7 @@ final class JarvisFileManager {
         }
 
         if let best = bestURL {
-            NSLog("[Folder] Fuzzy match (dist=%d): %@", bestDistance, best.path)
+            logWords("[Folder] Fuzzy match (dist=%d): %@", bestDistance, best.path)
         } else {
             // ── 5. Last resort: current working directory ─────────────
             let direct = URL(fileURLWithPath: fileManager.currentDirectoryPath)

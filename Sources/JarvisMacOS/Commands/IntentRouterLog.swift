@@ -29,7 +29,7 @@ final class IntentRouterLog {
     }
 
     func append(_ event: [String: Any]) {
-        guard enabled else { return }
+        guard enabled, !usesDefaultPath || RuntimeConfiguration.savesRequests else { return }
         // Migration cut-over: Rust owns the append (same path, ts, sorted keys).
         if usesDefaultPath && JarvisFlags.useRustPipeline {
             guard JSONSerialization.isValidJSONObject(event),

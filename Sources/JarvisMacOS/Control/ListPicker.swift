@@ -63,9 +63,11 @@ enum ListPicker {
         guard FrontApp.shared.target == app, await JarvisCursor.shared.glide(to: CGPoint(x: first.frame.midX, y: first.frame.midY), activity: activity) else { return failed("Stopped, because you took over.") }
         defer { JarvisCursor.shared.fade() }
         let names = rows.prefix(3).map { "‘\($0.name.prefix(40))’" }.joined(separator: ", ")
+        let more = rows.count > 3 ? " and \(rows.count - 3) more" : ""
         // A script or app does something as soon as it is opened. Without an address there is no telling.
-        if rows.contains(where: { $0.url.map(FileSearchController.runsCode) ?? true }) {
-            guard await ActionConfirmation.shared.ask("Open \(names)?", detail: "This can run a program.", action: "Open") else { return failed("Didn’t open it.") }
+        let risky = rows.filter { $0.url.map(FileSearchController.runsCode) ?? true }
+        if !risky.isEmpty {
+            guard await ActionConfirmation.shared.ask("Open \(names)\(more)?", detail: warning(risky.map(\.name)), action: "Open") else { return failed("Didn’t open it.") }
             activity = UserActivity()
         }
         guard rows.allSatisfy(isSame), FrontApp.shared.target == app, !activity.happened, !Task.isCancelled else { return failed("The list changed, so I stopped.") }
@@ -85,7 +87,12 @@ enum ListPicker {
         }
         guard opened || !refused else { return failed("\(names) didn’t open.") }
         guard opened else { return .unchecked("Asked to open \(names), but nothing has appeared yet.") }
-        return ControllerResult(message: "Opened \(names)\(rows.count > 3 ? " and \(rows.count - 3) more" : "").", success: true, verification: .verified)
+        return ControllerResult(message: "Opened \(names)\(more).", success: true, verification: .verified)
+    }
+
+    /// Names every file that can start something, so none hides behind "and 4 more".
+    nonisolated static func warning(_ names: [String]) -> String {
+        "\(names.map { "‘\($0.count > 60 ? "\($0.prefix(40))…\($0.suffix(15))" : $0)’" }.joined(separator: ", ")) can run a program."
     }
 
     /// Lists reuse their rows, so one can stand for another file a moment later.

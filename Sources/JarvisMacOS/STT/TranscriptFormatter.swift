@@ -10,9 +10,7 @@ enum TranscriptFormatter {
         let fillerRemovals: Int
         let correctionResolves: Int
         let unboundedCorrections: Int
-        let inputWords: Int
-
-        var outputWords: Int { text.split(separator: " ").count }
+        let outputWords: Int
     }
 
     static func format(_ raw: String) -> Output {
@@ -22,7 +20,7 @@ enum TranscriptFormatter {
             fillerRemovals: Int(value.fillerRemovals),
             correctionResolves: Int(value.correctionResolves),
             unboundedCorrections: Int(value.unboundedCorrections),
-            inputWords: Int(value.inputWords)
+            outputWords: Int(value.outputWords)
         )
     }
 

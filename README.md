@@ -1,17 +1,43 @@
 # Jarvis
 
-A macOS assistant for dictation and voice commands. Open apps and projects,
-find files, control music and system settings, and run routines from your voice
-or keyboard. Speech and intent recognition run on your Mac.
+Jarvis is a voice assistant for **Apple silicon Macs running macOS 26 or newer**.
+Dictate across apps, find files, run routines, or click a button
+by voice. Jarvis uses its own cursor, so your pointer stays where you left it.
 
-## Getting started
+Speech recognition and basic commands run on your Mac. For requests that need
+more context, you can use your own Codex, Claude Code, OpenCode, or
+Antigravity setup. [Assistant mode](#assistant-mode-and-privacy) is optional.
 
-Jarvis is built from source on your own Mac. There’s no notarized download.
-You need **Apple silicon**, **macOS 26 or newer**, a full installation of
-**Xcode 26 or newer**, an internet connection and about **12 GB free**.
-Open Xcode once to finish installing its tools.
+**Build from source** with Xcode 26 or newer. There’s no notarized download.
+[Skip to installation](#install-from-source)
 
-In Terminal, run
+## Things to say
+
+Press **⇧⌘A** (Shift–Command–A) once to start a command and again to finish.
+Use **⇧⌘D** the same way for dictation.
+
+| Say | What happens |
+| --- | --- |
+| “Open Safari” | Opens the browser. |
+| “Open PDFs in Downloads” | Searches Downloads for PDF files. |
+| “Scroll down a little” | Scrolls the page in front of you. |
+| “Show numbers”, then “Click 2” | Labels the controls Jarvis can find, then clicks the one marked 2. |
+| “Take a screenshot” | Copies the screen to the clipboard. |
+| “Save that as morning setup” | Say this after “Open Safari” to make “Morning setup” a [routine](docs/routines.md) that opens Safari. |
+
+For clicks, grant **Accessibility** and say **“Turn on Live control”** first.
+Some apps don’t expose all their controls to macOS. Check the number on the
+button you want before asking Jarvis to click it. Jarvis asks for confirmation
+when it recognizes a sensitive button such as **Send** or **Pay**.
+
+## Install from source
+
+Install the full **Xcode 26+** app and open it once to finish setup. You’ll
+need internet access for downloads, at least **12 GB free** on the drive
+holding the checkout, and permission to install apps in `/Applications`.
+
+Run these commands in Terminal. Setup quits any running copy of Jarvis,
+replaces `/Applications/Jarvis.app`, and opens the new build.
 
 ```zsh
 git clone https://github.com/CHITESHVARUN10/jarvuss.git
@@ -19,178 +45,142 @@ cd jarvuss
 ./scripts/setup.zsh
 ```
 
-Setup checks the Mac, SDK, Rust 1.92+, CMake, Python 3.11+ and disk space.
-It lists missing tools together and asks before installing any with Homebrew.
-For a read-only check, run `./scripts/setup.zsh --check`. Fix any listed
-issues and run setup again. The first build can take several minutes.
-It quits any running copy of Jarvis, replaces `/Applications/Jarvis.app`
-and opens the verified build.
+Setup checks for Rust 1.92+ with Cargo, CMake, and Python 3.11+. If Homebrew
+is available, setup asks before installing missing tools. Otherwise, install
+the tools it lists and run setup again. To check requirements without
+installing anything, run `./scripts/setup.zsh --check`.
 
-**Signing is optional.** Without a certificate, the build uses an ad-hoc
-signature. macOS can then forget Accessibility after every rebuild. Setup
-offers to pause while you create a reusable certificate. In Xcode → Settings →
-Accounts, sign in with your [free Apple Account](https://developer.apple.com/support/compare-memberships/).
-Select your Personal Team → [Manage Certificates](https://developer.apple.com/documentation/xcode/sharing-your-teams-signing-certificates)
-→ **+** → **Apple Development**. Return to Terminal and press Return.
-Setup never creates a certificate for you.
+If setup asks to pause for a signing certificate, **answer no to continue
+with ad-hoc signing**. If you plan to rebuild often, answer yes and follow
+the Terminal instructions to create an Apple Development certificate. Reusing
+it helps macOS remember Accessibility access.
 
 ### Your first voice command
 
-1. Allow **Microphone** in the guide. Speech recognition runs on your Mac.
-2. Optionally allow **Accessibility** to paste dictation and control apps.
-   Without it, you can copy dictation from a card. **Screen Recording** lets
-   the assistant take a picture of the front app when needed.
-3. Download **Moonshine v2 Medium** for English (303 MB) or **Fluid Speech
-   Pro** for 25 languages (801 MB). One model is enough.
-4. Optionally connect [Codex](https://github.com/openai/codex),
-   [Claude Code](https://code.claude.com/docs/en/setup),
-   [OpenCode](https://opencode.ai/docs/) or
-   [Antigravity](https://antigravity.google/docs/getting-started/?tab=cli).
-   Copy the commands into Terminal and sign in through the program itself.
-   Choose **Check again**, then select your provider, model and reasoning
-   level. Assistant mode stays off until you enable it. When on, it sends
-   your requests and visible button names to the selected provider.
-5. Press **⇧⌘A**, say “What time is it?”, then press **⇧⌘A** again.
+1. In the welcome guide, choose whether to **Save what Jarvis hears**.
+2. Select **Allow microphone** and approve the macOS prompt. On **Mac
+   controls**, choose **Continue**. Both permissions are optional for this test.
+3. Download **one** speech model. Choose **Moonshine v2 Medium** for English
+   (303 MB) or **Fluid Speech Pro** for multilingual dictation (25 languages,
+   801 MB). Wait for **Selected**.
+4. On **AI assistant**, choose **Continue** without connecting an account.
+5. On **Try it**, press **⇧⌘A**, say **“What time is it?”**, then press
+   **⇧⌘A** again. Jarvis should show the current time.
 
-You can skip the guide or quit midway. Reopen it in **Settings → Setup**.
-**Extras** there includes Spotify for music controls.
+To try dictation, click in a text field, press **⇧⌘D**, speak a sentence,
+and press **⇧⌘D** again. If Jarvis can’t paste or confirm the insertion,
+it shows a card with text you can copy. Check the field before pasting again.
 
-### Troubleshooting
+Reopen or resume the guide in **Settings → Setup**.
 
-- **Accessibility stopped working after a rebuild.** In System Settings →
+## Permissions
+
+You can change access in **System Settings → Privacy & Security**.
+
+| Permission | What Jarvis uses it for |
+| --- | --- |
+| Microphone | Record dictation and voice commands. |
+| Accessibility | Paste into the focused field, read controls, and operate apps. Required for Assistant mode. |
+| Screen Recording | Take screenshots or share a picture of the front window with your assistant. |
+| Automation | Send commands to individual apps such as Spotify. |
+
+Jarvis may also ask for calendar or reminder access to read or add entries,
+folder access to find or save files, or Bluetooth access to turn it on or off.
+
+## Speech models and hands-free use
+
+Both shortcuts share one local speech model. Download alternatives in
+**Settings → Setup → Speech models** and switch under **Voice & Speech →
+Recognition → Shortcut speech**. The language counts apply to transcription.
+Use English for the built-in commands.
+
+For hands-free commands, turn on **Live listening** and say **“Jarvis, open
+Safari”**. Say **“Jarvis, stop listening”** to turn it off. Live listening
+uses Apple Speech on your Mac. Choose a supported **Live listening language**
+under **Voice & Speech → Recognition**.
+
+## Assistant mode and privacy
+
+**On your Mac.** Jarvis always keeps usage totals. Turn off **Save what Jarvis
+hears** in the guide or under **Settings → General → Local services → History**
+to keep new spoken requests out of history and the command and intent logs
+on disk. Jarvis separately keeps the latest dictation
+under **Voice & Speech → Dictation → Last dictation**. Review diagnostics
+before sharing them, especially if you enabled **Dictation diagnostics**.
+
+**With an assistant.** Install and sign in to your chosen command-line program
+through Terminal. In the guide, choose **Check again** and select the provider.
+You can change it later in **Settings → General → Assistant behavior → Assistant**.
+
+Turn on **Assistant mode** at the top of the window to speak without saying
+“Jarvis”. Speech that sounds like a request can reach the provider even if
+you’re talking to someone else. Say **“Exit assistant mode”** when you’re done.
+
+The provider receives requests and visible button names. When it needs more
+context, Jarvis asks before sharing screen text or a picture of the app in
+front. Approval lasts until you turn off Assistant mode. **See the app in
+front** in Assistant behavior skips that prompt.
+
+## Troubleshooting
+
+- **Setup can’t find the SDK.** In Xcode → Settings → Locations, select
+  Xcode 26 or newer under **Command Line Tools**. Rerun `./scripts/setup.zsh`.
+- **A speech download stopped.** Check free space and your connection, then
+  choose **Resume** or **Try again** in **Settings → Setup → Speech models**.
+- **Pasting or clicking stopped after a rebuild.** In System Settings →
   Privacy & Security → Accessibility, remove the old Jarvis entry, add the
-  current app from Applications and turn it on. Use the same signing
-  certificate for subsequent builds.
-- **A model download failed.** Check your connection and free space, then
-  choose **Resume** or **Try again** in Settings → Setup → Speech models.
-  Jarvis keeps partial files and verifies them before use.
-- **An assistant isn’t signed in.** Run its sign-in command in Terminal
-  and finish the provider’s own sign-in flow. Use a ChatGPT account for
-  Codex or a Claude subscription for Claude Code. Choose **Check again**.
-  Never paste passwords or tokens into Jarvis.
+  current copy from Applications, and turn it on.
 
-## Features
+## How it works
 
-- Dictate at the cursor with local speech models. A confirmed paste closes the
-  dictation pill. If Jarvis cannot insert or confirm the text, a copy card keeps
-  the result available.
-- Enable optional AI formatting for local English punctuation and casing.
-  Say “first… second… third…” for a numbered list.
-- Control apps, browser tabs, files, projects, Spotify, volume, and displays.
-- Find and open files through Finder, scroll, and control browser videos by voice,
-  without a model.
-- Let Jarvis click with its own cursor. Your pointer stays where it is. Say “show
-  numbers” to number every button, then “click 2”.
-- Open the link inside a message: “open that link in Brave”.
-- Drag windows and items: “drag this window to the left”.
-- Pick files to upload: “select the logo file”, then “click Open”.
-- Take screenshots straight to the clipboard, or say “save a screenshot” for a file.
-- See everything that is open: “show me all the running apps” opens Mission Control.
-- Ask to be told: “tell me when the download is done”.
-- Combine commands into routines triggered by a phrase, or say “save that as
-  morning setup” after doing something once.
-- Keep notes for an app, such as “in Mail, always sign with Best”. The assistant
-  gets them only when that app is in front or you name it.
-- Undo the last request with “undo that”.
-- Get honest results. Jarvis shows a check mark only for an effect it confirmed,
-  and says when it could not check. Sending, paying and deleting ask first.
-- Turn on live listening and say “Jarvis, …”. Follow-up commands need no wake word.
-- Choose a dark theme, accent color, orb style, glass finish, and readable text size.
-- Review command activity and correct misunderstood requests locally. History stays
-  in one SQLite file on your Mac, with no database to install.
-
-## Things to say
-
-In live listening, start with “Jarvis”. In assistant mode, just talk.
-
-| Say | What happens |
-| --- | --- |
-| “Open Safari and scroll down” | Opening starts before you finish the sentence |
-| “Show numbers”, then “click 7” | Clicks the button with that number |
-| “Open that link in Chrome” | Opens the link from the message in front |
-| “Go to Downloads” | Opens the folder |
-| “Drag this window to the top right” | Holds the title bar and moves the window |
-| “Open the only file under Movies” | Opens the file Finder shows under that heading |
-| “Move the cursor to the top right”, “a little down”, “click” | Moves Jarvis’s own cursor and clicks there |
-| “Select the first three images” | Selects them in a file picker or Finder |
-| “Scroll down on the right side” | Scrolls that part of the window, not the sidebar |
-| “Take a screenshot” | Copies it, ready to paste |
-| “Show me all the running apps” | Opens Mission Control |
-| “Tell me when this build is done” | Watches the window and tells you |
-| “Save the last 3 steps as focus” | Makes a routine you start with “focus” |
-| “Remember for Mail: keep replies short” | Saves a note for that app |
-
-## Shortcuts
-
-| Shortcut | Action |
-| --- | --- |
-| **⌘⇧D** | Start or finish dictation |
-| **⌘⇧A** | Start or finish a voice command |
-| **⌘⇧R** | Restore display visibility |
-
-Live listening starts only when you enable it. You can also type commands in Assistant.
-
-## Speech models
-
-Install alternatives under **Settings → Setup → Speech models**.
-Under **Voice & Speech → Recognition**, choose a **Shortcut speech model** for both
-**⌘⇧A** and **⌘⇧D**. Set **Unload when idle** on the same screen to release
-the loaded model after 15 minutes by default. Enter 0 to disable timed
-unloading.
-
-| Model | Shortcuts | Live listening |
-| --- | --- | --- |
-| Fluid Speech Pro | Yes, default | |
-| Moonshine v2 Medium | Yes | |
-| Apple Speech | | Yes |
-
-Live listening always uses Apple Speech, which macOS runs outside Jarvis.
-Moonshine uses English. Fluid Speech Pro by FluidVoice uses a multilingual
-ONNX model. Both run locally on Apple silicon and can decode during breath
-pauses, with new audio capped at 20 seconds and one second of overlap.
-
-## Build
-
-Development requires Xcode with a matching macOS SDK, Rust, CMake, and
-Python 3.11+ for model preparation and verification. Python is not required
-to run the packaged app.
-
-```zsh
-./scripts/package_jarvis_app.zsh --install
+```mermaid
+flowchart TD
+    App["Swift app"] --> Speech["Rust speech core"]
+    Speech --> Models["Local speech models via C++"]
+    App --> Commands["Rust command core"]
+    Commands --> Intent["Local intent model"]
+    App -.-> Assistant["Optional assistant provider"]
 ```
 
-This builds, signs, installs, and opens `/Applications/Jarvis.app`.
-Pass `--speech-models=all` to bundle both speech models, or pass a
-comma-separated list such as `--speech-models=moonshine,fluid`.
-Together the optional weights add about 1.1 GB.
+Swift handles the interface, permissions, and macOS actions. For shortcut
+recordings, the [Rust speech core](stt-core/src/alternative.rs) captures audio
+and uses a small [C++ helper](scripts/speech-runtime/recognize.cpp) to transcribe it.
 
-For a UI refresh using existing native speech components:
+The [command planner](Sources/JarvisMacOS/Commands/ActionPlanner.swift) tries
+[Rust rules](rust-core/src/planner.rs) first. If none match, it uses the
+local intent model or, in Assistant mode, the selected
+provider. Jarvis downloads the intent model automatically if it’s missing.
+Direct commands and dictation still work without it.
+
+## Build and test
+
+To build a signed app in `.build/Jarvis.app` without installing or opening it,
+run the packaging script from the repository root. It builds both Rust
+frameworks required by the Swift package.
 
 ```zsh
-./scripts/package_jarvis_app.zsh --refresh-app --install
+./scripts/package_jarvis_app.zsh --no-open
 ```
 
-## Documentation
-
-- [User guide and setup details](docs/user-guide.md)
-- [Supported capabilities](dataset/CAPABILITIES.md)
-- [Projects and workspace commands](docs/workspace-commands.md)
-- [Routines](docs/routines.md)
-- [Architecture](docs/architecture.md)
-- [Benchmarks](docs/benchmarks-20261230.md)
-- [Speech diagnostics](docs/speech-diagnostics.md)
-
-## Development checks
+After packaging or running setup, run the Swift and Rust tests from the same
+directory.
 
 ```zsh
 source scripts/macos_toolchain.zsh
 swift test --build-system native
+cargo test --locked --manifest-path rust-core/Cargo.toml
+zsh scripts/test_stt.zsh
 ```
 
-The app also provides **Settings → About → Command testing** for repeatable
-intent, planning, execution, and dictation checks. The tracked runner lives at
-`scripts/command-test-runner.html`. The root `htmls/` folder is for local
-prototypes. Execution mode performs real
-actions. Planning and intent modes are read-only. Open **Speech model
-comparison** in the runner to read the same passages into each model, inspect
-raw transcripts, and export word errors and shortcut transcription timings.
+Python 3.11+ is used for builds, training tools, and tests. The app never
+runs Python.
+
+For command changes, go to **Settings → About → Command testing → Open full
+runner**. Use **Plan only** to inspect a command. **Execute** performs real
+actions on your Mac.
+
+- [User guide and full test list](docs/user-guide.md#development-checks)
+- [Architecture and command routing](docs/architecture.md)
+- [Windows, tabs, and projects](docs/workspace-commands.md)
+- [Speech diagnostics](docs/speech-diagnostics.md)
+- [Benchmarks](docs/benchmarks-20261230.md)

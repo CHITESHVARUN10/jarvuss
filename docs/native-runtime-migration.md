@@ -136,13 +136,13 @@ none of those development tools installed to use its bundled features.
 source scripts/macos_toolchain.zsh
 cargo test --locked --manifest-path rust-core/Cargo.toml
 swift test
-PYTHONPATH=training:backend .build/native-tools/venv/bin/python -m unittest discover -s backend/tests
+.build/native-tools/venv/bin/python -m unittest discover -s training
 python3 scripts/test_native_backend.py
 .build/native-tools/venv/bin/python scripts/benchmark_native_runtime.py --output .build/native-migration/runtime-benchmark.json
 ```
 
-The development reference retains legacy Web API player-write endpoints; the
-app-facing Rust implementation uses metadata lookup and native playback only.
+The Python reference used for this migration was removed on 30 December 2026. Its
+model decoder remains in `training/intent_engine.py` for evaluating new models.
 Python rollback modes require an explicitly provisioned development reference;
 the shipped native bundle contains no Python worker. The previous installed app
 remains available for user comparison. Offline training/export scripts and their

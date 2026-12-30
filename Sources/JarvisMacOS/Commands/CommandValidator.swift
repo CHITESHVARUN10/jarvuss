@@ -57,7 +57,7 @@ enum CommandValidator {
         if JarvisFlags.useRustPipeline {
             let cleaned = coreValidateCommandString(raw: raw)
             if cleaned == nil {
-                NSLog("[Validator] Rejected (rust): '%@'", raw)
+                logWords("[Validator] Rejected (rust): '%@'", raw)
             }
             return cleaned
         }
@@ -68,7 +68,7 @@ enum CommandValidator {
 
         // 1. Empty check
         guard !cleaned.isEmpty else {
-            NSLog("[Validator] Rejected: empty command")
+            logWords("[Validator] Rejected: empty command")
             return nil
         }
 
@@ -78,13 +78,13 @@ enum CommandValidator {
 
         // 3. Re-check emptiness after stripping
         guard !cleaned.isEmpty else {
-            NSLog("[Validator] Rejected: only filler words")
+            logWords("[Validator] Rejected: only filler words")
             return nil
         }
 
         // 4. Minimum length check
         guard cleaned.count >= minimumLength else {
-            NSLog("[Validator] Rejected: too short ('%@')", cleaned)
+            logWords("[Validator] Rejected: too short ('%@')", cleaned)
             return nil
         }
 
@@ -96,9 +96,9 @@ enum CommandValidator {
                                        options: [.regularExpression, .caseInsensitive])
                 .replacingOccurrences(of: "\\s{2,}", with: " ", options: .regularExpression)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            NSLog("[Validator] Stripped residual wake word → '%@'", cleaned)
+            logWords("[Validator] Stripped residual wake word → '%@'", cleaned)
             guard !cleaned.isEmpty else {
-                NSLog("[Validator] Rejected: only wake word remaining")
+                logWords("[Validator] Rejected: only wake word remaining")
                 return nil
             }
         }
@@ -108,14 +108,14 @@ enum CommandValidator {
         let incompleteEndings = ["and", "then", "or", "but", "with", "to", "the", "a", "an"]
         let lastWord = lower.components(separatedBy: .whitespaces).last ?? ""
         if incompleteEndings.contains(lastWord) {
-            NSLog("[Validator] Rejected: ends with conjunction '%@' — '%@'", lastWord, cleaned)
+            logWords("[Validator] Rejected: ends with conjunction '%@' — '%@'", lastWord, cleaned)
             return nil
         }
 
         // 7. Reject pure punctuation / numbers
         let alphaCount = cleaned.filter { $0.isLetter }.count
         guard alphaCount >= 2 else {
-            NSLog("[Validator] Rejected: no meaningful words ('%@')", cleaned)
+            logWords("[Validator] Rejected: no meaningful words ('%@')", cleaned)
             return nil
         }
 
@@ -134,7 +134,7 @@ enum CommandValidator {
 
         let wordCap = isCompound ? 40 : 15
         if wordCount > wordCap {
-            NSLog("[Validator] Rejected: too long (%d words, %d verbs): '%@'",
+            logWords("[Validator] Rejected: too long (%d words, %d verbs): '%@'",
                   wordCount, verbCount, cleaned)
             return nil
         }
@@ -146,7 +146,7 @@ enum CommandValidator {
                               "increase ", "decrease ", "mute", "unmute", "pause"]
         let isSystemCommand = systemPrefixes.contains { lower.hasPrefix($0) }
         if isSystemCommand && !isCompound && wordCount > 10 {
-            NSLog("[Validator] Rejected: system command too long (%d words): '%@'", wordCount, cleaned)
+            logWords("[Validator] Rejected: system command too long (%d words): '%@'", wordCount, cleaned)
             return nil
         }
 

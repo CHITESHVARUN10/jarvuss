@@ -982,11 +982,10 @@ fn dedupe_merge(prev_tail: Option<&str>, next: &str) -> String {
         } else {
             // take == 1
             let w = tail_norm[tail_norm.len() - 1].as_str();
-            if w.is_empty() || w.len() < 6 || is_stopword(w) {
+            if w.len() < 3 || is_stopword(w) {
                 continue;
             }
-            // Single-word dedupe only at head start (offset 0 or 1 for filler)
-            // — handled via the start loop below (still offset-tolerant by 1).
+            // Only at the start of the new text; a long word may follow one filler.
         }
 
         let suffix_norm = &tail_norm[tail_norm.len() - take..];
@@ -995,9 +994,8 @@ fn dedupe_merge(prev_tail: Option<&str>, next: &str) -> String {
             if start + take > next_words.len() {
                 break;
             }
-            // For single-word, only allow offset 0 or 1
-            if take == 1 && start > 1 {
-                continue;
+            if take == 1 && start > usize::from(suffix_norm[0].len() >= 6) {
+                break;
             }
             // Never discard a new verb or negation before a repeated word.
             if start > 3 || start > 0 && !matches!(next_norm[start - 1].as_str(),
@@ -1094,6 +1092,13 @@ mod tests {
     fn overlap_does_not_treat_a_new_verb_or_negation_as_filler() {
         assert_eq!(dedupe_merge(Some("open Spotify"), "close Spotify"), "close Spotify");
         assert_eq!(dedupe_merge(Some("send the message"), "do not send the message"), "do not send the message");
+    }
+
+    #[test]
+    fn a_short_word_at_the_cut_is_written_once() {
+        assert_eq!(dedupe_merge(Some("We need milk."), "Milk and bread."), "and bread.");
+        assert_eq!(dedupe_merge(Some("We need milk."), "So milk and bread."), "So milk and bread.");
+        assert_eq!(dedupe_merge(Some("the one on the"), "The left side"), "The left side");
     }
 
     #[test]

@@ -47,8 +47,11 @@ pub fn plan(raw: &str) -> Vec<PlannedAction> {
 /// The post-model flow, shared by [`plan`] and the Swift API: fast path, then
 /// strict priority rules. Returns the branch that decided, and its actions.
 pub fn plan_after_safety(cleaned: &str, lower: &str) -> (&'static str, Vec<PlannedAction>) {
-    if let Some(actions) = fast_path_route(cleaned) {
-        return (if actions.is_empty() { "drop" } else { "fastpath" }, actions);
+    match fast_path_route(cleaned) {
+        Some(actions) if !actions.is_empty() => return ("fastpath", actions),
+        // Too short to guess at with the rules below.
+        Some(_) => return if cleaned.trim().is_empty() { ("drop", vec![]) } else { ("ai", vec![PlannedAction::AiQuery { query: cleaned.to_string() }]) },
+        None => {}
     }
     if let Some(actions) = rule_based_plan(cleaned, lower) {
         return ("rule", actions);
@@ -154,8 +157,8 @@ pub fn fast_path_route(cleaned: &str) -> Option<Vec<PlannedAction>> {
         }]);
     }
 
-    // Short single-intent utterances (≤3 words) that match no rule and carry
-    // no system keyword are noise, not questions — drop locally.
+    // Up to three words that match no rule and name no control are not a known
+    // command. An empty plan says so.
     let words: Vec<&str> = lower.split(' ').collect();
     if words.len() <= 3 && !contains_system_keyword(&words) {
         return Some(vec![]);
@@ -1754,15 +1757,10 @@ mod tests {
 
     #[test]
     fn escalates_unmatched_system_input() {
-        // Noun-only conjunction without verbs: ≤3 words and no system keyword
-        // → dropped by the fast path (Swift parity).
-        assert!(plan("chrome and whatsapp").is_empty());
-        // A system keyword that matches no rule is NO LONGER dropped. It
-        // escalates to the AI so the chain never terminates in silence.
-        let p = plan("fluffy volume clouds and dreams");
-        assert!(
-            matches!(p.first(), Some(PlannedAction::AiQuery { .. })),
-            "expected an AI escalation, got {p:?}"
-        );
+        // Short or long, a request that matches no rule always gets an answer.
+        for raw in ["chrome and whatsapp", "banana", "fluffy volume clouds and dreams"] {
+            let p = plan(raw);
+            assert!(matches!(p.first(), Some(PlannedAction::AiQuery { .. })), "{raw}: {p:?}");
+        }
     }
 }

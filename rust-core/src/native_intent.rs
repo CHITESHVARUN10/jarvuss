@@ -332,13 +332,33 @@ impl ModelSelection {
     }
 }
 
-#[derive(Default)]
-struct State {
+struct State<E = Engine> {
     selection: Option<ModelSelection>,
-    engine: Option<Engine>,
+    engine: Option<E>,
     active: Value,
     update_error: Option<String>,
     last_activity: Option<Instant>,
+}
+
+impl<E> Default for State<E> {
+    fn default() -> Self {
+        Self { selection: None, engine: None, active: Value::Null, update_error: None, last_activity: None }
+    }
+}
+
+/// Opens a model. A downloaded one must also answer a simple command.
+fn open_engine(folder: &Path, library: &Path, downloaded: bool) -> Result<Engine> {
+    let mut e = Engine::load(folder, library)?;
+    if downloaded {
+        let warm = e.generate("pause")?;
+        let v: Value = serde_json::from_str(&warm.raw).map_err(err)?;
+        if !v.as_array().is_some_and(|a| {
+            !a.is_empty() && a.iter().all(|i| i.is_object() && i["name"].is_string())
+        }) {
+            return Err("model warm-up failed".into());
+        }
+    }
+    Ok(e)
 }
 
 const CACHE_LIMIT: usize = 64;
@@ -380,8 +400,8 @@ fn cache_enabled() -> bool {
         .unwrap_or(true)
 }
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
-impl State {
-    fn load(&mut self, selection: &ModelSelection) -> Result<()> {
+impl<E> State<E> {
+    fn load(&mut self, selection: &ModelSelection, open: impl Fn(&Path, &Path, bool) -> Result<E>) -> Result<()> {
         if self.selection.as_ref() == Some(selection) {
             return if self.engine.is_some() { Ok(()) } else { Err("intent model unavailable".into()) };
         }
@@ -414,25 +434,8 @@ impl State {
             if selected.is_none() && self.engine.is_some() {
                 return Ok(());
             }
-            let result: Result<Engine> = (|| {
-                let folder = if let Some(r) = &selected {
-                    intent_store::verify(root, r)?
-                } else {
-                    configured.clone()
-                };
-                let mut e = Engine::load(&folder, library)?;
-                if selected.is_some() {
-                    let warm = e.generate("pause")?;
-                    let v: Value = serde_json::from_str(&warm.raw).map_err(err)?;
-                    if !v.as_array().is_some_and(|a| {
-                        !a.is_empty() && a.iter().all(|i| i.is_object() && i["name"].is_string())
-                    }) {
-                        return Err("model warm-up failed".into());
-                    }
-                }
-                Ok(e)
-            })();
-            match result {
+            let folder = selected.as_ref().map_or_else(|| Ok(configured.clone()), |r| intent_store::verify(root, r));
+            match folder.and_then(|folder| open(&folder, library, selected.is_some())) {
                 Ok(e) => {
                     self.engine = Some(e);
                     self.active = json!({"source":source,"version":selected.as_ref().map(|r|&r.version),"commit":selected.as_ref().map(|r|&r.commit)});
@@ -481,7 +484,7 @@ pub fn parse_cancellable(text: &str, bundled: &Path, data: &Path, library: &Path
     };
     let start = Instant::now();
     state.last_activity = Some(start);
-    state.load(&selection)?;
+    state.load(&selection, open_engine)?;
     // A concurrent inference may have filled the entry between the first
     // lookup and acquiring the engine.
     if use_cache {
@@ -585,6 +588,54 @@ mod tests {
         let other = ModelSelection { configured: PathBuf::from("other"), ..model };
         assert_eq!(cache.get(&other, "t99"), None);
         assert_eq!(cache.get(&other, "missing"), None);
+    }
+
+    /// Stands in for a model: remembers its folder and fails without one.
+    fn open(folder: &Path, _: &Path, _: bool) -> Result<PathBuf> {
+        if folder.is_dir() { Ok(folder.to_owned()) } else { Err("intent model is not installed".into()) }
+    }
+
+    #[test]
+    fn updates_are_picked_up_and_bad_ones_keep_the_working_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("models/intent");
+        let bundled = dir.path().join("bundled");
+        let select = || ModelSelection {
+            root: root.clone(), configured: bundled.clone(), library: PathBuf::new(),
+            configured_override: false, desired: intent_store::receipt(&root, "current.json"),
+        };
+        let mut state = State::default();
+        assert!(state.load(&select(), open).is_err());
+
+        let (first, first_folder) = intent_store::tests::install(&root, 'a', "1.0.0");
+        state.load(&select(), open).unwrap();
+        assert_eq!(state.engine.as_ref(), Some(&first_folder));
+        assert_eq!(intent_store::receipt(&root, "last-good.json"), Some(first));
+        state.load(&select(), |_, _, _| panic!("an unchanged model is not opened again")).unwrap();
+
+        let (_, second_folder) = intent_store::tests::install(&root, 'b', "1.1.0");
+        state.load(&select(), open).unwrap();
+        assert_eq!(state.engine.as_ref(), Some(&second_folder));
+        assert_eq!(state.active["version"], "1.1.0");
+
+        let (_, damaged) = intent_store::tests::install(&root, 'c', "1.2.0");
+        std::fs::write(damaged.join("config.json"), "damaged").unwrap();
+        state.load(&select(), open).unwrap();
+        assert_eq!(state.engine.as_ref(), Some(&second_folder));
+        assert_eq!(state.active["version"], "1.1.0");
+        assert!(state.update_error.is_some());
+
+        // After a restart the last model that worked is used.
+        let mut restarted = State::default();
+        restarted.load(&select(), open).unwrap();
+        assert_eq!(restarted.engine.as_ref(), Some(&second_folder));
+        assert_eq!(restarted.active["source"], "previous downloaded");
+
+        std::fs::create_dir(&bundled).unwrap();
+        let mut chosen = State::default();
+        chosen.load(&ModelSelection { configured_override: true, desired: None, ..select() }, open).unwrap();
+        assert_eq!(chosen.engine.as_ref(), Some(&bundled));
+        assert_eq!(chosen.active["source"], "configured");
     }
 
     #[test]

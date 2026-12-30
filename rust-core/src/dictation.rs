@@ -49,7 +49,6 @@ pub struct FormattedTranscript {
     pub filler_removals: i32,
     pub correction_resolves: i32,
     pub unbounded_corrections: i32,
-    pub input_words: i32,
     pub output_words: i32,
 }
 
@@ -153,7 +152,9 @@ fn apply_one_self_correction(text: &str) -> Option<CorrectionPass> {
         // "Meet Thursday no wait Friday" replaces only the day.
         let after = index + marker_length;
         let kind = index.checked_sub(1).and_then(|before| calendar_kind(&tokens[before]));
-        if kind.is_some() && tokens.get(after).and_then(|token| calendar_kind(token)) == kind {
+        // "Can we meet Friday? No, wait. Monday is a holiday." says two things.
+        let one_sentence = !tokens[index.saturating_sub(1)..after].iter().any(|token| ends_sentence_break(token));
+        if one_sentence && kind.is_some() && tokens.get(after).and_then(|token| calendar_kind(token)) == kind {
             return Some(CorrectionPass::Resolved([&tokens[..index - 1], &tokens[after..]].concat().join(" ")));
         }
         let mut comma_index = None;
@@ -504,7 +505,6 @@ fn ensure_terminal_punctuation(text: &str) -> String {
 
 #[uniffi::export]
 pub fn format_transcript(raw: String) -> FormattedTranscript {
-    let input_words = word_count(&raw);
     let mut text = normalize_whitespace(&raw);
     text = collapse_repeated_phrases(text, 10, 3);
     let (next, duplicates) = collapse_duplicate_runs(&text);
@@ -522,7 +522,6 @@ pub fn format_transcript(raw: String) -> FormattedTranscript {
         filler_removals: fillers + duplicates,
         correction_resolves: resolved,
         unbounded_corrections: pending,
-        input_words,
         output_words,
     }
 }
@@ -535,13 +534,15 @@ pub fn format_spoken_list(text: String) -> Option<String> {
     const ORDER: [&str; 10] = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
     const COUNT: [&str; 10] = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
     if has(r"(?i)\bparagraph", &text) { return None; }
-    // "The first time" and "one second" are not markers.
+    // "The first time", "one second" and "zero point one" are not markers.
     let not_after = r"(?i)\b(?:the|an?|my|your|our|his|her|their|its|this|that|some|any|every|each|one|at|for|from|in|on|to|of|very|bullet)\s+$";
+    let after_number = r"(?i)\b(?:\d+|zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)\s+$";
     let markers = |pattern: &str, minimum: usize, number: &dyn Fn(&str, usize) -> Option<usize>| -> Option<Vec<(usize, usize)>> {
         let mut found = Vec::new();
         for captures in rx(pattern).captures_iter(&text).flatten() {
             let whole = captures.get(0)?;
-            if has(not_after, &text[..whole.start()]) { continue; }
+            let before = &text[..whole.start()];
+            if has(not_after, before) || whole.as_str().to_lowercase().starts_with("point") && has(after_number, before) { continue; }
             if number(&captures.get(1)?.as_str().to_lowercase(), found.len())? != found.len() { return None; }
             found.push((whole.start(), whole.end()));
         }
@@ -550,14 +551,16 @@ pub fn format_spoken_list(text: String) -> Option<String> {
     let last_word = |word: &str, at: usize| matches!(word, "finally" | "lastly").then_some(at);
     let numbered = markers(r"(?i)\bpoint (one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b(?! of\b)(?:\s+is\b)?[,:.]?", 2,
         &|word, _| COUNT.iter().position(|n| *n == word).or_else(|| word.parse::<usize>().ok()?.checked_sub(1)))
-        .or_else(|| markers(r"(?i)\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|finally|lastly)(?:ly)?\b(?! (?:of|time|half|class|person|name|floor|place)\b)(?:\s+(?:point|item))?(?:\s+is\b)?[,:.]?", 3,
+        .or_else(|| markers(r"(?i)\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|finally|lastly)(?:ly)?\b(?! (?:of|time|half|class|person|name|floor|place)\b)(?:\s+(?:point|item)\b)?(?:\s+is\b)?[,:.]?", 3,
             &|word, at| ORDER.iter().position(|n| *n == word).or_else(|| last_word(word, at))));
     let bullets = numbered.is_none();
     let found = numbered.or_else(|| markers(r"(?i)\b(bullet)(?: point)?\b[,:.]?", 2, &|_, at| Some(at)))?;
 
     let joined = |part: &str| {
-        let part = part.trim_matches(|c: char| is_space(c) || ",;:-–—".contains(c));
-        replace(r"(?i)[,;]?\s+(?:and|then|and then)$", part, "").trim_end_matches(|c: char| is_space(c) || ",;".contains(c)).to_string()
+        let part = part.trim_matches(|c: char| is_space(c) || ",;:".contains(c));
+        // A dash on its own is punctuation, but "-5" is a number.
+        let part = replace(r"^(?:[-–—,;:]+(?:\s+|$))+|(?:\s*[-–—,;:]+)+$", part, "");
+        replace(r"(?i)[,;]?\s+(?:and|then|and then)$", &part, "").trim_end_matches(|c: char| is_space(c) || ",;".contains(c)).to_string()
     };
     let sentence = |part: &str| rx(r"[.!?]\s").find(part).ok().flatten().map(|m| m.start() + 1);
     let mut items: Vec<String> = found.iter().enumerate()
@@ -685,6 +688,10 @@ mod tests {
             formatted("also meet thursday no wait friday to review it"),
             "Also meet Friday to review it."
         );
+        assert_eq!(
+            formatted("Can we meet Friday? No, wait. Monday is a holiday."),
+            "Can we meet Friday? No, wait. Monday is a holiday."
+        );
         assert_eq!(formatted("um open chrome please"), "Open Chrome please.");
         assert_eq!(formatted("the the dog"), "The dog.");
     }
@@ -707,6 +714,15 @@ mod tests {
     }
 
     #[test]
+    fn list_items_keep_their_own_words() {
+        assert_eq!(format_spoken_list("first -5 second -12 third -3".into()).as_deref(), Some("1. -5\n2. -12\n3. -3"));
+        assert_eq!(format_spoken_list("First - milk, second - eggs, third - bread -".into()).as_deref(), Some("1. Milk\n2. Eggs\n3. Bread"));
+        assert_eq!(listed("first itemized bills second pointillism third point the way").as_deref(),
+                   Some("1. Itemized bills\n2. Pointillism\n3. The way"));
+        assert_eq!(listed("We need two things. Point one, milk. Point two, eggs.").as_deref(), Some("We need two things.\n1. Milk\n2. Eggs"));
+    }
+
+    #[test]
     fn ordinary_speech_is_never_a_list() {
         for text in [
             "i need milk eggs and bread", "first snow of the year today", "first milk second eggs",
@@ -714,6 +730,7 @@ mod tests {
             "wait a second i was first and he was third", "third we ship second we test first we build",
             "first paragraph one second paragraph two third paragraph three",
             "give this to me as bullet points milk eggs", "at that point one of us left and at this point two came back",
+            "zero point one is low and zero point two is high", "version 2 point one then 2 point two", "twenty five point one and twenty five point two",
             "first of all thank you second of all sorry third of all bye", "first second third",
         ] {
             assert_eq!(listed(text), None, "{text}");

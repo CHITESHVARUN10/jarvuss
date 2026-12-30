@@ -1,38 +1,15 @@
-"""Learned intent parser — fine-tuned t5-small (int8 ONNX) exposed as /parse_intent.
+"""Runs the exported command model (int8 ONNX) for evaluating new versions.
 
-The Swift app calls this before the regex FastPathRouter. On any failure the
-app logs the request and falls back to the existing rule router, so this endpoint must never throw for "unparseable" input — it
-returns parse_ok=false and the client decides.
-
-Inference is plain onnxruntime + sentencepiece (no optimum / transformers /
-torch): the backend venv runs Python 3.14 where the transformers/optimum
-stack breaks on a torchvision ABI mismatch, and this path is faster to
-import and has no effect on voice-auth boot time. The exported files
-(encoder_model_quantized.onnx + decoder_model_merged_quantized.onnx) are
-self-contained.
-
-Heavy imports are intentionally lazy: the model loads on first request so
-voice-auth boot time is unaffected, and a missing model directory degrades
-to 503 instead of crashing the service.
+The app does this in rust-core/src/native_intent.rs. The two must stay the same,
+so that a score measured here holds in the app.
 """
 from __future__ import annotations
 
 import json
 import math
 import os
-import threading
-import time
 from pathlib import Path
 from typing import Any
-
-from runtime_config import data_directory
-import intent_model_store as model_store
-
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
-
-BASE_DIR = Path(__file__).resolve().parent
-MODEL_DIR = Path(os.environ.get("JARVIS_INTENT_MODEL_DIR", str(BASE_DIR / "models" / "intent-t5-small")))
 
 INPUT_PREFIX = "parse: "
 MAX_SOURCE_LEN = 128
@@ -42,20 +19,6 @@ DECODER_FILE = "decoder_model_merged_quantized.onnx"
 EOS_ID = 1
 PAD_ID = 0
 UNK_ID = 2
-
-router = APIRouter()
-
-_lock = threading.Lock()
-_inference_lock = threading.Lock()
-_engine = None
-_load_error: str | None = None
-_selection_key: str | None = None
-_active_release: dict[str, Any] = {"source": "not loaded"}
-_update_error: str | None = None
-
-
-class ParseIntentRequest(BaseModel):
-    text: str = Field(max_length=4096)
 
 
 class InputTooLong(ValueError):
@@ -192,98 +155,3 @@ class _OnnxIntentEngine:
             return "", 0.0
         confidence = math.exp(sum(logprobs) / len(logprobs)) if logprobs else 0.0
         return self.decode(generated), confidence
-
-
-def _load() -> None:
-    global _engine, _load_error, _selection_key, _active_release, _update_error
-    root = data_directory() / "models" / "intent"
-    override = os.environ.get("JARVIS_INTENT_MODEL_DIR")
-    desired = None if override else model_store.receipt(root)
-    # An install after an earlier missing-model error must be noticed without
-    # restarting the helper. No hashing or heavy imports on unchanged requests.
-    key = json.dumps(desired, sort_keys=True) if desired else "local:" + str(MODEL_DIR)
-    with _lock:
-        if _selection_key == key: return
-        _selection_key = key
-        _update_error = None
-        choices = []
-        if desired: choices.append((desired, "downloaded"))
-        if not override:
-            previous = model_store.receipt(root, "last-good.json")
-            if previous and previous != desired: choices.append((previous, "previous downloaded"))
-        choices.append((None, "configured" if override else "bundled"))
-        for selected, source in choices:
-            try:
-                # Keep an already loaded working engine if a requested update
-                # fails. Never fall back to unrelated model files mid-session.
-                if selected is None and _engine is not None: return
-                folder = model_store.verify(root, selected) if selected else MODEL_DIR
-                if not folder.is_dir(): raise ValueError("intent model is not installed")
-                with _inference_lock:
-                    candidate = _OnnxIntentEngine(folder)
-                    if selected:
-                        raw, _ = candidate.generate("pause")
-                        parsed = json.loads(raw)
-                        if not isinstance(parsed, list) or not parsed or not all(isinstance(item, dict) and isinstance(item.get("name"), str) for item in parsed):
-                            raise ValueError("downloaded model failed its warm-up check")
-                    _engine = candidate
-                    _load_error = None
-                    _active_release = {"source": source, "version": selected.get("version") if selected else None,
-                                       "commit": selected.get("commit") if selected else None}
-                if selected:
-                    try: model_store.remember_good(root, selected)
-                    except OSError: pass # A cache-write failure must not discard a loaded model.
-                return
-            except Exception as exc:
-                _load_error = "Intent model validation failed (" + type(exc).__name__ + ")."
-                if selected: _update_error = "The downloaded model failed validation; the previous model remains in use when available."
-                if _engine is not None: return
-
-
-@router.get("/intent_model/status")
-def intent_model_status() -> dict[str, Any]:
-    # Status queries never load a model or initialize ONNX Runtime.
-    return {"loaded": _engine is not None, **_active_release, "update_error": _update_error}
-
-
-@router.post("/parse_intent")
-def parse_intent(req: ParseIntentRequest) -> dict[str, Any]:
-    _load()
-    engine = _engine
-    if engine is None:
-        raise HTTPException(status_code=503, detail=f"intent model unavailable: {_load_error}")
-
-    text = (req.text or "").strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="text is required")
-
-    start = time.perf_counter()
-    if not _inference_lock.acquire(blocking=False):
-        raise HTTPException(status_code=503, detail="Intent model busy")
-    try:
-        raw, confidence = engine.generate(text)
-    except InputTooLong:
-        # The caller can split or route the FULL request through its fallback.
-        return {"actions": None, "parse_ok": False, "confidence": 0,
-                "raw": "", "latency_ms": 0, "reason": "input_too_long"}
-    finally:
-        _inference_lock.release()
-    latency_ms = int((time.perf_counter() - start) * 1000)
-
-    actions = None
-    parse_ok = False
-    try:
-        parsed = json.loads(raw)
-        if isinstance(parsed, list) and parsed and all(isinstance(x, dict) for x in parsed):
-            actions = parsed
-            parse_ok = True
-    except Exception:
-        parse_ok = False
-
-    return {
-        "actions": actions,
-        "parse_ok": parse_ok,
-        "confidence": round(confidence, 4),
-        "raw": raw,
-        "latency_ms": latency_ms,
-    }

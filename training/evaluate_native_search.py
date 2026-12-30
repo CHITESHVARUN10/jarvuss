@@ -14,8 +14,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
-from intent_router_model import _OnnxIntentEngine
+from intent_engine import _OnnxIntentEngine
 
 
 def evaluate(model: Path, include_shuffle: bool = False, include_volume: bool = False, include_workspace: bool = False) -> dict:
