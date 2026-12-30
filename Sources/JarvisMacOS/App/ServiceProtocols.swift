@@ -6,7 +6,7 @@ import Foundation
 // Protocols for AppState's collaborators so units are constructible with
 // fakes (no mic / network / database in tests). Conformances sit next to
 // each protocol; stored properties stay concrete only where views observe
-// the concrete type (DBManager → StatsView), everything else injects the
+// the concrete type (DBManager → the history page), everything else injects the
 // protocol with a concrete default — zero call-site churn.
 
 // MARK: - LLMGenerating
@@ -66,7 +66,7 @@ extension MicManager: AudioCapturing {}
 
 /// Local event and usage storage. Production: DBManager.
 ///
-/// AppState.dbManager stays concrete for now because StatsView observes
+/// AppState.dbManager stays concrete for now because the history page observes
 /// `DBManager` directly — migrating that view is a separate change. New
 /// code should depend on this protocol instead.
 protocol EventLogging: AnyObject {

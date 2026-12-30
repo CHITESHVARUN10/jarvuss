@@ -20,8 +20,6 @@
     <string>1.0</string>
     <key>CFBundleVersion</key>
     <string>1</string>
-    <key>ATSApplicationFontsPath</key>
-    <string>Fonts</string>
     <!-- Gives the memory of an unloaded speech or command model back to macOS. -->
     <key>LSEnvironment</key>
     <dict>

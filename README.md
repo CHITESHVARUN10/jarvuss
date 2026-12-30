@@ -181,7 +181,6 @@ For a UI refresh using existing native speech components:
 - [Architecture](docs/architecture.md)
 - [Benchmarks](docs/benchmarks-20261230.md)
 - [Speech diagnostics](docs/speech-diagnostics.md)
-- [UI implementation](docs/obsidian-ui-20261109.md)
 
 ## Development checks
 

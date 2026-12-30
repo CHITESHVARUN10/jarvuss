@@ -26,7 +26,7 @@ let package = Package(
             name: "JarvisMacOS",
             dependencies: ["CDDCShim", "STTCore", "RustCore"],
             path: "Sources/JarvisMacOS",
-            exclude: ["Resources", "JarvisMacOS.entitlements", "UI/Obsidian/OrbAssets"],
+            exclude: ["Resources", "JarvisMacOS.entitlements"],
             resources: [.copy("UI/Desktop/Assets")],
             linkerSettings: [
                 // Native frameworks required by the STT staticlib

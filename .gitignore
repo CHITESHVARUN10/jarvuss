@@ -48,3 +48,6 @@ xcuserdata/
 /e2e-file
 /practice.md
 /jarvis-command-tests-*.json
+
+# Written by the system test.
+/artifacts/

@@ -137,20 +137,10 @@ if [[ -f "$ROOT_DIR/Sources/JarvisMacOS/Resources/AppIcon.icns" ]]; then
   cp "$ROOT_DIR/Sources/JarvisMacOS/Resources/AppIcon.icns" "$APP_RESOURCES/AppIcon.icns"
 fi
 
-# Exact approved Three.js orb. Kept separate from the native application UI.
-ORB_SOURCE="$ROOT_DIR/Sources/JarvisMacOS/UI/Obsidian/OrbAssets"
-[[ -s "$ORB_SOURCE/renderer.html" && -s "$ORB_SOURCE/THREE-LICENSE.txt" ]] || { echo "Orb renderer assets are missing." >&2; exit 1; }
-mkdir -p "$APP_RESOURCES/Orb"
-rsync -a --delete "$ORB_SOURCE/" "$APP_RESOURCES/Orb/"
+rm -rf "$APP_RESOURCES/Orb" "$APP_RESOURCES/Fonts"
 
 # Local command test runner (available only while test mode is enabled).
 cp "$ROOT_DIR/scripts/command-test-runner.html" "$APP_RESOURCES/command-test-runner.html"
-# Card typefaces (registered via ATSApplicationFontsPath = Fonts).
-FONT_SRC="$ROOT_DIR/Sources/JarvisMacOS/Resources/Fonts"
-if [[ -d "$FONT_SRC" ]]; then
-  rm -rf "$APP_RESOURCES/Fonts"
-  cp -R "$FONT_SRC" "$APP_RESOURCES/Fonts"
-fi
 
 # Keep release symbols in the build products and dSYM, outside the shipped app.
 xcrun strip -x "$APP_MACOS/Jarvis" "$APP_MACOS/JarvisBackend"
@@ -204,6 +194,8 @@ if (( ! REFRESH_FRONTEND )); then
   fi
 fi
 
+# macOS keeps showing a cached icon until the date of the app itself changes.
+touch "$APP_BUNDLE"
 codesign --verify --deep "$APP_BUNDLE"
 if (( INSTALL_APP )); then
   # Never replace executable pages under a running process. Quit normally so

@@ -763,5 +763,4 @@ starting training or automatically adding them to a dataset.
 reports speech word errors, exact plans, verified effects and latency separately.
 `python3 training/calibrate_intent.py DEVELOPMENT_REPORT.json --output CURVES.json`
 inspects confidence risk/coverage without modifying serving thresholds or models.
-See [the architecture](architecture.md) and
-[implementation evidence](system-improvements-20261109.md).
+See [the architecture](architecture.md).
