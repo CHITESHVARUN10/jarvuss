@@ -96,10 +96,12 @@ final class DatabaseIntegrationTests: XCTestCase {
         let rows = await manager.fetchDailyStats(sinceDays: 0)
         XCTAssertEqual(rows.first?.commandsRun, 6)
 
-        manager.saveEvent(eventType: "enrollment_completed", transcript: "quotes ' and\nnewlines\0suffix",
+        manager.saveEvent(eventType: "control_characters", transcript: "quotes ' and\nnewlines\0suffix",
                           metadata: ["line": "first\nsecond\0suffix", "quote": "a\"b\\c"])
-        let eventSaved = await manager.hasEnrollmentCompletionEvent()
-        XCTAssertTrue(eventSaved, "event metadata must be valid JSON even with control characters")
+        _ = await manager.fetchDailyStats(sinceDays: 0) // the queued write runs first
+        let events = PostgresSession(host: host, port: "5432", database: "postgres", user: "jarvis_test", password: "")
+            .query(sql: "SELECT metadata->>'quote' FROM jarvis_recognition_events WHERE event_type = $1", bindings: ["control_characters"])
+        XCTAssertEqual(events.rows, [["a\"b\\c"]], "event metadata must be valid JSON even with control characters")
 
         manager.loggingEnabled = false
         let disabled = await manager.upsertDailyStats([StatsBatch(bucket: day)])

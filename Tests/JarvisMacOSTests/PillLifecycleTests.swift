@@ -129,7 +129,7 @@ final class PillLifecycleTests: XCTestCase {
             delivered += 1
             XCTAssertEqual(controller.phase, .Ready)
             XCTAssertTrue(controller.partialTranscript.isEmpty)
-            XCTAssertEqual(STTRouter.shared.owner, .action, "Verification still needs the recording until the receiver snapshots it")
+            XCTAssertEqual(STTRouter.shared.owner, .action, "The receiver runs before the recording is released")
             XCTAssertEqual(cancels, 0)
         }
         XCTAssertEqual(delivered, 1)

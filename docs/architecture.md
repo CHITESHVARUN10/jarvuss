@@ -76,8 +76,7 @@ The idle timeout defaults to 15 minutes and can be changed under Voice & Speech
 Jarvis merges overlapping text and decodes the remaining audio at Stop.
 Their PCM travels over private pipes. Cancellation invalidates the recording
 generation and stops the external decoder. The final transcript still enters
-the existing `STTRouter` path for formatting or voice verification and command
-execution. Setup downloads and verifies model files locally. Installers can
+the existing `STTRouter` path for formatting or command execution. Setup downloads and verifies model files locally. Installers can
 also include the same pinned weights.
 
 Rules formatting is the dictation default. Optional AI formatting uses the
@@ -92,12 +91,8 @@ to the target process, and checks the updated field text before dismissing the
 pill. A copy card stays available when Jarvis cannot confirm the paste.
 Dismissing a session invalidates pending formatting and insertion.
 
-When live commands require voice verification, Jarvis can load the speaker
-encoder during speech. It verifies audio sealed to the recording generation.
-Verification can overlap transcription finalization and planning. Execution
-requires the final transcript and an accepted result from the current
-enrollment. The native helper accepts mono 16 kHz float PCM through the
-authenticated loopback API and also handles older multipart clients.
+Jarvis does not check who is speaking. Anyone near the microphone can give a
+command while live listening is on; `SafetyGuard` limits what any command can do.
 
 ## Effects and routines
 
@@ -128,7 +123,7 @@ cannot be interrupted by a user-space deadline.
 ## Diagnostics, evaluation and updates
 
 `PipelineTrace` carries a request ID from Apple live speech or shortcut capture
-through verification, queued command work, planning and execution. New pipeline
+through queued command work, planning and execution. New pipeline
 events contain metadata/timing by default and rotate to one predecessor.
 Existing command logs and opt-in dictation text diagnostics remain separate.
 Settings → General → Advanced & safeguards → Correct a command writes a private reviewed record with the associated
@@ -143,7 +138,7 @@ weights and the serving threshold are unchanged.
 Statistics persist a serialized outbox. Rust sends up to 64 batches in one
 PostgreSQL statement that deduplicates submission IDs and applies daily totals
 atomically. The native helper retains local-token authentication, signed Keychain
-brokerage and atomic voice-profile storage. Stable signing and clean bundle
+brokerage. Stable signing and clean bundle
 verification remain packaging requirements.
 
 ## Experimental acceleration

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Isolated native-helper integration tests. Uses temporary settings, synthetic
 credentials and an ephemeral loopback port. Never touches user connections,
-enrollments, Keychain, Spotify, PostgreSQL, or the installed/running app.
+Keychain, Spotify, PostgreSQL, or the installed/running app.
 """
 import http.client
 import json
@@ -10,7 +10,6 @@ from pathlib import Path
 import re
 import shutil
 import signal
-import struct
 import socketserver
 import subprocess
 import sys
@@ -20,7 +19,6 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-VOICE_ASSETS = Path(os.environ.get("JARVIS_NATIVE_TEST_VOICE", ROOT / ".build/native-voice"))
 RUNTIME_ASSETS = Path(os.environ.get("JARVIS_NATIVE_TEST_RUNTIME", ROOT / ".build/native-runtime"))
 
 
@@ -33,17 +31,10 @@ class NativeBackendTests(unittest.TestCase):
         cls.data.mkdir()
         cls.backend = cls.root / "backend"
         cls.backend.mkdir()
-        # A clone or old bundle may contain somebody else's 63-sample profile.
-        # A clean user directory must never adopt it, even read-only.
-        header = "{'descr': '<f4', 'fortran_order': False, 'shape': (63, 256), }"
-        header += " " * ((64 - (10 + len(header) + 1) % 64) % 64) + "\n"
-        (cls.backend / "embeddings.npy").write_bytes(b"\x93NUMPY\x01\x00" + struct.pack("<H", len(header))
-            + header.encode() + struct.pack("<" + "f" * (63 * 256), *([0.1] * (63 * 256))))
         for path in (ROOT / "backend").glob("*.py"):
             shutil.copy2(path, cls.backend / path.name)
         native = cls.root / "native"
         native.mkdir()
-        (native / "voice").symlink_to(VOICE_ASSETS, target_is_directory=True)
         (native / "libonnxruntime.1.31.0.dylib").symlink_to(RUNTIME_ASSETS / "libonnxruntime.1.31.0.dylib")
         cls.secrets = {}
 
@@ -95,12 +86,6 @@ class NativeBackendTests(unittest.TestCase):
         cls.broker.server_close()
         cls.tmp.cleanup()
 
-    def test_00_clean_install_ignores_bundled_voice_profile(self):
-        self.assertTrue((self.backend / "embeddings.npy").exists())
-        self.assertFalse((self.data / "embeddings.npy").exists())
-        self.assertEqual(self.request("GET", "/stats"), (200, {"enrolled_count": 0}))
-        self.assertEqual(self.request("POST", "/voice/warmup"), (200, {"ready": False}))
-
     def request(self, method, path, payload=None, authenticated=True, content_type="application/json"):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         headers = {"Content-Type": content_type}
@@ -115,8 +100,7 @@ class NativeBackendTests(unittest.TestCase):
 
     def test_unauthenticated_requests_cannot_read_or_mutate(self):
         for method, path in [("GET", "/health"), ("GET", "/spotify/token"),
-                             ("POST", "/postgres/credentials"), ("POST", "/reset"),
-                             ("POST", "/parse_intent"), ("POST", "/voice/warmup")]:
+                             ("POST", "/postgres/credentials"), ("POST", "/parse_intent")]:
             self.assertEqual(self.request(method, path, {}, False)[0], 401)
 
     def test_health_runs_without_python_worker(self):
@@ -145,75 +129,11 @@ class NativeBackendTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/spotify/credentials", {"client_id": "unused"})[0], 404)
         self.assertEqual(self.request("POST", "/spotify/play", {})[0], 404)
 
-    def test_native_voice_does_not_rotate_public_token(self):
-        status, result = self.request("GET", "/stats")
-        self.assertEqual(status, 200)
-        self.assertEqual(result, {"enrolled_count": 0})
-        self.assertEqual((self.data / "backend_auth.token").read_text(), self.token)
-        self.assertEqual(self.request("POST", "/reset", {})[0], 200)
-        self.assertEqual(self.request("GET", "/stats")[1], {"enrolled_count": 0})
-        self.assertNotEqual(subprocess.run(["pgrep", "-P", str(self.process.pid)], capture_output=True).returncode, 0,
-                            "Native stats/reset must not launch Python")
-
-    def test_voice_enrollment_verification_and_old_profile_compatibility(self):
-        corpus = VOICE_ASSETS / "parity-formats.json"
-        if not corpus.exists():
-            self.skipTest("Run the synthetic voice differential comparison first")
-        report = json.loads(corpus.read_text())
-        source = next(r for r in report["records"] if r["fixture"] == "samantha-normal.wav")
-        comparison = next(r for r in report["profile_decisions"]
-                          if r["candidate"] == "daniel-normal.wav" and r["profile"] == "samantha-normal.wav")
-        import struct
-        header = "{'descr': '<f4', 'fortran_order': False, 'shape': (1, 256), }"
-        header += " " * ((64 - (10 + len(header) + 1) % 64) % 64) + "\n"
-        (self.data / "embeddings.npy").write_bytes(b"\x93NUMPY\x01\x00" + struct.pack("<H", len(header))
-                                                 + header.encode() + struct.pack("<256f", *source["reference"]))
-        def audio_request(endpoint, fixture):
-            boundary = "SyntheticAudioBoundary"
-            data = (VOICE_ASSETS / "variants" / fixture).read_bytes()
-            body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="sample.wav"\r\n'
-                    'Content-Type: audio/wav\r\n\r\n').encode() + data + f"\r\n--{boundary}--\r\n".encode()
-            connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
-            connection.request("POST", "/" + endpoint, body,
-                               {"X-Jarvis-Token": self.token, "Content-Type": "multipart/form-data; boundary=" + boundary})
-            response = connection.getresponse()
-            status, result = response.status, json.loads(response.read())
-            connection.close()
-            return status, result
-        try:
-            self.assertEqual(self.request("POST", "/voice/warmup"), (200, {"ready": True}))
-            status, result = audio_request("verify", "daniel-normal.wav")
-            self.assertEqual(status, 200, result)
-            self.assertEqual(result["confidence"], comparison["reference"]["confidence"])
-            self.assertAlmostEqual(result["similarity"], comparison["reference"]["similarity"], places=4)
-            # The synthetic fixture already contains mono little-endian
-            # float32 PCM. Find its payload without converting the samples.
-            wav_bytes = (VOICE_ASSETS / "variants/daniel-normal.wav").read_bytes()
-            offset = 12
-            pcm = None
-            while offset + 8 <= len(wav_bytes):
-                tag, size = struct.unpack_from("<4sI", wav_bytes, offset)
-                offset += 8
-                if tag == b"fmt ":
-                    self.assertEqual(struct.unpack_from("<HHI", wav_bytes, offset), (3, 1, 16000))
-                if tag == b"data":
-                    pcm = wav_bytes[offset:offset + size]
-                    break
-                offset += size + size % 2
-            self.assertTrue(pcm)
-            media_type = "application/vnd.jarvis.pcm-f32le-16000"
-            self.assertEqual(self.request("POST", "/verify", pcm, False, media_type)[0], 401)
-            self.assertEqual(self.request("POST", "/verify", pcm[:-1], content_type=media_type)[0], 400)
-            raw_status, raw_result = self.request("POST", "/verify", pcm, content_type=media_type)
-            self.assertEqual(raw_status, 200, raw_result)
-            self.assertEqual(raw_result["confidence"], result["confidence"])
-            self.assertAlmostEqual(raw_result["similarity"], result["similarity"], places=6)
-            self.assertEqual(audio_request("enroll", "samantha-normal.wav"), (200, {"enrolled_count": 2}))
-            self.assertEqual(self.request("GET", "/stats")[1], {"enrolled_count": 2})
-            self.assertNotEqual(subprocess.run(["pgrep", "-P", str(self.process.pid)], capture_output=True).returncode, 0,
-                                "Native enrollment and verification must not launch Python")
-        finally:
-            self.request("POST", "/reset", {})
+    def test_removed_voice_api_has_no_routes(self):
+        self.assertEqual(self.request("GET", "/stats")[0], 404)
+        for path in ["/enroll", "/verify", "/reset", "/voice/warmup"]:
+            self.assertEqual(self.request("POST", path, {})[0], 404)
+        self.assertFalse((self.data / "embeddings.npy").exists())
 
 
 if __name__ == "__main__":

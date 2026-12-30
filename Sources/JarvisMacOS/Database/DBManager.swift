@@ -190,20 +190,6 @@ final class DBManager: @unchecked Sendable {
         }
     }
 
-    /// Async (never blocks @MainActor): UserDefaults fast-path decides
-    /// immediately; the DB check reconciles in the background via bootstrap.
-    func hasEnrollmentCompletionEvent() async -> Bool {
-        guard let config else { return false }
-
-        let sql = "SELECT EXISTS (SELECT 1 FROM jarvis_recognition_events WHERE event_type = 'enrollment_completed');"
-        return await withCheckedContinuation { continuation in
-            queue.async {
-                let result = self.run(sql, config: config)
-                continuation.resume(returning: result.error == nil && result.rows == [["t"]])
-            }
-        }
-    }
-
     /// Only called on the database queue. Changing configuration replaces
     /// the entire session, and Rust drops a connection after a transport error.
     private func run(_ sql: String, bindings: [String?] = [], config: Config) -> PostgresQuery {

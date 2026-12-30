@@ -140,7 +140,7 @@ enum HomebrewActions {
         }
         onLine("Starting the local helper…")
         let ready = await BackendServiceManager.ensureRunningForFeature()
-        onLine(ready ? "Helper ready. Voice models load only when needed." : "Preparation failed. See Jarvis/logs/backend.log in Application Support.")
+        onLine(ready ? "The helper is ready." : "Preparation failed. See Jarvis/logs/backend.log in Application Support.")
         return ready ? "Local helper is ready." : "Could not prepare the helper. Check the backend logs and retry."
     }
 

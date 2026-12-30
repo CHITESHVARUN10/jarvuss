@@ -116,7 +116,7 @@ final class PipelineInfrastructureTests: XCTestCase {
         let listener = LiveCommandListener.shared
         var heard: [(text: String, at: TimeInterval)] = []
         listener.vocabulary = { SpokenAppMatcher.installed().vocabulary(routines: []) }
-        listener.onFinal = { text, _, _ in heard.append((text, ProcessInfo.processInfo.systemUptime)) }
+        listener.onFinal = { text, _ in heard.append((text, ProcessInfo.processInfo.systemUptime)) }
         listener.onLog = { print("LIVE log", $0) }
         listener.onError = { XCTFail($0) }
         defer { listener.stop(); listener.onFinal = nil; listener.onError = nil; listener.onLog = nil }

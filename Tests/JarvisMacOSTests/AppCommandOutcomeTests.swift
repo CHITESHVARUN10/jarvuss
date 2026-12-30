@@ -8,9 +8,6 @@ private struct SilentMicrophone: AudioCapturing {
         XCTFail("Unit tests must not start the microphone")
     }
     func stopListening() {}
-    func exportRecentAudioSample(durationSeconds: Double, targetSampleRate: Double?) throws -> VoiceAudioSample {
-        throw MicManagerError.insufficientAudio
-    }
 }
 
 private struct FixedPlanner: ActionPlanning {
@@ -42,6 +39,7 @@ private final class FailedExecutor: PlanExecuting {
     var calls = 0
     var plans: [[PlannedAction]] = []
     var succeed = false
+    var failingCalls: [String] = []
     func execute(plan: [PlannedAction],
                  onStepStart: @escaping @MainActor (PlannedAction) -> Void,
                  onStepComplete: @escaping @MainActor (ActionResult) -> Void) async -> [ActionResult] {
@@ -50,7 +48,7 @@ private final class FailedExecutor: PlanExecuting {
         var results: [ActionResult] = []
         for action in plan {
             await onStepStart(action)
-            let result = ActionResult(action: action, success: succeed, message: "stub result")
+            let result = ActionResult(action: action, success: succeed && !failingCalls.contains(action.description), message: "\(action.description) result")
             results.append(result)
             await onStepComplete(result)
         }
@@ -94,16 +92,7 @@ final class AppCommandOutcomeTests: XCTestCase {
             }
     }
 
-    func testVerificationOffAllowsUnenrolledRepeatedWakeWordCommands() async {
-        let previous = UserDefaults.standard.object(forKey: "jarvis.voiceModeRequiresVerify")
-        defer {
-            if let previous { UserDefaults.standard.set(previous, forKey: "jarvis.voiceModeRequiresVerify") }
-            else { UserDefaults.standard.removeObject(forKey: "jarvis.voiceModeRequiresVerify") }
-        }
-        app.voiceModeRequiresVerify = false
-        app.enrollmentCompleted = false
-        app.backendEnrollmentSampleCount = 0
-        XCTAssertTrue(app.canUseVoiceMode)
+    func testRepeatedWakeWordCommandsRunEachTime() async {
         app.voiceModeEnabled = true
         app.handleTranscript("Jarvis open Safari", isFinal: true)
         app.handleTranscript("Jarvis open Safari", isFinal: true)
@@ -114,13 +103,7 @@ final class AppCommandOutcomeTests: XCTestCase {
         XCTAssertEqual(executor.calls, 2)
     }
 
-    func testFollowUpsWithoutVerificationNeedNoWakeWordAndIgnoreConversation() async {
-        let previous = UserDefaults.standard.object(forKey: "jarvis.voiceModeRequiresVerify")
-        defer {
-            if let previous { UserDefaults.standard.set(previous, forKey: "jarvis.voiceModeRequiresVerify") }
-            else { UserDefaults.standard.removeObject(forKey: "jarvis.voiceModeRequiresVerify") }
-        }
-        app.voiceModeRequiresVerify = false
+    func testFollowUpsNeedNoWakeWordAndIgnoreConversation() async {
         app.voiceModeEnabled = true
         app.handleTranscript("Jarvis open Safari", isFinal: true)
         XCTAssertTrue(app.acceptsFollowUp)
@@ -146,12 +129,6 @@ final class AppCommandOutcomeTests: XCTestCase {
     }
 
     func testMisheardWakeWordAndWakeThenPauseBothRunTheCommand() async {
-        let previous = UserDefaults.standard.object(forKey: "jarvis.voiceModeRequiresVerify")
-        defer {
-            if let previous { UserDefaults.standard.set(previous, forKey: "jarvis.voiceModeRequiresVerify") }
-            else { UserDefaults.standard.removeObject(forKey: "jarvis.voiceModeRequiresVerify") }
-        }
-        app.voiceModeRequiresVerify = false
         app.voiceModeEnabled = true
         app.handleTranscript("Jervis, open Safari.", isFinal: true)
         app.handleTranscript("Jarvis.", isFinal: true)
@@ -167,6 +144,26 @@ final class AppCommandOutcomeTests: XCTestCase {
             await Task.yield()
         }
         XCTAssertEqual(executor.calls, 4)
+    }
+
+    func testEachStepReportsItsOwnOutcome() async throws {
+        executor.succeed = true
+        let plan: [PlannedAction] = [.closeApp("WhatsApp"), .closeApp("Google Chrome")]
+        executor.failingCalls = [plan[0].description]
+        app = AppState(micManager: SilentMicrophone(), logger: Logger(logURL: directory.appendingPathComponent("commands.log")),
+                       dbManager: DBManager(configuration: [:]), actionPlanner: FixedPlanner(actions: plan),
+                       actionExecutor: executor, statsRecorder: stats,
+                       intentLog: IntentRouterLog(logURL: directory.appendingPathComponent("intent.jsonl")),
+                       activateServices: false)
+        app.voiceResponseEnabled = false
+        var results: [DesktopCommandResult] = []
+        let subscription = app.commandResults.sink { results.append($0) }
+        defer { subscription.cancel() }
+        await app.runCommand("close WhatsApp and close Chrome")
+        let result = try XCTUnwrap(results.first)
+        XCTAssertEqual(result.outcome, "partialFailure")
+        XCTAssertEqual(result.steps.map(\.state), [.failed, .done])
+        XCTAssertEqual(result.steps.map(\.message), plan.map { "\($0.description) result" })
     }
 
     func testFailedStepsProduceOneFailureAndFailureTrainingOutcome() async throws {

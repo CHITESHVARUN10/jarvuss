@@ -286,7 +286,6 @@ final class LiveCommandListener {
     private var deliveredThrough = 0.0
     private var phrase: Phrase?
     private var finishing = false
-    private var pendingVerification: Task<VoiceVerificationResult, Error>?
     private var mutes: Set<MuteReason> = []
     private var recentFailures: [TimeInterval] = []
     private var preparation = UUID()
@@ -296,9 +295,8 @@ final class LiveCommandListener {
     var vocabulary: () -> [String] = { ["Jarvis", "Hey Jarvis"] }
     /// True while a follow-up is accepted without the wake word.
     var inSession: () -> Bool = { false }
-    var captureVoiceAudio: ((TimeInterval, PipelineTrace?) -> UtteranceVerification?)?
     var onPartial: ((String) -> Void)?
-    var onFinal: ((String, PipelineTrace, UtteranceVerification?) -> Void)?
+    var onFinal: ((String, PipelineTrace) -> Void)?
     var onLog: ((String) -> Void)?
     /// Recognition stopped and could not recover.
     var onError: ((String) -> Void)?
@@ -397,7 +395,6 @@ final class LiveCommandListener {
         closing.input.finish()
         closing.tasks.forEach { $0.cancel() }
         Task { await closing.analyzer.cancelAndFinishNow() }
-        pendingVerification?.cancel(); pendingVerification = nil
         phrase?.trace.event("capture_cancelled")
         phrase = nil
         finishing = false
@@ -456,11 +453,7 @@ final class LiveCommandListener {
     private func finish(_ phrase: Phrase, in session: Session, reason: String) {
         finishing = true
         meter.resetVoiced()
-        let endedAt = Self.now
         phrase.trace.event("capture_stopped", fields: ["reason": reason])
-        // First words appear a moment after speech begins; include that audio.
-        let evidence = captureVoiceAudio?(endedAt - phrase.startedAt + 1, phrase.trace)
-        pendingVerification = evidence?.pending
         // A stuck system service must not end live listening.
         let watchdog = Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
@@ -481,13 +474,11 @@ final class LiveCommandListener {
             let settled = self.segments.takeSettled()
             self.deliveredThrough = max(self.deliveredThrough, settled.end)
             self.phrase = nil
-            self.pendingVerification = nil
             self.finishing = false
             await InferenceBudget.shared.setSpeechActive(false)
-            guard self.isRunning, self.session?.id == session.id else { evidence?.pending?.cancel(); return }
+            guard self.isRunning, self.session?.id == session.id else { return }
             phrase.trace.event("transcript_final", fields: ["characters": String(settled.text.count), "reason": reason], text: settled.text)
-            if settled.text.isEmpty { evidence?.pending?.cancel() }
-            else { self.onFinal?(settled.text, phrase.trace, evidence) }
+            if !settled.text.isEmpty { self.onFinal?(settled.text, phrase.trace) }
             self.refreshPhrase() // Words spoken while this phrase was settling.
         }
     }

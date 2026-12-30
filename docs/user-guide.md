@@ -29,8 +29,8 @@ The four modes are **Execute** (the normal typed-command queue and real actions)
 **Plan** (routing without execution), **Intent** (the learned model directly),
 and **Dictation** (format/polish text without pasting). Intent requires the installed
 router model; polishing may require the configured local LLM.
-These tests bypass speech recognition and voice verification. They do not test
-microphone access, recording shortcuts, or speaker authentication.
+These tests bypass speech recognition. They do not test microphone access or
+recording shortcuts.
 
 Agents and terminal users can use the same session through the standard-library CLI:
 
@@ -67,8 +67,7 @@ before sharing. Stopping/cancelling cannot undo completed actions.
 - **Last dictation is kept across restarts**: Voice & speech → Dictation shows the latest formatted transcript with the original available on demand — and only that pair. A new dictation immediately and unrecoverably replaces the previous one (no history by design).
 - **Dictation diagnostics (dev)**: Settings → General → Assistant behavior → *Dictation diagnostics* writes one JSONL line per dictation — raw input, rules and final text, and the timing breakdown (wall, speech, STT, rules, polish, insert) to `~/Library/Application Support/Jarvis/logs/dictation_dev.jsonl`.
 - **Live speech**: say "Jarvis" and a command. After it runs, the follow-up window (Assistant behavior → Follow-up window) accepts more commands without "Jarvis". Say "Jarvis" alone and Jarvis waits up to eight seconds for the command. "Jarvis, stop listening" turns the microphone off. Live listening always uses Apple Speech on this Mac; set its language in **Voice & Speech → Recognition**, where you also choose the model for ⌘⇧D and ⌘⇧A.
-- **Display safety and rescue**: Jarvis clamps hardware brightness to at least 10%, external contrast to at least 20%, and software dimming to a nonzero floor. These guards apply to sliders, commands, and legacy combined dimming. They cannot prevent another app from blacking out a screen. With Jarvis running, **⌘⇧R** requests immediate display recovery without a microphone, model, backend, verification, or visible dialog. Alternatively press **⌘⇧A**, say **“Restore my display”** (or **“Screen rescue”**), then press **⌘⇧A** again. Only whole recovery phrases bypass verification; ⌘⇧D remains text-only. Recovery restores ColorSync gamma, requests 60% brightness and 50% external contrast on all detected displays, and asks a running BetterDisplay to remove software dimming and suspend software image adjustments. Re-enable those adjustments in BetterDisplay when ready. BetterDisplay is optional: Jarvis builds, launches, and uses native recovery without it. If BetterDisplay is absent or not running, its integration is skipped without launching it or waiting for a response. If you use BetterDisplay, its notification integration must be enabled (Settings → Application → Integration); timeouts/unsupported controls are reported rather than claimed successful. Settings → General → Display safety provides the same recovery button and shortcut status. Jarvis does not change display values automatically at launch.
-- **Speaker verification (optional, per mode)**: Resemblyzer voiceprint enrollment can gate execution to your voice — independently for ⌘⇧A commands and for live mode (Settings → General → Assistant behavior). With live-mode verification off, enrollment is not required and the wake word alone is the gate. When verification is required, unavailable or rejected verification never executes the command.
+- **Display safety and rescue**: Jarvis clamps hardware brightness to at least 10%, external contrast to at least 20%, and software dimming to a nonzero floor. These guards apply to sliders, commands, and legacy combined dimming. They cannot prevent another app from blacking out a screen. With Jarvis running, **⌘⇧R** requests immediate display recovery without a microphone, model, backend, or visible dialog. Alternatively press **⌘⇧A**, say **“Restore my display”** (or **“Screen rescue”**), then press **⌘⇧A** again. Only whole recovery phrases trigger it; ⌘⇧D remains text-only. Recovery restores ColorSync gamma, requests 60% brightness and 50% external contrast on all detected displays, and asks a running BetterDisplay to remove software dimming and suspend software image adjustments. Re-enable those adjustments in BetterDisplay when ready. BetterDisplay is optional: Jarvis builds, launches, and uses native recovery without it. If BetterDisplay is absent or not running, its integration is skipped without launching it or waiting for a response. If you use BetterDisplay, its notification integration must be enabled (Settings → Application → Integration); timeouts/unsupported controls are reported rather than claimed successful. Settings → General → Display safety provides the same recovery button and shortcut status. Jarvis does not change display values automatically at launch.
 
 **Command execution (⌘⇧A or "Jarvis …")**
 - Native windows/tabs and saved projects: “open a new tab in Brave”, “open a new VS Code window”, “open my portfolio project in Terminal”, and “open it in VS Code”. Configure roots and aliases in Settings → General → Project locations. See [workspace commands](workspace-commands.md) for supported apps, permissions, and examples.
@@ -120,7 +119,7 @@ before sharing. Stopping/cancelling cannot undo completed actions.
 **The rest**
 - **Setup pane (first run)**: a checklist that detects what's missing and fixes it in-app — microphone and Accessibility grants, the Whisper model plus a custom model-folder picker, Ollama (install via brew / start / pull `qwen2.5:1.5b-instruct` with download status), PostgreSQL (install, start, **create the jarvis database with an editable user + password**, configure itself, enable logging), and native Spotify permissions. Reopen it anytime from the rail.
 - **Recording duration**: Voice & speech → Dictation → *Maximum recording time* accepts 1–60 minutes (default 5). It applies to the next ⌘⇧D or ⌘⇧A recording; the floating panel shows elapsed audio time and the active limit. Capture stops and transcribes automatically at that limit, preserving the beginning and end. The bundled English punctuation model can format long prose. The Qwen pass for lists and self-corrections retains the full rules-formatted text if it reaches its length or time limit.
-- **On-demand local helper (default: Automatic)**: the bundled native helper serves voice verification and database connection settings. It starts for those features and idles out after 2 minutes. Learned intent inference runs inside Jarvis without starting a helper. Settings → General → Assistant behavior → *Backend* offers Automatic / Always running / Off; Off also disables learned parsing. Python is used only by development/training tools. See [native runtime migration and benchmarks](native-runtime-migration.md).
+- **On-demand local helper (default: Automatic)**: the bundled native helper serves database connection settings. It starts for that feature and idles out after 2 minutes. Learned intent inference runs inside Jarvis without starting a helper. Settings → General → Assistant behavior → *Backend* offers Automatic / Always running / Off; Off also disables learned parsing. Python is used only by development/training tools. See [native runtime migration and benchmarks](native-runtime-migration.md).
 - **Insights**: local stats on dictation, commands, success rates, LLM usage.
 - **Connections**: Spotify (native macOS controls) and PostgreSQL (schema-browsing status/credentials/test).
 - **rail + panes shell**: Setup, Assistant, Voice, Routines, Connections, Insights, System, About.
@@ -145,7 +144,7 @@ entry does not hide a file sitting in Downloads. Try:
 - “Find the file that mentions elliptic curves.”
 - With results visible: **⌘⇧A**, say **“open the second one”**, then **⌘⇧A**
   again. “Preview it”, “preview the third result”, and “reveal the first one”
-  use the same list. These commands retain the normal voice-verification policy.
+  use the same list.
 
 Results show numbered filenames, locations, sizes, and modification dates.
 Select a row and press **Space** for Quick Look or **Return** to open it;
@@ -380,10 +379,10 @@ Live commands use Apple’s on-device `SpeechAnalyzer`/`DictationTranscriber`; m
 
 ### 3) Native runtime and development tools
 
-The packaged app includes its native inference/audio libraries and voice model.
+The packaged app includes its native inference libraries.
 Python is not required at runtime. Packaging provisions Python 3.11+ export and
-verification tools under `.build/native-tools/venv`, outside the app, then checks
-native voice parity before staging its assets. Training/export scripts remain
+test tools under `.build/native-tools/venv`, outside the app, then tests the
+native helper before staging its libraries. Training/export scripts remain
 Python. The Python reference backend is documented in [backend/README.md](../backend/README.md).
 
 ---
@@ -446,7 +445,7 @@ On their first launch, Jarvis opens on **Setup**, which handles the rest:
 microphone + Accessibility grants, the Whisper model download (~1.5 GB), Ollama
 (install / start / pull the model), PostgreSQL (install, start, create the
 database with an editable user and password), and the native local helper for
-voice verification and database integration. Dictation works once the mic and
+database integration. Dictation works once the mic and
 selected speech model are ready.
 
 Their data (settings, Keychain secrets, logs, models) lives in **their**
@@ -462,7 +461,6 @@ bundle.** Replace the app and the friend's setup carries over:
 | Postgres database + credentials | The database itself; `connection_settings.json` + Keychain | Yes |
 | Whisper model | `~/Library/Application Support/Jarvis/models`, an existing AgentTalk model, or the folder picked in Setup | Yes |
 | Ollama + qwen model | `~/.ollama/models` | Yes |
-| Voice enrollment | `Application Support/Jarvis/embeddings.npy` + prefs | Yes |
 | Settings (toggles, backend mode, follow-up window, setup state) | `~/Library/Preferences/local.jarvis.macos.plist` | Yes (same bundle id) |
 | Microphone + Accessibility grants | macOS TCC, keyed to the signing identity | Yes — **sign every build with the same certificate**; an ad-hoc or different-cert build breaks the grants |
 | PG password | Keychain (`local.jarvis.credentials`) | Yes (same signing identity) |
@@ -482,7 +480,7 @@ ditto -c -k --sequesterRsrc --keepParent /Applications/Jarvis.app ~/Desktop/Jarv
 ```
 
 Do **not** delete `~/Library/Application Support/Jarvis` — that is where the
-friend's configuration, enrollment, logs and stats live. If the backend ever
+friend's configuration, logs and stats live. If the backend ever
 reports a stale helper, quitting Jarvis also stops it; the new version starts
 its own.
 
@@ -550,10 +548,6 @@ it does not isolate the app from processes that can read files as the same user.
 | Endpoint | Method | Description |
 |:---|:---:|:---|
 | `/health` | `GET` | Backend health check |
-| `/stats` | `GET` | Enrolled voice sample count |
-| `/enroll` | `POST` | Store voice embedding (form field `file`) |
-| `/verify` | `POST` | Speaker verification → `{ similarity, confidence }` |
-| `/reset` | `POST` | Clear enrolled embeddings |
 | `/parse_intent` | `POST` | Learned intent router (t5-small int8 ONNX) → JSON plan |
 | `/postgres/status`, `/postgres/credentials`, `/postgres/test` | mixed | PostgreSQL connection management |
 
@@ -561,7 +555,7 @@ it does not isolate the app from processes that can read files as the same user.
 
 ## 🔒 Security & privacy
 
-- Speech (Whisper), the intent router, the planner LLM, and speaker verification
+- Speech (Whisper), the intent router, and the planner LLM
   all run **locally**. Spotify’s desktop app handles its own network connection.
 - **SafetyGuard** screens every plan pre-execution and each action: sudo and
   destructive operations, protected paths (system dirs), and install commands
@@ -569,7 +563,7 @@ it does not isolate the app from processes that can read files as the same user.
 - Stats and command history are stored locally (SQLite/PostgreSQL if you
   connect it); away from a database, nothing leaves the machine.
 - Saved connection secrets use macOS **Keychain**. Non-secret settings,
-  voice embeddings, and the statistics outbox live in
+  and the statistics outbox live in
   `~/Library/Application Support/Jarvis` (or `JARVIS_DATA_DIR`). Runtime updates
   never modify the signed app bundle. Existing `.env` files are read as literal
   data and migrated; saved connection edits take precedence.

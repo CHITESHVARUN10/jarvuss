@@ -10,7 +10,6 @@ import SwiftUI
 func on_state_changed(phase: AppPhase, model: ModelPhase, session_id: UInt64) {
     DispatchQueue.main.async {
         guard session_id == get_session_generation() else { return }
-        AppState.shared?.discardNativeVoiceEvidence(except: session_id)
         // A queued Recording snapshot must not roll the UI back after Stop.
         guard phase == get_app_phase() else { return }
         let model = get_model_phase()
@@ -135,7 +134,6 @@ func on_error(message: RustString, session_id: UInt64) {
     NSLog("[Jarvis][STT] Error: \(msg)")
     DispatchQueue.main.async {
         guard session_id == get_session_generation() else { return }
-        AppState.shared?.discardNativeVoiceEvidence()
         // Router decides: pill error card or command-mode log.
         if let pillMsg = STTRouter.shared.routeError(msg) {
             let controller = DictationController.shared
@@ -159,19 +157,4 @@ func on_download_progress(progress: Float, speed: RustString, remaining: RustStr
 
 func on_capture_started(session_id: UInt64) {
     CrashDiagnostics.shared.record("capture_started", fields: ["generation": String(session_id)])
-}
-
-func on_verification_audio_ready(session_id: UInt64) {
-    DispatchQueue.main.async {
-        guard session_id == get_session_generation() else { return }
-        switch STTRouter.shared.owner {
-        case .action:
-            AppState.shared?.prepareNativeVoiceEvidence(generation: session_id, isAction: true,
-                trace: DictationController.shared.pipelineTrace)
-        case .command:
-            AppState.shared?.prepareNativeVoiceEvidence(generation: session_id, isAction: false,
-                trace: nil)
-        default: break
-        }
-    }
 }

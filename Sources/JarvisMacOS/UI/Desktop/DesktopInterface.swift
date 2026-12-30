@@ -8,38 +8,34 @@ struct DesktopCommandResult {
     let command: String
     let outcome: String
     let message: String
-    let steps: [String]
+    let steps: [Step]
     let milliseconds: Int
 
+    struct Step {
+        /// `skipped` never ran; `unknown` ran without its own result.
+        enum State: String { case done, failed, skipped, unknown }
+        let title: String
+        var state: State = .skipped
+        var message = ""
+    }
+
     var values: [String: Any] {
-        ["id": id.uuidString, "command": command, "outcome": outcome, "message": message, "steps": steps, "ms": milliseconds]
+        ["id": id.uuidString, "command": command, "outcome": outcome, "message": message, "ms": milliseconds,
+         "steps": steps.map { ["title": $0.title, "state": $0.state.rawValue, "message": $0.message] }]
     }
 }
 
 struct DesktopInterface: NSViewRepresentable {
     let appState: AppState
-    let presentSheet: (DesktopDetail) -> Void
 
-    func makeCoordinator() -> DesktopSession { DesktopSession(app: appState, presentSheet: presentSheet) }
+    func makeCoordinator() -> DesktopSession { DesktopSession(app: appState) }
     func makeNSView(context: Context) -> DesktopWebView { context.coordinator.makeView() }
     func updateNSView(_ view: DesktopWebView, context: Context) {}
-}
-
-enum DesktopDetail: Identifiable {
-    case settings(String)
-    case setup(NoirSetupKind)
-    var id: String {
-        switch self {
-        case .settings(let group): return group
-        case .setup(let kind): return kind.rawValue
-        }
-    }
 }
 
 @MainActor
 final class DesktopSession {
     private let app: AppState
-    private let presentSheet: (DesktopDetail) -> Void
     private let appearance = AppAppearance.shared
     private let dictation = DictationController.shared
     private let speechModels = SpeechModels.shared
@@ -49,6 +45,8 @@ final class DesktopSession {
     private let model = IntentModelSetup.shared
     private let login = LaunchAtLoginController()
     private let sound = SystemSoundModel()
+    private let recovery = DisplayRecovery.shared
+    private let setupActions: SetupActions
     private var subscriptions: Set<AnyCancellable> = []
     private var ready = false
     private var visible = false
@@ -56,9 +54,9 @@ final class DesktopSession {
     private var sessionResults: [DesktopCommandResult] = []
     private weak var view: DesktopWebView?
 
-    init(app: AppState, presentSheet: @escaping (DesktopDetail) -> Void) {
+    init(app: AppState) {
         self.app = app
-        self.presentSheet = presentSheet
+        setupActions = SetupActions(app: app, model: model)
     }
 
     func makeView() -> DesktopWebView {
@@ -97,7 +95,7 @@ final class DesktopSession {
         Publishers.MergeMany([
             app.objectWillChange, dictation.objectWillChange, fileLocations.objectWillChange,
             projects.objectWillChange, model.objectWillChange, login.objectWillChange, sound.objectWillChange,
-            CommandTestHarness.shared.objectWillChange
+            CommandTestHarness.shared.objectWillChange, recovery.objectWillChange, setupActions.objectWillChange
         ])
         .throttle(for: .milliseconds(100), scheduler: DispatchQueue.main, latest: true)
         .receive(on: DispatchQueue.main)
@@ -187,7 +185,6 @@ final class DesktopSession {
 
     private func snapshot() -> [String: Any] {
         let preferences: [String: Any] = [
-            "verifyAction": app.actionPillRequiresVerify, "verifyLive": app.voiceModeRequiresVerify,
             "handsFree": app.voiceModeEnabled,
             "spoken": app.voiceResponseEnabled, "rust": app.useRustPipeline, "login": login.isEnabled,
             "format": dictation.aiFormattingEnabled, "paste": dictation.insertAtCursorEnabled,
@@ -196,42 +193,33 @@ final class DesktopSession {
             "dictationLog": app.dictationDevLogEnabled, "timeout": app.sessionTimeoutSeconds,
             "shortcutEngine": ShortcutSpeechModel.selected.rawValue,
             "modelIdle": dictation.modelIdleMinutes,
+            "helperMode": app.backendMode.rawValue, "memoryLimit": app.memoryLimitGB,
             "locale": UserDefaults.standard.string(forKey: "jarvis.liveSpeech.locale") ?? "en-IN"
         ]
-        let voice: [String: Any] = [
-            "ready": app.voiceProfileReady, "count": app.backendEnrollmentSampleCount,
-            "phase": app.enrollmentPreparing ? "preparing" : app.enrollmentActive ? "active" : app.enrollmentPaused ? "paused" : "idle",
-            "index": app.enrollmentIndex, "phrase": app.currentEnrollmentPhrase,
-            "phrases": app.enrollmentPhrases.count, "matches": app.enrollmentCurrentPhraseMatchCount,
-            "repetitions": app.enrollmentRequiredMatchesPerPhrase, "awaiting": app.enrollmentAwaitingNextPhrase,
-            "notice": app.voiceProfileError ?? app.enrollmentMessage, "resetting": app.voiceProfileResetting,
-            "threshold": app.voiceVerifyThreshold
-        ]
-        let live = app.isLiveListening && !app.enrollmentActive
+        let live = app.isLiveListening
         let title: String
         let subtitle: String
         if live && !app.voiceModeEnabled {
             title = "Listening"
-            subtitle = app.canUseVoiceMode ? "Enable hands-free mode in Assistant preferences."
-                : "Enroll your voice to use verified hands-free commands."
+            subtitle = "Turn on hands-free mode in Assistant behavior."
         } else {
             title = app.assistantState == .idle ? "Ready for a command" : app.assistantState.rawValue
             subtitle = live ? "Say “Jarvis” followed by a command." : "Run a command, find a file, or dictate at your cursor."
         }
         let assistant: [String: Any] = [
             "live": live, "mic": app.micActive, "liveEngine": "apple",
-            "handsFree": app.voiceModeEnabled, "canUseVoiceMode": app.canUseVoiceMode,
+            "handsFree": app.voiceModeEnabled,
             "working": app.assistantState == .processing || app.assistantState == .executing,
             "error": app.microphoneError != nil,
             "title": title,
             "subtitle": app.microphoneError ?? subtitle,
-            "footer": app.enrollmentActive ? "Voice enrollment · microphone on"
-                : live ? "Live listening · microphone on"
+            "footer": live ? "Live listening · microphone on"
                 : app.micActive ? "Microphone on" : "Standby · microphone off"
         ]
         let modelValues: [String: Any] = [
             "installed": model.installedVersion ?? "", "latest": model.latestVersion ?? "",
             "message": [model.message, model.runtimeWarning].compactMap { $0 }.joined(separator: " · "),
+            "damaged": model.runtimeWarning != nil,
             "busy": model.isBusy, "downloading": model.isDownloading,
             "update": model.updateAvailable, "progress": Int(model.progress * 100)
         ]
@@ -250,19 +238,26 @@ final class DesktopSession {
             "spotify": app.spotifyNativeAvailable ? "Available" : "Optional",
             "ollama": app.ollamaReachable && app.ollamaModelInstalled ? "Ready" : "Set up",
             "essentials": [microphone, accessibility, shortcutReady].filter { $0 }.count,
-            "speechModels": alternativeModels
+            "speechModels": alternativeModels,
+            "details": setupActions.values
         ]
         let build = DiagnosticBuild.current
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development"
         let buildValues = ["buildVersion": version, "buildRevision": build.revision,
                            "buildBinary": String(build.executableUUID.prefix(8)), "buildArchitecture": "arm64"]
         let level: Any = sound.snapshot?.level.map { Int(($0 * 100).rounded()) as Any } ?? NSNull()
-        let volume: [String: Any] = ["level": level, "writable": sound.snapshot?.canSetVolume == true]
+        let volume: [String: Any] = ["level": level, "writable": sound.snapshot?.canSetVolume == true,
+                                     "output": sound.snapshot?.output?.name ?? "", "muted": sound.snapshot?.isMuted == true,
+                                     "canMute": (sound.snapshot?.isMuted == true ? sound.snapshot?.canUnmute : sound.snapshot?.canMute) == true,
+                                     "detail": sound.snapshot?.detail ?? ""]
+        let display: [String: Any] = ["brightness": app.currentBrightness, "contrast": app.currentContrast,
+                                      "profile": app.displayProfileName, "restoring": recovery.isRestoring,
+                                      "status": recovery.status, "shortcut": recovery.shortcutRegistered]
         return [
             "nav": navigation(app.activeSection),
             "preferences": preferences,
-            "voice": voice, "assistant": assistant,
-            "model": modelValues, "setup": setup, "build": buildValues, "volume": volume,
+            "assistant": assistant,
+            "model": modelValues, "setup": setup, "build": buildValues, "volume": volume, "display": display,
             "testRunning": CommandTestHarness.shared.isRunning,
             "dictation": ["formatted": dictation.lastPolished.isEmpty ? dictation.lastOriginal : dictation.lastPolished,
                           "original": dictation.copyOriginalEnabled ? dictation.lastOriginal : ""],
@@ -272,12 +267,13 @@ final class DesktopSession {
     }
 
     private func folders() -> [[String: Any]] {
-        let standardFolders = ["Downloads", "Desktop", "Documents"].map { (name: $0, path: $0, custom: false) }
-        let customFolders = projects.locations.map { (name: $0.name, path: $0.url().path, custom: true) }
-            + fileLocations.locations.map { (name: $0.name, path: $0.path, custom: true) }
-        var seen = Set<String>()
-        return (customFolders + standardFolders).filter { seen.insert($0.path).inserted }
-            .map { ["name": $0.name, "path": $0.path, "custom": $0.custom] }
+        let standard: [[String: Any]] = ["Downloads", "Desktop", "Documents"].map { ["name": $0, "path": $0, "custom": false] }
+        let custom: [[String: Any]] = projects.locations.map {
+            ["id": $0.id.uuidString, "name": $0.name, "path": $0.url().path, "custom": true, "kind": $0.isRoot ? "root" : "alias"]
+        } + fileLocations.locations.map {
+            ["id": $0.id.uuidString, "name": $0.name, "path": $0.path, "custom": true, "kind": "search"]
+        }
+        return custom + standard
     }
 
     private func actionTypes() -> [[String: Any]] {
@@ -349,11 +345,10 @@ final class DesktopSession {
             sessionResults.removeAll()
             app.resetDesktopSession()
         case "live":
-            guard !app.enrollmentActive, !app.enrollmentPreparing else { return nil }
             if args["enabled"] as? Bool == true {
                 app.noteManualMicStart()
                 await app.startMicrophone()
-                if app.isLiveListening, app.canUseVoiceMode, !app.voiceModeEnabled { app.toggleVoiceMode() }
+                if app.isLiveListening, !app.voiceModeEnabled { app.toggleVoiceMode() }
             } else {
                 app.stopMicrophone()
             }
@@ -372,8 +367,9 @@ final class DesktopSession {
                   let intended = args["intended"] as? String, !intended.isEmpty, intended.utf8.count <= 4096 else {
                 throw DesktopUIError("Enter a correction of up to 4,096 bytes.")
             }
+            let cause = (args["cause"] as? String).flatMap(CommandCorrection.Cause.init(rawValue:)) ?? .unknown
             let requestID = (args["requestID"] as? String).flatMap(UUID.init(uuidString:))
-            try await CommandCorrection(requestID: requestID, heard: heard, intended: intended, cause: .unknown).save()
+            try await CommandCorrection(requestID: requestID, heard: heard, intended: intended, cause: cause).save()
             return true
         case "record":
             PillShortcutCoordinator.shared.press(args["mode"] as? String == "command" ? .action : .dictate)
@@ -397,22 +393,6 @@ final class DesktopSession {
         case "resetAppearance":
             appearance.reset()
             return appearance.desktopValues
-        case "enrollment":
-            switch args["operation"] as? String {
-            case "start":
-                if app.enrollmentPaused { app.resumeEnrollment() }
-                else { app.startEnrollment() }
-            case "pause": app.stopEnrollment()
-            case "retrain", "clear":
-                let clear = args["operation"] as? String == "clear"
-                if await confirm(clear ? "Clear your voice profile?" : "Retrain your voice profile?",
-                                 message: "This removes existing voice samples.", action: clear ? "Clear profile" : "Retrain profile") {
-                    if clear { app.resetVoiceProfile() }
-                    else { app.retrainVoiceProfile() }
-                }
-            default: break
-            }
-        case "nextPhrase": app.advanceEnrollmentPhrase()
         case "advancedSearch": search.showAdvancedSearch()
         case "searchState", "search", "closeSearch", "cancelSearch", "selectFile", "fileAction":
             return try await search.handleDesktopSearch(action, args)
@@ -426,13 +406,38 @@ final class DesktopSession {
         case "cancelSpeechModel": speechModels.cancel(args["id"] as? String ?? "")
         case "cancelModel": model.cancel()
         case "chooseFolder":
-            if args["kind"] as? String == "project" { projects.choose(isRoot: true) }
-            else { fileLocations.chooseFolder() }
-        case "settingsDetails":
-            if let group = args["group"] as? String { presentSheet(.settings(group)) }
-        case "setupDetails":
-            let topic = args["topic"] as? String ?? ""
-            if let kind = NoirSetupKind(rawValue: topic == "helper" ? "backend" : topic) { presentSheet(.setup(kind)) }
+            switch args["kind"] as? String {
+            case "project": projects.choose(isRoot: true)
+            case "alias": projects.choose(isRoot: false)
+            default: fileLocations.chooseFolder()
+            }
+        case "renameFolder", "removeFolder":
+            guard let id = (args["id"] as? String).flatMap(UUID.init(uuidString:)) else { throw DesktopUIError("Choose a folder.") }
+            if action == "removeFolder" {
+                projects.locations.removeAll { $0.id == id }
+                fileLocations.locations.removeAll { $0.id == id }
+            } else {
+                let name = (args["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty, name.count <= 128 else { throw DesktopUIError("Enter a name of up to 128 characters.") }
+                if let index = projects.locations.firstIndex(where: { $0.id == id }) { projects.locations[index].name = name }
+                if let index = fileLocations.locations.firstIndex(where: { $0.id == id }) { fileLocations.locations[index].name = name }
+            }
+        case "brightness", "contrast":
+            guard let level = args["level"] as? Int, (0...100).contains(level) else { throw DesktopUIError("Choose a level from 0 to 100.") }
+            if action == "brightness" { app.setBrightnessUI(level) } else { app.setContrastUI(level) }
+        case "displayOpened":
+            app.refreshBrightness(); app.refreshContrast()
+            await sound.refresh()
+        case "mute":
+            await sound.apply(args["muted"] as? Bool == true ? .mute : .unmute, to: sound.snapshot?.output)
+            if let result = sound.lastResult, !result.success { view?.deliver("toast", result.message) }
+        case "soundSettings": _ = SystemSettingsPane.sound.open()
+        case "restoreDisplay": recovery.restore()
+        case "setupOpened": await setupActions.prepare(args["topic"] as? String ?? "")
+        case "setupAction":
+            let fields = (args["fields"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
+            guard fields.values.allSatisfy({ $0.utf8.count <= 1024 }) else { throw DesktopUIError("That value is too long.") }
+            try await setupActions.perform(args["topic"] as? String ?? "", args["operation"] as? String ?? "", fields)
         case "activity": return await activity(args["range"] as? String ?? "week")
         case "openRunner": await CommandTestHarness.shared.start(app: app)
         case "stopRunner": CommandTestHarness.shared.stop()
@@ -450,11 +455,9 @@ final class DesktopSession {
     private func setPreference(_ key: String, _ value: Any?) {
         if let enabled = value as? Bool {
             switch key {
-            case "verifyAction": app.actionPillRequiresVerify = enabled
-            case "verifyLive": app.voiceModeRequiresVerify = enabled
             case "spoken": app.voiceResponseEnabled = enabled
             case "handsFree":
-                if app.voiceModeEnabled != enabled, !enabled || app.canUseVoiceMode { app.toggleVoiceMode() }
+                if app.voiceModeEnabled != enabled { app.toggleVoiceMode() }
             case "rust": app.useRustPipeline = enabled
             case "login":
                 login.setEnabled(enabled)
@@ -470,10 +473,8 @@ final class DesktopSession {
         }
         guard let text = value as? String else { return }
         switch key {
-        case "threshold":
-            if let threshold = Double(text), threshold.isFinite, app.voiceProfileReady {
-                app.voiceVerificationThreshold = min(0.95, max(0.50, threshold))
-            }
+        case "helperMode": if let mode = BackendMode(rawValue: text) { app.backendMode = mode }
+        case "memoryLimit": if let limit = Int(text), [0, 2, 4, 6, 8].contains(limit) { app.memoryLimitGB = limit }
         case "shortcutEngine":
             if let engine = ShortcutSpeechModel(rawValue: text),
                (try? speechModels.runtime(text)) != nil {

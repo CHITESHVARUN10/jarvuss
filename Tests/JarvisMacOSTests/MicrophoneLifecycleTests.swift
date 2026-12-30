@@ -10,7 +10,6 @@ private final class DeferredMicrophone: AudioCapturing {
     func setInterruptionHandler(_ handler: @escaping (String) -> Void) { interruption = handler }
     var starts = 0
     var stops = 0
-    var exports = 0
 
     @MainActor
     func startListeningWithPermission(onLevelUpdate: @escaping (Float) -> Void,
@@ -24,10 +23,6 @@ private final class DeferredMicrophone: AudioCapturing {
         capturing = true
     }
     func stopListening() { stops += 1; capturing = false }
-    func exportRecentAudioSample(durationSeconds: Double, targetSampleRate: Double?) throws -> VoiceAudioSample {
-        exports += 1
-        throw MicManagerError.insufficientAudio
-    }
 }
 
 @MainActor
@@ -117,43 +112,42 @@ final class MicrophoneLifecycleTests: XCTestCase {
         XCTAssertFalse(app.micTransientAutoStart)
         XCTAssertFalse(microphone.capturing)
     }
-    func testSuppliedCommandAudioIsUsedWithoutOpeningOrExportingAnotherMicrophone() async throws {
-        let sample = VoiceAudioSample(samples: [0], sampleRate: 16000)
-        do {
-            _ = try await app.attemptVerification(capturedAudio: sample)
-            XCTFail("Silence must be rejected locally before contacting any service")
-        } catch {
-            XCTAssertEqual(microphone.exports, 0)
-            XCTAssertEqual(microphone.starts, 0)
-        }
+
+    func testLiveListeningRetriesWhenANewOutputDeviceFirstRefusesInput() async {
+        let flaky = FlakyMicrophone(failures: 2)
+        app = AppState(micManager: flaky,
+            logger: Logger(logURL: directory.appendingPathComponent("commands.log")),
+            dbManager: DBManager(configuration: [:]), intentLog: IntentRouterLog(enabled: false), activateServices: false)
+        app.resumeListeningAfterInterruption(retryDelays: [0.01, 0.01, 0.01, 0.01])
+        for _ in 0..<200 where !app.micActive { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(app.micActive)
+        XCTAssertEqual(flaky.starts, 3)
+        app.stopMicrophone()
     }
 
-    func testRecentAudioHistoryRetainsOnlyTheNewestSamplesInOrder() throws {
-        let history = try XCTUnwrap(RecentAudioHistory(sampleRate: 4, maxSeconds: 2))
-        XCTAssertTrue(history.snapshot(seconds: 2).samples.isEmpty)
-        let first: [Float] = [0, 1, 2, 3, 4, 5]
-        let wrapped: [Float] = [6, 7, 8, 9, 10]
-        first.withUnsafeBufferPointer { history.append($0) }
-        wrapped.withUnsafeBufferPointer { history.append($0) }
-        XCTAssertEqual(history.snapshot(seconds: 2).samples, Array(3...10).map(Float.init))
-        XCTAssertEqual(history.snapshot(seconds: 0.5).samples, [9, 10])
-        let oversized = Array(11...22).map(Float.init)
-        oversized.withUnsafeBufferPointer { history.append($0) }
-        XCTAssertEqual(history.snapshot(seconds: 2).samples, Array(15...22).map(Float.init))
+    func testStoppingByHandEndsTheRetries() async {
+        let flaky = FlakyMicrophone(failures: 100)
+        app = AppState(micManager: flaky,
+            logger: Logger(logURL: directory.appendingPathComponent("commands.log")),
+            dbManager: DBManager(configuration: [:]), intentLog: IntentRouterLog(enabled: false), activateServices: false)
+        app.resumeListeningAfterInterruption(retryDelays: [0.01, 0.3, 0.01])
+        for _ in 0..<100 where flaky.starts == 0 { try? await Task.sleep(for: .milliseconds(5)) }
+        app.stopMicrophone()
+        try? await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(flaky.starts, 1)
     }
+}
 
-    func testVoiceSampleEncodesFloatWavAndMeasuresItsSamples() throws {
-        let url = directory.appendingPathComponent("level.wav")
-        let sample = VoiceAudioSample(samples: [0.125, -0.125], sampleRate: 16000)
-        XCTAssertEqual(sample.rms, 0.125, accuracy: 0.0001)
-        XCTAssertEqual(VoiceAudioSample(samples: [.nan], sampleRate: 16000).rms, 0)
-        try sample.waveData().write(to: url)
-        let file = try AVAudioFile(forReading: url)
-        XCTAssertEqual(file.length, 2)
-        XCTAssertEqual(file.processingFormat.sampleRate, 16000)
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 2))
-        try file.read(into: buffer)
-        XCTAssertEqual(Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: 2)), sample.samples)
+/// Refuses input a few times, as macOS does while a new audio device settles.
+private final class FlakyMicrophone: AudioCapturing {
+    var failures: Int
+    var starts = 0
+    init(failures: Int) { self.failures = failures }
+    @MainActor
+    func startListeningWithPermission(onLevelUpdate: @escaping (Float) -> Void,
+                                     onAudioBuffer: ((AVAudioPCMBuffer) -> Void)?) async throws {
+        starts += 1
+        if starts <= failures { throw DesktopUIError("Failed to create tap due to format mismatch") }
     }
-
+    func stopListening() {}
 }

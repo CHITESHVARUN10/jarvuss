@@ -445,13 +445,11 @@ def main() -> int:
             "macos": inventory(args.app / "Contents/MacOS"),
             "resources": inventory(args.app / "Contents/Resources"),
             "intent_model": inventory(args.app / "Contents/Resources/backend/models/intent-t5-small"),
-            "native_voice": inventory(args.app / "Contents/Resources/native/voice"),
         },
         "model_files": {
             "whisper": (Path.home() / "Library/Application Support/AgentTalk/models/ggml-large-v3-turbo.bin").stat().st_size,
             "intent_encoder": (args.app / "Contents/Resources/backend/models/intent-t5-small/encoder_model_quantized.onnx").stat().st_size,
             "intent_decoder": (args.app / "Contents/Resources/backend/models/intent-t5-small/decoder_model_merged_quantized.onnx").stat().st_size,
-            "voice_encoder": (args.app / "Contents/Resources/native/voice/speaker_encoder.onnx").stat().st_size,
         },
     }
     completed = False

@@ -125,9 +125,9 @@ final class ActionExecutor {
                                 message: result.message, verification: result.verification)
 
         case .closeApp(let name):
-            let result = appController.closeResult(appName: name)
+            let result = await appController.close(appName: name)
             return ActionResult(action: action, success: result.success,
-                                message: result.message)
+                                message: result.message, verification: result.verification)
 
         case .systemInfo(let infoAction):
             return await executeSystemInfo(infoAction)

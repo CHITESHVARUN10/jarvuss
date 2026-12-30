@@ -48,7 +48,6 @@ async function copyText(value) {
 /* ------------------------------------------------------------------ orbs */
 Orb.main = Orb.add($('#orbMain'), S.orb);
 Orb.preview = Orb.add($('#orbPreview'), S.orb);
-const voicePrint = Orb.add($('#voiceprint'), 'lattice');
 
 /* ------------------------------------------------------------------ appearance */
 function applyLook() {
@@ -224,24 +223,51 @@ function dropTurn(turn) {
   turn.remove();
   if (!stream.children.length) setSession(false);
 }
+const STEP_STATES = {done: ['check', 'Done'], failed: ['close', 'Failed'], skipped: ['minus', 'Not run'], unknown: ['minus', 'No separate result']};
+const CAUSES = [['unknown', 'Not sure why'], ['transcription', 'Misheard me'], ['intent', 'Misunderstood me'], ['arguments', 'Wrong app or detail'], ['execution', 'The action failed']];
+function elapsed(ms) {
+  const value = Number(ms);
+  return value < 1000 ? `${Math.round(value)} ms` : value < 60000 ? `${(value / 1000).toFixed(1)} s` : `${Math.floor(value / 60000)} min ${Math.round(value % 60000 / 1000)} s`;
+}
+// Each step carries its own outcome; the heading sums them up. A message
+// that a step already shows is not repeated above the list.
+function resultView(result) {
+  const steps = result.steps, done = steps.filter(step => step.state === 'done').length;
+  const [tone, glyph, badge] = result.outcome === 'success' ? ['done', 'check', 'Done']
+    : result.outcome === 'cancelled' ? ['skipped', 'minus', 'Cancelled']
+    : result.outcome === 'partialFailure' ? ['partly', 'info', 'Partly done'] : ['failed', 'close', 'Needs attention'];
+  const listed = steps.length > 1;
+  const shown = listed ? steps.map(step => step.message).filter(Boolean).join('\n') : '';
+  return {
+    tone, glyph, badge, time: elapsed(result.ms),
+    count: listed && steps.every(step => step.state !== 'unknown') ? `${done} of ${steps.length} steps` : '',
+    message: shown && shown === result.message ? '' : result.message || badge,
+    steps: listed ? steps.map(step => step.state === 'done' ? {state: step.state, text: step.message || step.title, detail: ''}
+      : {state: step.state, text: step.title, detail: step.message || (step.state === 'skipped' ? 'Not run' : '')}) : [],
+    files: steps.some(step => step.title.startsWith('File search:') && step.state === 'done')
+  };
+}
 function commandResult(result) {
   const turn = pendingTurns.get(result.id) ?? addTurn(result.command, 'Command');
   pendingTurns.delete(result.id);
   const body = $('.reply', turn);
-  const success = result.outcome === 'success';
-  const badge = success ? 'Handled' : result.outcome === 'cancelled' ? 'Cancelled' : 'Needs attention';
-  body.innerHTML = `<div class="reply-text">${esc(result.message)}</div>
-    ${result.steps.length ? `<div class="steps">${result.steps.map(step => `<div class="step ${success ? 'done' : 'fail'}">${icon(success ? 'check' : 'close')}<span>${esc(step)}</span></div>`).join('')}</div>` : ''}
-    <div class="reply-meta"><span class="pill ${success ? '' : result.outcome === 'cancelled' ? 'warn' : 'bad'}">${badge}</span><span>${Number(result.ms)} ms</span>
-      <span class="acts">${result.steps.some(step => step.startsWith('File search:')) ? `<button class="mini" data-files>${icon('search')}Show results</button>` : ''}<button class="mini" data-correct>${icon('edit')}Correct</button></span></div>
-    <form class="correct" hidden><input class="field" placeholder="What should Jarvis have done?" maxlength="4096" required aria-label="Correction"><button class="cta">Save</button></form>`;
+  const view = resultView(result);
+  body.className = 'reply ' + view.tone;
+  body.innerHTML = `<div class="reply-head"><span class="mark ${view.tone}">${icon(view.glyph)}</span>${view.steps.length ? `<b>${esc(view.badge)}</b>` : `<div class="reply-text" aria-label="${esc(view.badge + ': ' + view.message)}">${esc(view.message)}</div>`}${view.count ? `<span class="count">${esc(view.count)}</span>` : ''}</div>
+    ${view.steps.length && view.message ? `<div class="reply-text">${esc(view.message)}</div>` : ''}
+    ${view.steps.length ? `<ol class="steps">${view.steps.map(step => `<li class="step ${step.state}"><span class="mark ${step.state}" role="img" aria-label="${STEP_STATES[step.state][1]}">${icon(STEP_STATES[step.state][0])}</span><div>${esc(step.text)}${step.detail ? `<small>${esc(step.detail)}</small>` : ''}</div></li>`).join('')}</ol>` : ''}
+    <div class="reply-meta"><span>${view.time}</span>
+      <span class="acts">${view.files ? `<button class="mini" data-files>${icon('search')}Show results</button>` : ''}${view.tone === 'done' ? '' : `<button class="mini" data-again>${icon('undo')}Try again</button>`}<button class="mini" data-correct>${icon('edit')}Correct</button></span></div>
+    <form class="correct" hidden><input class="field" name="intended" placeholder="What should Jarvis have done?" maxlength="4096" required aria-label="Correction">
+      <select name="cause" aria-label="What went wrong">${CAUSES.map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select><button class="cta">Save</button></form>`;
   const form = $('.correct', body);
-  $('[data-correct]', body).onclick = () => { form.hidden = !form.hidden; if (!form.hidden) $('input', form).focus(); };
+  $('[data-correct]', body).onclick = () => { form.hidden = !form.hidden; if (!form.hidden) { $('input', form).focus({preventScroll: true}); form.scrollIntoView({block: 'nearest'}); } };
   $('[data-files]', body)?.addEventListener('click', () => openSpot());
+  $('[data-again]', body)?.addEventListener('click', () => runCommand(result.command, 'Again'));
   form.onsubmit = async event => {
     event.preventDefault();
     const intended = $('input', form).value.trim();
-    if (intended && await act('correction', {requestID: result.id ?? '', heard: result.command, intended})) {
+    if (intended && await act('correction', {requestID: result.id ?? '', heard: result.command, intended, cause: $('select', form).value})) {
       form.hidden = true; toast('Correction saved on this Mac');
     }
   };
@@ -340,26 +366,21 @@ function folderOptions(selected) {
 }
 function controls() {
   dialog('controls', 'Quick controls', `
-    ${line('Output volume', '', `<span class="range"><input type="range" min="0" max="100" data-volume aria-label="Output volume"><span data-volume-label>—</span></span>`)}
-    ${line('Verify commands', '', switchFor('verifyAction', 'Verify commands'))}
+    ${line('Output volume', '', slider('volume', 'Output volume'))}
     ${line('Spoken replies', '', switchFor('spoken', 'Spoken replies'))}
     ${line('Hands-free', 'Listen for “Jarvis” while live listening is on.', `<select id="handsFree" aria-label="Hands-free mode"><option value="off">On demand</option><option value="on">Always on</option></select>`)}
     ${line('Workspace folder', '', `<select class="folder-select" aria-label="Workspace folder">${folderOptions(S.scope)}</select>`)}
-    <div class="row-actions"><button class="plain" data-goto="voice">Manage voice profile</button><button class="plain" data-sheet="behavior">Assistant behavior</button></div>`, {pop: true});
+    <div class="row-actions"><button class="plain" data-sheet="behavior">Assistant behavior</button></div>`, {pop: true});
   $('#handsFree').onchange = event => act('handsFree', {enabled: event.target.value === 'on'});
   syncControls();
 }
 function syncControls() {
   if (!state) return;
   const a = state.assistant, select = $('#handsFree');
-  if (select) { select.value = a.handsFree ? 'on' : 'off'; select.disabled = !a.live || (!a.canUseVoiceMode && !a.handsFree); }
+  if (select) { select.value = a.handsFree ? 'on' : 'off'; select.disabled = !a.live; }
   renderVolume(state.volume);
 }
 $('#quickControls').onclick = controls;
-sheetEl.addEventListener('click', event => {
-  const target = event.target.closest('[data-goto]');
-  if (target) { closeSheet(); navigate(target.dataset.goto, 'recognition'); }
-});
 function modelsMenu() {
   const current = state?.preferences.shortcutEngine;
   dialog('models', 'Shortcut speech', $$('#shortcutModel option').map(option =>
@@ -383,7 +404,7 @@ function behaviorSheet() {
     ${line('Spoken replies', 'Read confirmations aloud.', switchFor('spoken', 'Spoken replies'))}
     ${line('Hands-free mode', 'Listen for the wake word while live listening is on.', switchFor('handsFree', 'Hands-free mode'))}
     ${line('Follow-up window', 'Seconds to give the next command without saying “Jarvis”.', '<span class="unit"><input class="field num" type="number" min="1" max="10" data-pref="timeout" aria-label="Follow-up window">sec</span>')}
-    ${line('More controls', 'Session memory and assistant details.', nativeButton('Open', 'settingsDetails', {group: 'behavior'}))}
+    ${line('Memory limit', 'Jarvis quits if it ever uses more than this.', `<select data-pref="memoryLimit" aria-label="Memory limit"><option value="0">Off</option>${[2, 4, 6, 8].map(gb => `<option value="${gb}">${gb} GB</option>`).join('')}</select>`)}
   </div><p class="note">These settings are stored on this Mac.</p>`);
 }
 document.addEventListener('click', event => { if (event.target.closest('[data-sheet="behavior"]')) behaviorSheet(); });
@@ -421,20 +442,38 @@ function renderPreferences(preferences) {
   for (const id of ['#engShortcut', '#buildSpeech']) text(id, NAMES[preferences.shortcutEngine] ?? preferences.shortcutEngine);
   text('#engIntent', preferences.rust ? 'T5 Small on Rust' : 'System routing');
 }
-function renderVolume(volume) {
-  $$('[data-volume]').forEach(slider => {
-    slider.disabled = !volume.writable;
-    if (document.activeElement !== slider) slider.value = volume.level ?? 0;
-    const label = slider.parentElement.querySelector('[data-volume-label]');
-    if (label && document.activeElement !== slider) text(label, volume.level === null ? '—' : volume.level + '%');
-  });
+let draggedRange;
+document.addEventListener('pointerdown', event => { draggedRange = event.target.matches?.('input[type="range"]') ? event.target : undefined; });
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { draggedRange = undefined; });
+function showLevel(slider, level, enabled = true) {
+  slider.disabled = !enabled;
+  if (slider === draggedRange || document.activeElement === slider) return;
+  slider.value = level ?? 0;
+  text(slider.parentElement.querySelector('[data-level-label]'), level === null || level === undefined ? '—' : level + '%');
 }
+function renderVolume(volume) {
+  $$('[data-level="volume"]').forEach(slider => showLevel(slider, volume.level, volume.writable));
+  $$('[data-fill="output"]').forEach(node => text(node, volume.output || 'No output device'));
+  $$('[data-fill="volumeDetail"]').forEach(node => text(node, volume.writable ? 'Controls the current output.' : volume.detail || 'macOS cannot set the volume of this output.'));
+  $$('[data-mute]').forEach(control => { control.setAttribute('aria-checked', volume.muted); control.disabled = !volume.canMute; });
+}
+function renderDisplay(display) {
+  for (const key of ['brightness', 'contrast']) $$(`[data-level="${key}"]`).forEach(slider => showLevel(slider, display[key]));
+  $$('[data-fill="profile"]').forEach(node => text(node, display.profile));
+  $$('[data-fill="recovery"]').forEach(node => text(node, (display.status || 'Resets brightness and software dimming.') +
+    (display.shortcut ? ' Works any time with ⇧⌘R.' : ' The ⇧⌘R shortcut is used by another app.')));
+  $$('[data-action="restoreDisplay"]').forEach(button => { button.disabled = display.restoring; });
+}
+const slider = (key, label) => `<span class="range"><input type="range" min="0" max="100" data-level="${key}" aria-label="${esc(label)}"><span data-level-label>—</span></span>`;
 document.addEventListener('input', event => {
-  if (!event.target.matches('[data-volume]')) return;
-  text(event.target.parentElement.querySelector('[data-volume-label]'), event.target.value + '%');
+  if (event.target.matches('[data-level]')) text(event.target.parentElement.querySelector('[data-level-label]'), event.target.value + '%');
 });
 document.addEventListener('change', event => {
-  if (event.target.matches('[data-volume]')) act('volume', {level: Number(event.target.value)});
+  if (event.target.matches('[data-level]')) act(event.target.dataset.level, {level: Number(event.target.value)});
+});
+document.addEventListener('click', event => {
+  const control = event.target.closest('[data-mute]');
+  if (control && !control.disabled) act('mute', {muted: control.getAttribute('aria-checked') !== 'true'});
 });
 function renderFolders() {
   const options = [{path: ''}, ...state.folders];
@@ -443,40 +482,6 @@ function renderFolders() {
 }
 
 /* ------------------------------------------------------------------ voice */
-function renderVoice(voice) {
-  const active = voice.phase === 'active' || voice.phase === 'preparing';
-  voicePrint.listening = voice.phase === 'active';
-  Orb.wake();
-  text('#profileBadge', voice.ready ? 'Profile ready' : 'No profile yet');
-  $('#profileBadge').classList.toggle('ok', voice.ready);
-  $('#enrollFlow').hidden = !active;
-  $('#enrollStart').hidden = active || voice.ready;
-  $('#enrollStart').disabled = voice.resetting;
-  text('#enrollStart', voice.phase === 'paused' ? 'Resume enrollment' : 'Start enrollment');
-  $('#enrollRetrain').disabled = active || !voice.ready || voice.resetting;
-  $('#enrollClear').disabled = active || (!voice.ready && !voice.count) || voice.resetting;
-  text('#enrollBlurb', voice.ready ? 'Jarvis recognises your voice. Retrain if your setup or microphone changes.' :
-    `Read ${voice.phrases} short phrases, ${voice.repetitions === 3 ? 'three' : voice.repetitions} times each. It takes about four minutes and the profile never leaves this Mac.`);
-  text('#enrollStep', `Phrase ${Math.min(voice.index + 1, voice.phrases)} of ${voice.phrases}`);
-  text('#enrollPhrase', voice.phrase ? `“${voice.phrase}”` : '');
-  text('#enrollHint', voice.notice || 'Read the phrase aloud.');
-  const total = voice.phrases * voice.repetitions;
-  $('#enrollBar').setAttribute('aria-valuemax', total);
-  $('#enrollBar').setAttribute('aria-valuenow', voice.count);
-  $('#enrollBar > i').style.width = (total ? Math.min(100, 100 * voice.count / total) : 0) + '%';
-  $$('#enrollSamples i').forEach((sample, i) => sample.classList.toggle('on', i < voice.matches));
-  $('#enrollRec').hidden = !voice.awaiting;
-  $('#simSlider').disabled = !voice.ready;
-  controlValue('simSlider', voice.threshold); updateThreshold();
-}
-for (const [selector, operation] of [['#enrollStart', 'start'], ['#enrollPause', 'pause'], ['#enrollRetrain', 'retrain'], ['#enrollClear', 'clear']]) {
-  $(selector).onclick = () => act('enrollment', {operation});
-}
-$('#enrollRec').onclick = () => act('nextPhrase');
-function updateThreshold() { text('#simVal', Number($('#simSlider').value).toFixed(2)); }
-$('#simSlider').oninput = updateThreshold;
-$('#simSlider').onchange = event => pref('threshold', event.target.value);
-
 let dictation = {formatted: '', original: ''}, showOriginal = false;
 function renderDictation() {
   if (!dictation.original) showOriginal = false;
@@ -655,37 +660,40 @@ function openSub(page) {
   subpage = page;
   $('#generalMain').hidden = true; $('#generalSub').hidden = false; $('#settingsSeg').hidden = true;
   renderSub(); $('#crumb').focus();
+  if (page === 'display') act('displayOpened');
 }
 function closeSub() {
   subpage = ''; $('#generalMain').hidden = false; $('#generalSub').hidden = true; $('#settingsSeg').hidden = false;
 }
 function renderSub() {
   if (!subpage) return;
-  const {folders, setup, volume} = state;
-  const more = nativeButton('More controls', 'settingsDetails', {group: subpage});
+  const {folders, setup} = state;
   const content = {
-    display: () => section('Displays', [
-      line('Display controls', 'Brightness, contrast and display mode.', more),
-      line('Restore display visibility', 'Reset brightness and software dimming. Works any time with ⇧⌘R.', nativeButton('Restore', 'command', {text: 'restore display visibility'}))
+    display: () => section('Display', [
+      line('Brightness', '', slider('brightness', 'Brightness')),
+      line('Contrast', 'For external displays that support it.', slider('contrast', 'Contrast')),
+      line('Display mode', '', '<span class="value" data-fill="profile"></span>'),
+      `<div class="line"><div>Restore display visibility<small data-fill="recovery"></small></div>${nativeButton('Restore', 'restoreDisplay')}</div>`
     ]) + section('Sound', [
-      line('Output volume', 'Control the current system output.', `<span class="range"><input type="range" min="0" max="100" value="${volume.level ?? 0}" ${volume.writable ? '' : 'disabled'} aria-label="Output volume" data-volume><span data-volume-label>${volume.level === null ? '—' : volume.level + '%'}</span></span>`)
+      line('Output', '', '<span class="value" data-fill="output"></span>'),
+      `<div class="line"><div>Output volume<small data-fill="volumeDetail"></small></div>${slider('volume', 'Output volume')}</div>`,
+      line('Mute', '', '<button role="switch" data-mute aria-label="Mute" aria-checked="false"><span class="toggle"></span></button>'),
+      line('Sound settings', 'Choose another output in System Settings.', nativeButton('Open', 'soundSettings'))
     ]),
-    files: () => section('Project folders', [
-      ...folders.filter(folder => folder.custom).map(folder => line(folder.name, folder.path, '')),
-      line('Project roots and aliases', 'Choose where Jarvis looks for projects.', nativeButton('Add project root', 'chooseFolder', {kind: 'project'})),
-      line('Search locations', 'Choose folders for file search.', nativeButton('Add search folder', 'chooseFolder', {kind: 'search'})),
-      line('Manage locations', 'Edit aliases and inspect indexed folders.', more)
-    ]),
+    files: () => folderSection('Project folders', 'root', 'Each folder inside is a project you can open by name.', 'Add project folder', 'project')
+      + folderSection('Named projects', 'alias', 'The name is what you say to open the project.', 'Add project', 'alias')
+      + folderSection('Search locations', 'search', 'Extra folders for file search.', 'Add search folder', 'search'),
     services: () => section('Local services', [
-      line('Ollama', setup.ollama, nativeButton('Details', 'setupDetails', {topic: 'ollama'})),
-      line('Backend helper', setup.helper, nativeButton('Details', 'setupDetails', {topic: 'helper'}))
+      line('Ollama', setup.ollama, setupButton('ollama')),
+      line('Local helper', setup.helper, setupButton('helper'))
     ]) + section('PostgreSQL', [
       line('Event logging', 'Write command activity to your database.', switchFor('eventLog', 'Event logging')),
-      line('Connection', setup.postgres, nativeButton('Configure', 'setupDetails', {topic: 'postgres'}))
-    ]) + section('Spotify', [line('Spotify desktop app', setup.spotify, nativeButton('Details', 'setupDetails', {topic: 'spotify'}))]),
+      line('Connection', setup.postgres, setupButton('postgres', 'Configure'))
+    ]) + section('Spotify', [line('Spotify desktop app', setup.spotify, setupButton('spotify'))]),
     safeguards: () => section('Command safeguards', [
-      line('Command safeguards', 'Command limits and review prompts.', more),
-      line('Privileged commands', 'Actions that need administrator access.', '<span class="pill bad">Always blocked</span>')
+      line('Destructive actions', 'Jarvis never deletes files or erases disks.', '<span class="pill bad">Always blocked</span>'),
+      line('Privileged commands', 'Actions that need administrator access.', '<span class="pill bad">Always blocked</span>'),
+      line('Package installs', 'Jarvis shows the source and installs nothing.', '<span class="pill warn">Preview only</span>')
     ]) + section('Diagnostics', [
       line('Dictation diagnostics', 'Development logs for raw input and timings.', switchFor('dictationLog', 'Dictation diagnostics')),
       line('Diagnostics', 'Session logs and crash reports stay on this Mac.', nativeButton('Open logs', 'openLogs'))
@@ -693,10 +701,26 @@ function renderSub() {
   };
   const root = $('#subContent');
   const html = `<h2 class="subhead">${esc(SUB_TITLES[subpage])}</h2>` + content[subpage]();
-  if (root.dataset.content === html || (root.dataset.page === subpage && root.contains(document.activeElement))) return;
+  const focused = root.contains(document.activeElement) ? document.activeElement : null;
+  if (root.dataset.content === html || (root.dataset.page === subpage && focused?.matches('input, select'))) return;
+  const position = focused ? $$('button', root).indexOf(focused) : -1;
   root.dataset.content = html; root.dataset.page = subpage; root.innerHTML = html;
-  renderPreferences(state.preferences);
+  if (position >= 0) $$('button', root)[position]?.focus({preventScroll: true});
+  renderPreferences(state.preferences); renderVolume(state.volume); renderDisplay(state.display);
 }
+function folderSection(title, kind, help, label, choose) {
+  const rows = state.folders.filter(folder => folder.kind === kind).map(folder =>
+    `<div class="line folder-row"><div><input class="field" data-rename="${esc(folder.id)}" value="${esc(folder.name)}" maxlength="128" aria-label="Name of ${esc(folder.path)}"><small>${esc(folder.path)}</small></div>
+      <button class="icon" data-action="removeFolder" data-args="${esc(JSON.stringify({id: folder.id}))}" aria-label="Remove ${esc(folder.name)} from Jarvis" title="Remove from Jarvis">${icon('close')}</button></div>`);
+  return section(title, [...rows, line(rows.length ? 'Add another' : 'None yet', help, nativeButton(label, 'chooseFolder', {kind: choose}))]);
+}
+document.addEventListener('change', event => {
+  const input = event.target;
+  if (!input.matches('[data-rename]')) return;
+  const folder = state.folders.find(item => item.id === input.dataset.rename), name = input.value.trim();
+  if (!folder || !name) { input.value = folder?.name ?? ''; return; }
+  act('renameFolder', {id: folder.id, name});
+});
 $$('[data-sub]').forEach(button => button.onclick = () => openSub(button.dataset.sub));
 $('#crumb').onclick = () => { const key = subpage; closeSub(); $(`[data-sub="${key}"]`)?.focus(); };
 
@@ -706,10 +730,10 @@ const ESSENTIALS = [
   ['intentModel', 'Intent command model', 'On-device command understanding.', 'cpu', 'teal'],
   ['ollama', 'Ollama and AI model', 'For answers and multi-step planning.', 'server', 'grey'],
   ['postgres', 'PostgreSQL', 'For activity history and insights.', 'db', 'grey'],
-  ['helper', 'Local helper', 'For voice authentication and native integrations.', 'key', 'orange'],
+  ['helper', 'Local helper', 'For database connections.', 'key', 'orange'],
   ['spotify', 'Spotify', 'For voice-controlled music.', 'music', 'pink']
 ];
-const READY = new Set(['Ready', 'Installed', 'Available', 'Connected', 'Running', 'Healthy', 'Online']);
+const READY = new Set(['Ready', 'Installed', 'Available', 'Connected', 'Configured', 'Running', 'Backend running', 'Healthy', 'Online']);
 function renderModel(model) {
   text('#modelDesc', [model.installed ? `Version ${model.installed} is installed.` : 'No intent model installed.',
     model.latest && model.update ? `Version ${model.latest} is available.` : '', model.message].filter(Boolean).join(' '));
@@ -733,7 +757,7 @@ function renderSetup(setup, model) {
   $('#setupList').innerHTML = ESSENTIALS.map(([id, name, desc, glyph, color]) => {
     const status = statuses[id], ok = READY.has(status);
     return `<div class="line"><div class="lead"><span class="tile ${color}">${icon(glyph)}</span><div>${name}<small>${desc}</small></div></div>
-      <div class="row-actions"><span class="pill ${ok ? 'ok' : 'warn'}">${ok ? icon('check') : ''}${esc(status)}</span>${nativeButton(ok ? 'Details' : 'Set up', 'setupDetails', {topic: id})}</div></div>`;
+      <div class="row-actions"><span class="pill ${ok ? 'ok' : 'warn'}">${ok ? icon('check') : ''}${esc(status === 'Backend running' ? 'Running' : status)}</span>${setupButton(id, ok ? 'Details' : 'Set up')}</div></div>`;
   }).join('');
   $('#speechModels').innerHTML = setup.speechModels.map(m => `<div class="line" id="speech-model-${esc(m.id)}"><div>${esc(m.name)}<small>${esc(m.detail)}</small></div>
     <div class="row-actions">${m.busy ? `<div class="progress"><i style="width:${Math.min(100, Math.max(0, parseFloat(m.status) || 0))}%"></i></div>` : ''}
@@ -745,6 +769,100 @@ function renderSetup(setup, model) {
     }
   }
 }
+/* Setup sheets. The status region follows the app; the forms below it are drawn once, so typing is never lost. */
+const setupButton = (topic, label = 'Details') => `<button class="plain" data-setup="${topic}">${esc(label)}</button>`;
+const setupStep = (label, operation, style = 'plain') => ({label, operation, style});
+const SETUP = {
+  microphone: ({setup}) => setup.microphone === 'Ready'
+    ? {ok: true, title: 'Microphone access is on', detail: 'Jarvis listens only while you record or use live listening.', steps: [setupStep('Open System Settings', 'settings')]}
+    : {title: 'Jarvis needs the microphone', detail: 'It is used for voice commands, dictation and live listening. Audio stays on this Mac.', steps: [setupStep('Allow microphone', 'request', 'cta'), setupStep('Open System Settings', 'settings')]},
+  accessibility: ({setup}) => setup.accessibility === 'Ready'
+    ? {ok: true, title: 'Accessibility access is on', detail: 'Jarvis can type dictation at your cursor and control apps.', steps: [setupStep('Open System Settings', 'settings')]}
+    : {title: 'Jarvis needs Accessibility access', detail: 'It lets Jarvis type dictation at your cursor and control apps.',
+      list: ['Open System Settings.', 'Turn on Jarvis under Privacy & Security → Accessibility.', 'If Jarvis is on already but this still shows, turn it off and on again.'], steps: [setupStep('Open System Settings', 'settings', 'cta')]},
+  intentModel: ({model}) => ({
+    ok: !!model.installed && !model.damaged,
+    title: model.damaged ? 'The model needs repair' : model.installed ? `Version ${model.installed} is installed` : 'The model is not installed',
+    detail: ['Understands your commands on this Mac.', model.message || (model.latest && model.update ? `Version ${model.latest} is available.` : '')].filter(Boolean).join(' '),
+    busy: model.busy, progress: model.downloading ? model.progress : null,
+    actions: model.downloading ? nativeButton('Cancel', 'cancelModel')
+      : (model.installed && !model.update ? '' : nativeButton(model.installed ? 'Install update' : 'Download model', 'installModel', {}, 'cta'))
+        + nativeButton('Check for updates', 'checkModel') + (model.installed ? setupAction('intentModel', setupStep('Reinstall', 'reinstall')) : '')
+  }),
+  ollama: ({setup: {details: d}}) => !d.ollamaInstalled && !d.ollamaRunning
+    ? {title: 'Ollama is not installed', detail: 'It answers questions and plans longer requests on this Mac.', steps: [setupStep('Install Ollama', 'install', 'cta')]}
+    : !d.ollamaRunning ? {title: 'Ollama is not running', detail: 'Start it to use answers and longer plans.', steps: [setupStep('Start Ollama', 'start', 'cta')]}
+    : !d.ollamaModel ? {title: 'The AI model is missing', detail: `Ollama is running. Download ${d.ollamaModelName} to finish.`, steps: [setupStep('Download model', 'pull', 'cta')]}
+    : {ok: true, title: 'Ollama is ready', detail: `${d.ollamaModelName} is installed.`, steps: []},
+  helper: ({setup}) => setup.helper === 'Backend running'
+    ? {ok: true, title: 'The helper is running', detail: 'It handles database connections.', steps: [setupStep('Restart helper', 'start')]}
+    : {title: setup.helper === 'Backend off' ? 'The helper is off' : setup.helper, detail: 'It handles database connections. In Automatic mode it starts when needed.', steps: [setupStep('Start helper', 'start', 'cta')]},
+  postgres: ({setup: {postgres, details: d}}) => ({
+    ok: d.postgresConfigured,
+    title: d.postgresConfigured ? `Connected to ${d.postgres.database}` : 'No database connected',
+    detail: d.postgresConfigured ? `${d.postgres.user} at ${d.postgres.host}:${d.postgres.port} · ${postgres}` : d.postgresRunning ? 'A database server is running on this Mac.' : 'Optional. It keeps your activity history.',
+    steps: d.postgresConfigured ? [setupStep('Test connection', 'test')] : d.postgresRunning ? [] : [setupStep('Install and start PostgreSQL', 'install')]
+  }),
+  spotify: ({setup: {details: d}}) => d.spotifyInstalled
+    ? {ok: true, title: 'Spotify is installed', detail: 'Jarvis controls the Spotify app. macOS may ask you to allow it the first time.', steps: [setupStep('Open Spotify', 'open'), setupStep('Automation settings', 'settings')]}
+    : {title: 'Spotify is not installed', detail: 'Install the Spotify desktop app to play music by voice.', steps: []}
+};
+const setupAction = (topic, {label, operation, style}) => `<button class="${style}" data-setup-run="${operation}" data-topic="${topic}">${esc(label)}</button>`;
+const setupTopic = () => currentDialog.startsWith('setup:') ? currentDialog.slice(6) : '';
+function setupSheet(topic) {
+  if (!state || !Object.hasOwn(SETUP, topic)) return;
+  dialog('setup:' + topic, ESSENTIALS.find(([id]) => id === topic)[1], `<div id="setupStatus"></div>${topic === 'helper' ? `<div class="group">
+    ${line('When to run', '', '<select data-pref="helperMode" aria-label="When to run the helper"><option value="automatic">Automatic</option><option value="always">Always running</option><option value="off">Off</option></select>')}</div>` : ''}
+    ${topic === 'postgres' ? postgresForms() : ''}`);
+  if (topic === 'postgres') {
+    segment('#pgMode', 'mode', mode => { $('#pgCreate').hidden = mode !== 'create'; $('#pgExisting').hidden = mode !== 'existing'; });
+    for (const [selector, operation] of [['#pgCreate', 'create'], ['#pgExisting', 'save']]) $(selector).onsubmit = async event => {
+      event.preventDefault();
+      const form = event.target;
+      await act('setupAction', {topic, operation, fields: Object.fromEntries(new FormData(form))});
+      $$('input[type="password"]', form).forEach(field => { field.value = ''; });
+    };
+  }
+  renderSetupSheet();
+  act('setupOpened', {topic});
+}
+function postgresForms() {
+  const {postgres: saved, administrator} = state.setup.details;
+  const field = (name, label, value = '', extra = '') => `<label>${label}<input class="field" name="${name}" value="${esc(value)}" maxlength="256" autocomplete="off" spellcheck="false" ${extra}></label>`;
+  return `<div class="segment" id="pgMode" role="group" aria-label="Database"><button data-mode="create" aria-pressed="true">Create on this Mac</button><button data-mode="existing" aria-pressed="false">Use an existing one</button></div>
+    <form id="pgCreate"><div class="fields">${field('database', 'Database', saved.database || 'jarvis', 'required')}${field('user', 'User', saved.user || 'jarvis', 'required')}</div>
+      ${field('password', 'Password', '', 'type="password" placeholder="Leave empty to create one"')}
+      <details class="more"><summary><span class="go-wrap">${icon('next')}</span>Administrator</summary><div class="fields">${field('administrator', 'Name', administrator)}${field('administratorPassword', 'Password', '', 'type="password" placeholder="Usually empty"')}</div></details>
+      <div class="row-actions"><button class="cta" data-setup-submit>Create database</button></div></form>
+    <form id="pgExisting" hidden><div class="fields">${field('host', 'Host', saved.host || '127.0.0.1', 'required')}${field('port', 'Port', saved.port || '5432', 'inputmode="numeric" pattern="[0-9]{1,5}"')}${field('database', 'Database', saved.database, 'required')}${field('user', 'User', saved.user, 'required')}</div>
+      ${field('password', 'Password', '', 'type="password" placeholder="Leave empty to keep the saved one"')}
+      <div class="row-actions"><button class="cta" data-setup-submit>Save connection</button></div></form>
+    <p class="note">Passwords are kept in your Mac’s Keychain.</p>`;
+}
+function renderSetupSheet() {
+  const topic = setupTopic(), root = $('#setupStatus');
+  if (!topic || !root) return;
+  const view = SETUP[topic](state), d = state.setup.details;
+  const working = d.busy === topic, notice = d.notice?.topic === topic ? d.notice : null;
+  const actions = view.actions ?? view.steps.map(step => setupAction(topic, step)).join('');
+  const html = `<div class="setup-state ${view.ok ? 'ok' : ''}"><span class="mark ${view.ok ? 'done' : 'partly'}">${icon(view.ok ? 'check' : 'info')}</span><div><b>${esc(view.title)}</b><p>${esc(view.detail)}</p></div></div>
+    ${view.list ? `<ol class="how">${view.list.map(item => `<li>${esc(item)}</li>`).join('')}</ol>` : ''}
+    ${view.progress != null ? `<div class="progress"><i style="width:${Number(view.progress)}%"></i></div>` : ''}
+    ${working ? `<p class="setup-note" role="status"><span class="busy"></span><span>${esc(d.progress || 'Working…')}</span></p>` : notice ? `<p class="setup-note ${notice.failed ? 'bad' : ''}" role="status">${esc(notice.text)}</p>` : ''}
+    ${actions ? `<div class="row-actions">${actions}</div>` : ''}`;
+  if (root.dataset.content !== html) {
+    const position = root.contains(document.activeElement) ? $$('button', root).indexOf(document.activeElement) : -1;
+    root.dataset.content = html; root.innerHTML = html;
+    if (position >= 0) ($$('button', root)[position] ?? sheetEl).focus({preventScroll: true});
+  }
+  $$('[data-setup-run], [data-setup-submit]', sheetEl).forEach(button => { button.disabled = !!d.busy; });
+}
+document.addEventListener('click', event => {
+  const opener = event.target.closest('[data-setup]'), run = event.target.closest('[data-setup-run]');
+  if (opener) setupSheet(opener.dataset.setup);
+  if (run && !run.disabled) act('setupAction', {topic: run.dataset.topic, operation: run.dataset.setupRun});
+});
+
 $('#runnerToggle').onclick = () => {
   const runner = $('#runner'); runner.hidden = !runner.hidden;
   text('#runnerToggle', runner.hidden ? 'Start test runner' : 'Close test runner');
@@ -924,9 +1042,9 @@ function updateDesktop(snapshot) {
   if (changed('preferences')) renderPreferences(snapshot.preferences);
   if (changed('assistant')) renderAssistant(snapshot.assistant);
   if (changed('volume')) renderVolume(snapshot.volume);
-  if (changed('voice')) renderVoice(snapshot.voice);
+  if (changed('display')) renderDisplay(snapshot.display);
   if (changed('model')) renderModel(snapshot.model);
-  if (changed('setup') || changed('model')) renderSetup(snapshot.setup, snapshot.model);
+  if (changed('setup') || changed('model')) { renderSetup(snapshot.setup, snapshot.model); renderSetupSheet(); }
   if (changed('dictation')) { dictation = snapshot.dictation; renderDictation(); }
   if (changed('recent')) renderRecent(snapshot.recent);
   if (changed('folders')) renderFolders();
@@ -960,7 +1078,6 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (key === 'k') { event.preventDefault(); openSpot(); }
-  else if (key === 'o') { event.preventDefault(); pref('verifyAction', !state?.preferences.verifyAction); }
   else if (/^[1-6]$/.test(key) && shade.hidden) { event.preventDefault(); navigate(Object.keys(TITLES)[Number(key) - 1]); }
 });
 

@@ -135,14 +135,12 @@ struct RailView: View {
         .accessibilityLabel(item.title)
     }
 
-    /// Setup: wizard not finished. Voice: profile not ready. Connections:
+    /// Setup: wizard not finished. Connections:
     /// Spotify expired/missing or PG off.
     private func showsBadge(for item: RailSection) -> Bool {
         switch item {
         case .setup:
             return !appState.setupCompleted
-        case .voice:
-            return !appState.voiceProfileReady
         case .appearance:
             return false
         default:

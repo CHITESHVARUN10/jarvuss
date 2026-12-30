@@ -1,5 +1,8 @@
 # Native runtime migration — 2026-11-07
 
+> Speaker verification was removed from Jarvis on 30 December 2026. The voice
+> sections and benchmark commands below describe earlier builds.
+
 The candidate app uses Rust for intent inference and local backend services,
 including voice enrollment and verification. It ships no Python interpreter,
 venv, FastAPI, PyTorch, NumPy or librosa. Python remains in the repository for

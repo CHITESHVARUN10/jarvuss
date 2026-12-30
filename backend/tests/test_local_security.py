@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import httpx
-import voice_auth_service as service
+import helper_service as service
 from local_auth import HEADER, create_token
 
 
@@ -21,11 +21,18 @@ class LocalAuthTests(unittest.IsolatedAsyncioTestCase):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=service.app), base_url="http://test") as client:
                 for path in ["/health", "/spotify/token", "/spotify/status", "/docs"]:
                     self.assertEqual((await client.get(path)).status_code, 401)
-                for path in ["/postgres/credentials", "/spotify/credentials", "/reset", "/verify", "/parse_intent"]:
+                for path in ["/postgres/credentials", "/spotify/credentials", "/parse_intent"]:
                     self.assertEqual((await client.post(path, json={})).status_code, 401)
                 response = await client.get("/health", headers={HEADER: "test-token"})
                 self.assertEqual(response.status_code, 200)
             save.assert_not_called()
+
+    async def test_removed_voice_routes_are_unavailable(self):
+        with patch.object(service.app.state, "auth_token", "test-token"):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=service.app), base_url="http://test") as client:
+                self.assertEqual((await client.get("/stats", headers={HEADER: "test-token"})).status_code, 404)
+                for path in ["/enroll", "/verify", "/reset"]:
+                    self.assertEqual((await client.post(path, headers={HEADER: "test-token"})).status_code, 404)
 
     async def test_removed_spotify_routes_are_unavailable(self):
         with patch.object(service.app.state, "auth_token", "test-token"):

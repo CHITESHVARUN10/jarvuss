@@ -24,7 +24,7 @@
       <button data-view="appearance" data-i="appearance">Appearance<span class="keyhint">⌘5</span></button>
       <button data-view="settings" data-i="settings">Settings<span class="keyhint">⌘6</span></button>
     </nav>
-    <div class="footer"><button class="pick-model" data-act="models" aria-label="Change shortcut speech model"><span class="badge" data-i="wave"></span><span class="details"><strong id="engShortcut">Whisper Turbo</strong><small><span class="dot" id="engDot"></span><span id="engStatus">On device</span></small></span><span data-i="chevrons"></span></button></div>
+    <div class="footer"><button class="pick-model" data-act="models" aria-label="Change shortcut speech model"><span class="badge" data-i="wave"></span><span class="details"><strong id="engShortcut"></strong><small><span class="dot" id="engDot"></span><span id="engStatus">On device</span></small></span><span data-i="chevrons"></span></button></div>
   </aside>
   <div id="scrim" data-act="sidebar" hidden></div>
   <main>
@@ -66,22 +66,6 @@
           <div class="segment" id="voiceSeg" role="group" aria-label="Voice section"><button data-tab="recognition" aria-pressed="true">Recognition</button><button data-tab="dictation" aria-pressed="false">Dictation</button></div>
 
           <div id="voice-recognition">
-            <section class="section"><h3>Voice profile</h3><div class="group">
-              <div class="profile">
-                <div class="print"><canvas id="voiceprint" width="168" height="168" aria-hidden="true"></canvas></div>
-                <div><h4>Teach Jarvis your voice <span class="pill" id="profileBadge">No profile yet</span></h4>
-                  <p id="enrollBlurb">Read 14 short phrases, three times each. It takes about four minutes and the profile never leaves this Mac.</p>
-                  <div class="row-actions"><button class="cta" id="enrollStart">Start enrollment</button><button class="plain" id="enrollRetrain" disabled>Retrain</button><button class="plain danger" id="enrollClear" disabled>Clear profile</button></div>
-                </div>
-              </div>
-              <div class="enroll" id="enrollFlow" hidden>
-                <div class="meta"><span id="enrollStep">Phrase 1 of 14</span><button class="plain" id="enrollPause">Pause</button></div>
-                <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="42" id="enrollBar"><i></i></div>
-                <p class="phrase" id="enrollPhrase"></p>
-                <div class="meta"><div class="samples" id="enrollSamples"><i></i><i></i><i></i></div><span id="enrollHint" role="status">Read the phrase aloud.</span><button class="cta" id="enrollRec" hidden>Next phrase</button></div>
-              </div>
-            </div></section>
-
             <section class="section"><h3>Speech models</h3><div class="group">
               <div class="line"><div>Shortcut speech<small>For voice commands and dictation.</small></div>
                 <select id="shortcutModel" data-pref="shortcutEngine" aria-label="Shortcut speech model">
@@ -93,12 +77,9 @@
                 <input class="field short" value="en-IN" data-pref="locale" maxlength="32" aria-label="Live listening language"></div>
             </div></section>
 
-            <section class="section"><h3>Voice &amp; feedback</h3><div class="group">
-              <div class="line"><div>Verify commands<small>Check your voice before running a ⇧⌘A command.</small></div><button role="switch" data-pref="verifyAction" aria-label="Verify commands" aria-checked="false"><span class="toggle"></span></button></div>
-              <div class="line"><div>Verify live mode<small>Check your voice after the wake word.</small></div><button role="switch" data-pref="verifyLive" aria-label="Verify live mode" aria-checked="false"><span class="toggle"></span></button></div>
-              <div class="line"><div>Similarity threshold<small>How closely a voice must match your profile.</small></div><span class="range"><input type="range" min="0.5" max="0.95" step="0.01" value="0.78" id="simSlider" disabled aria-label="Similarity threshold"><span id="simVal">0.78</span></span></div>
+            <section class="section"><h3>Feedback</h3><div class="group">
               <div class="line"><div>Spoken replies<small>Read confirmations aloud.</small></div><button role="switch" data-pref="spoken" aria-label="Spoken replies" aria-checked="false"><span class="toggle"></span></button></div>
-            </div><p class="note"><span data-i="lock"></span>Your voice profile stays on this Mac.</p></section>
+            </div></section>
           </div>
 
           <div id="voice-dictation" hidden>
@@ -170,7 +151,7 @@
               <section class="section"><h3>General</h3><div class="group">
                 <div class="line"><div>Open Jarvis at login<small>Ready when you sign in to macOS.</small></div><button role="switch" data-pref="login" aria-label="Open Jarvis at login" aria-checked="false"><span class="toggle"></span></button></div>
                 <div class="line"><div>Workspace folder<small>Where file search and commands look first.</small></div><select id="workspaceFolder" class="folder-select" aria-label="Workspace folder"></select></div>
-                <button class="option" data-sheet="behavior"><div>Assistant behavior<small>Spoken replies, hands-free mode and follow-ups.</small></div><span data-i="next" class="go-wrap"></span></button>
+                <button class="option" data-sheet="behavior"><div>Assistant behavior<small>Spoken replies, hands-free mode, follow-ups and memory.</small></div><span data-i="next" class="go-wrap"></span></button>
               </div></section>
               <section class="section"><h3>Model updates</h3><div class="group">
                 <div class="line"><div>Intent command model<small id="modelDesc">Checking the installed model…</small></div>
@@ -187,7 +168,6 @@
                 <div class="line"><div>Dictate anywhere</div><kbd>⇧⌘D</kbd></div>
                 <div class="line"><div>Search files</div><kbd>⌘K</kbd></div>
                 <div class="line"><div>Restore display visibility</div><kbd>⇧⌘R</kbd></div>
-                <div class="line"><div>Toggle command verification</div><kbd>⌘O</kbd></div>
               </div></section>
             </div>
             <div id="generalSub" hidden>
@@ -198,7 +178,7 @@
 
           <div id="set-setup" hidden>
             <div class="group"><div class="setup-hero">
-              <div class="ring"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="27" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="6"/><circle id="ringArc" cx="32" cy="32" r="27" fill="none" stroke="var(--tint)" stroke-width="6" stroke-linecap="round" stroke-dasharray="169.6" stroke-dashoffset="169.6" style="transition:stroke-dashoffset .8s"/></svg><b id="ringVal">0/8</b></div>
+              <div class="ring"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="27" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="6"/><circle id="ringArc" cx="32" cy="32" r="27" fill="none" stroke="var(--tint)" stroke-width="6" stroke-linecap="round" stroke-dasharray="169.6" stroke-dashoffset="169.6" style="transition:stroke-dashoffset .8s"/></svg><b id="ringVal"></b></div>
               <div><h3 id="setupTitle">Almost ready</h3><p>Microphone access, text insertion and a speech model are all Jarvis needs. The rest adds answers, history and music.</p></div>
             </div></div>
             <section class="section" style="margin-top:26px"><h3>Checklist</h3><div class="group" id="setupList"></div></section>

@@ -44,7 +44,7 @@ final class AppAppearanceTests: XCTestCase {
     func testResetPreservesUnrelatedCommandAndModelSettings() {
         isolated { defaults in
             defaults.set("existing-release", forKey: "jarvis.intent.release")
-            defaults.set(true, forKey: "jarvis.actionPillRequiresVerify")
+            defaults.set(true, forKey: "jarvis.voiceResponseEnabled")
             let settings = AppAppearance(defaults: defaults)
             settings.accent = .coral; settings.orbStyle = .prism; settings.glassOpacity = 1
             settings.reset()
@@ -53,7 +53,7 @@ final class AppAppearanceTests: XCTestCase {
             XCTAssertEqual(settings.textSize, .standard)
             XCTAssertEqual(settings.glassOpacity, 0.9)
             XCTAssertEqual(defaults.string(forKey: "jarvis.intent.release"), "existing-release")
-            XCTAssertTrue(defaults.bool(forKey: "jarvis.actionPillRequiresVerify"))
+            XCTAssertTrue(defaults.bool(forKey: "jarvis.voiceResponseEnabled"))
         }
     }
     func testAccentForegroundRemainsReadableForEveryTheme() {

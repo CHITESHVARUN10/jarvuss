@@ -7,7 +7,6 @@ import Synchronization
 enum MicManagerError: LocalizedError {
     case permissionDenied
     case missingUsageDescription
-    case insufficientAudio
     case inputUnavailable
     case inputFailure(String)
 
@@ -21,108 +20,23 @@ enum MicManagerError: LocalizedError {
             return "No microphone input is ready. Reconnect or choose an input device, then try again."
         case .inputFailure(let detail):
             return "Microphone input could not be started: \(detail). Check the input device and Retry."
-        case .insufficientAudio:
-            return "Not enough recent microphone audio collected yet."
         }
     }
 }
 
-/// An owned snapshot of the recording used for one voice-auth request.
-struct VoiceAudioSample {
-    let samples: [Float]
-    let sampleRate: Double
-
-    var rms: Float {
-        guard !samples.isEmpty else { return 0 }
-        var power: Double = 0
-        for sample in samples {
-            guard sample.isFinite else { return 0 }
-            let value = Double(sample)
-            power += value * value
-        }
-        return Float(sqrt(power / Double(samples.count)))
-    }
-
-    func waveData() throws -> Data {
-        guard let rate = UInt32(exactly: sampleRate), rate > 0, rate <= 384_000,
-              !samples.isEmpty, samples.count <= (10 * 1024 * 1024 - 58) / 4 else {
-            throw MicManagerError.insufficientAudio
-        }
-        let byteCount = UInt32(samples.count * 4)
-        var wave = Data(capacity: 58 + Int(byteCount))
-        func append<T: FixedWidthInteger>(_ number: T) {
-            var littleEndian = number.littleEndian
-            withUnsafeBytes(of: &littleEndian) { wave.append(contentsOf: $0) }
-        }
-        wave.append(contentsOf: "RIFF".utf8)
-        append(byteCount + 50)
-        wave.append(contentsOf: "WAVEfmt ".utf8)
-        append(UInt32(18))
-        append(UInt16(3)) // IEEE float
-        append(UInt16(1))
-        append(rate)
-        append(rate * 4)
-        append(UInt16(4))
-        append(UInt16(32))
-        append(UInt16(0))
-        wave.append(contentsOf: "fact".utf8)
-        append(UInt32(4))
-        append(UInt32(samples.count))
-        wave.append(contentsOf: "data".utf8)
-        append(byteCount)
-        // Jarvis runs on little-endian Macs.
-        samples.withUnsafeBytes { wave.append(contentsOf: $0) }
-        return wave
-    }
+/// When the tap last delivered audio. Written on the audio thread.
+private final class BufferClock: Sendable {
+    private let last = Atomic<UInt64>(DispatchTime.now().uptimeNanoseconds)
+    func mark() { last.store(DispatchTime.now().uptimeNanoseconds, ordering: .relaxed) }
+    var silence: Duration { .nanoseconds(Int64(DispatchTime.now().uptimeNanoseconds) - Int64(last.load(ordering: .relaxed))) }
 }
 
-/// Single-writer history. Snapshots can race the tap without taking its lock.
-final class RecentAudioHistory: @unchecked Sendable {
-    let sampleRate: Double
-    private let ring: OpaquePointer
-    private let capacity: Int
-    let startedAt = DispatchTime.now().uptimeNanoseconds
-
-    init?(sampleRate: Double, maxSeconds: Double = 8) {
-        guard sampleRate.isFinite, sampleRate >= 1, sampleRate <= 384_000 else { return nil }
-        let capacity = max(1, Int(sampleRate * maxSeconds))
-        guard let ring = JarvisRecentAudioCreate(capacity) else { return nil }
-        self.sampleRate = sampleRate
-        self.capacity = capacity
-        self.ring = ring
-    }
-
-    deinit { JarvisRecentAudioDestroy(ring) }
-
-    var lastBufferTimestamp: UInt64 { max(startedAt, JarvisRecentAudioTimestamp(ring)) }
-
-    func append(_ samples: UnsafeBufferPointer<Float>) {
-        guard let base = samples.baseAddress, !samples.isEmpty else { return }
-        JarvisRecentAudioAppend(ring, base, samples.count, DispatchTime.now().uptimeNanoseconds)
-    }
-
-    func snapshot(seconds: Double) -> VoiceAudioSample {
-        let count = seconds.isFinite && seconds > 0
-            ? Int(min(seconds, Double(capacity) / sampleRate) * sampleRate) : capacity
-        let samples = [Float](unsafeUninitializedCapacity: count) { output, initialized in
-            guard let base = output.baseAddress else { return }
-            initialized = JarvisRecentAudioSnapshot(ring, base, count)
-        }
-        return VoiceAudioSample(samples: samples, sampleRate: sampleRate)
-    }
-}
-
-/// Engine lifecycle is main-actor confined. A fixed-size circular buffer
-/// retains the tap's trailing audio for pre-roll and verification.
+/// Engine lifecycle is main-actor confined.
 final class MicManager: @unchecked Sendable {
-    /// Shared instance — AppState's default and the STT pre-roll need the
-    /// SAME audio ring: the pre-roll is only correct if it observes exactly
-    /// the samples captured by the tap that drives the VAD.
     static let shared = MicManager()
 
     private var audioEngine = AVAudioEngine()
     private var isTapInstalled = false
-    private let recentAudio = Mutex<RecentAudioHistory?>(nil)
     private var configurationObserver: NSObjectProtocol?
     private var interruptionHandler: ((String) -> Void)?
     private var inputWatchdog: Timer?
@@ -139,9 +53,17 @@ final class MicManager: @unchecked Sendable {
             MainActor.assumeIsolated {
                 guard let self, self.isListening else { return }
                 self.stopListening()
+                self.replaceEngine()
                 self.interruptionHandler?("Audio input changed. Microphone stopped; start it again when ready.")
             }
         }
+    }
+
+    /// An engine keeps the format of the device it first opened. After the
+    /// device changes it refuses the new one, so start again from a fresh engine.
+    private func replaceEngine() {
+        audioEngine = AVAudioEngine()
+        observeConfiguration()
     }
 
     @MainActor
@@ -184,18 +106,17 @@ final class MicManager: @unchecked Sendable {
         guard !isListening else { return }
 
         let rate = JarvisAudioInputSampleRate(audioEngine)
-        guard let history = RecentAudioHistory(sampleRate: rate) else { throw MicManagerError.inputUnavailable }
-        recentAudio.withLock { $0 = history }
+        guard Self.isUsableInputFormat(sampleRate: rate, channels: 1) else {
+            replaceEngine()
+            throw MicManagerError.inputUnavailable
+        }
+        let clock = BufferClock()
         if let reason = JarvisStartAudioEngine(audioEngine, rate, { buffer, _ in
-            if let channel = buffer.floatChannelData?[0], buffer.format.sampleRate == rate {
-                history.append(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
-            }
+            clock.mark()
             onLevelUpdate(Self.rmsToDecibels(from: buffer))
             onAudioBuffer?(buffer)
         }) {
-            recentAudio.withLock { $0 = nil }
-            audioEngine = AVAudioEngine()
-            observeConfiguration()
+            replaceEngine()
             throw MicManagerError.inputFailure(reason as String)
         }
         isTapInstalled = true
@@ -203,10 +124,9 @@ final class MicManager: @unchecked Sendable {
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.isListening else { return }
-                let last = history.lastBufferTimestamp
-                let elapsed = DispatchTime.now().uptimeNanoseconds - last
-                if !self.audioEngine.isRunning || elapsed > 3_000_000_000 {
+                if !self.audioEngine.isRunning || clock.silence > .seconds(3) {
                     self.stopListening()
+                    self.replaceEngine()
                     self.interruptionHandler?("Microphone input stopped delivering audio. Check the input device, close any app using it exclusively, then Retry.")
                 }
             }
@@ -258,61 +178,6 @@ final class MicManager: @unchecked Sendable {
 
     func isVoiceLikelyPresent(decibelLevel: Float) -> Bool {
         decibelLevel > voiceDetectionThresholdDB
-    }
-
-    func exportRecentAudioSample(durationSeconds: Double, targetSampleRate: Double?) throws -> VoiceAudioSample {
-        let exported = snapshotTail(durationSeconds: durationSeconds)
-        guard !exported.samples.isEmpty else { throw MicManagerError.insufficientAudio }
-        let rate = targetSampleRate ?? exported.sampleRate
-        return VoiceAudioSample(samples: Self.resampleLinear(exported.samples, from: exported.sampleRate, to: rate),
-                                sampleRate: rate)
-    }
-
-    private func snapshotTail(durationSeconds: Double) -> VoiceAudioSample {
-        let history = recentAudio.withLock { $0 }
-        return history?.snapshot(seconds: durationSeconds) ?? VoiceAudioSample(samples: [], sampleRate: 16_000)
-    }
-
-    /// Pre-roll snapshot for wake-path STT: the trailing `durationSeconds` of
-    /// hardware audio, resampled to `targetSampleRate` (16 kHz). The VAD fires
-    /// 250–400 ms after speech starts, so without this the wake word's first
-    /// syllables exist nowhere the Rust capture can see them.
-    func snapshotRecentSamples(durationSeconds: Double, targetSampleRate: Double) -> [Float] {
-        let snapshot = snapshotTail(durationSeconds: durationSeconds)
-        guard !snapshot.samples.isEmpty else { return [] }
-        if snapshot.sampleRate == targetSampleRate {
-            return snapshot.samples
-        }
-        return Self.resampleLinear(snapshot.samples, from: snapshot.sampleRate, to: targetSampleRate)
-    }
-
-    /// Minimal linear-interpolation resampler (mono). No dependency, no
-    /// allocation beyond the output — good enough for 48 kHz → 16 kHz
-    /// downsampling of short voice clips. `internal` because the pre-roll
-    /// splice shares this exact path.
-    static func resampleLinear(_ samples: [Float], from sourceRate: Double, to targetRate: Double) -> [Float] {
-        guard !samples.isEmpty, sourceRate > 0, targetRate > 0, sourceRate != targetRate else {
-            return samples
-        }
-        let ratio = sourceRate / targetRate
-        // Light anti-aliasing for captured audio. Center the filter in the
-        // snapshot so the pre-roll timestamps and endpoint samples stay aligned.
-        func filtered(_ index: Int) -> Float {
-            guard ratio >= 2, index > 0, index < samples.count - 1 else { return samples[index] }
-            return (samples[index - 1] + samples[index] + samples[index + 1]) / 3
-        }
-        let outCount = max(1, Int(Double(samples.count) / ratio))
-        var out = [Float]()
-        out.reserveCapacity(outCount)
-        for i in 0..<outCount {
-            let pos = Double(i) * ratio
-            let idx = Int(pos)
-            let frac = Float(pos - Double(idx))
-            let a = filtered(min(idx, samples.count - 1))
-            let b = filtered(min(idx + 1, samples.count - 1))
-            out.append(a + (b - a) * frac)
-        }
-        return out
     }
 
     deinit {

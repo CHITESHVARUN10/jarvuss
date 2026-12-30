@@ -53,8 +53,8 @@ fi
 
 swift build -c release --build-system native
 
-# The helper remains a separate authenticated process for voice verification
-# and database connection services. Spotify uses only native macOS controls.
+# The helper remains a separate authenticated process for database connections
+# (credentials and tests). Spotify uses only native macOS controls.
 cargo build --locked --release --manifest-path "$ROOT_DIR/rust-core/Cargo.toml" --bin jarvis-backend
 
 NEW_BIN="$BUILD_DIR/jarvis"
@@ -84,11 +84,10 @@ if [[ -d "$BACKEND_SRC/models" ]]; then
   rsync -a --delete "$BACKEND_SRC/models/" "$BACKEND_DEST/models/"
 fi
 
-# Never seed a new installation with a developer's voice profile. Existing
-# enrollments already live in the user's Application Support directory.
+# Older versions could leave a voice profile here. It must never ship.
 rm -f "$BACKEND_DEST/embeddings.npy" "$BACKEND_DEST/voice_profiles.npy" "$BACKEND_DEST/voice_profiles.lock"
 
-# Ship only native inference/audio libraries, verified voice assets and models.
+# Ship only native inference libraries and models.
 # The old development Python environment was retained outside the bundle by
 # prepare_native_runtime.zsh before this cleanup. User data lives elsewhere.
 rm -rf "$BACKEND_DEST/venv" "$BACKEND_DEST/__pycache__" "$BACKEND_DEST/build" "$BACKEND_DEST/dist"
@@ -109,7 +108,8 @@ if (( ${#SPEECH_MODELS} )); then
   done
 fi
 mkdir -p "$APP_RESOURCES/native"
-rsync -a --delete "$ROOT_DIR/.build/native-runtime/" "$APP_RESOURCES/native/"
+# Older builds staged a speaker model under voice/. Leave it out and drop it from the bundle.
+rsync -a --delete --delete-excluded --exclude=/voice/ "$ROOT_DIR/.build/native-runtime/" "$APP_RESOURCES/native/"
 
 # Copy the source-of-truth Info.plist into the bundle (mic usage string
 # is what unlocks the macOS permission prompt — never `swift run`).

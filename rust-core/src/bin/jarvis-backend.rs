@@ -1,4 +1,4 @@
-//! Authenticated local transport for the native voice and connection helper.
+//! Authenticated local transport for the connection and intent helper.
 use jarvis_core::{
     backend_config::{Broker, Config},
     backend_services::{random_token, ApiError, Services},
@@ -21,9 +21,7 @@ struct App {
     backend: PathBuf,
     data: PathBuf,
     token: String,
-    native_voice: jarvis_core::voice_service::VoiceService,
     owner: u32,
-    keep_warm: AtomicBool,
 }
 struct Reply {
     status: u16,
@@ -52,7 +50,6 @@ impl App {
         method: &str,
         path: &str,
         body: Vec<u8>,
-        content_type: &str,
     ) -> Result<Reply, ApiError> {
         let payload = || -> Result<Value, ApiError> {
             serde_json::from_slice(&body).map_err(|_| ApiError::new(422, "Invalid JSON request"))
@@ -87,49 +84,6 @@ impl App {
                 serde_json::from_str(&raw)
                     .map_err(|_| ApiError::new(500, "Invalid native intent response"))?
             }
-            ("GET", "/stats") => self.native_voice.stats()?,
-            ("POST", "/reset") => {
-                self.native_voice.run("reset", &[])?
-            }
-            ("POST", "/enroll" | "/verify")
-                if content_type == jarvis_core::voice_service::PCM_CONTENT_TYPE =>
-            {
-                self.native_voice.run_pcm(path.trim_start_matches('/'), &body)?
-            }
-            ("POST", "/enroll" | "/verify") => {
-                let boundary = multer::parse_boundary(content_type)
-                    .map_err(|_| ApiError::new(422, "Missing audio upload boundary"))?;
-                let audio: Result<Vec<u8>, ApiError> = futures_executor::block_on(async {
-                    let stream = futures_util::stream::once(async {
-                        Ok::<_, std::convert::Infallible>(body)
-                    });
-                    let mut form = multer::Multipart::new(stream, boundary);
-                    let mut audio = None;
-                    while let Some(field) = form
-                        .next_field()
-                        .await
-                        .map_err(|_| ApiError::new(400, "Invalid audio upload"))?
-                    {
-                        if field.name() == Some("file") {
-                            let data = field
-                                .bytes()
-                                .await
-                                .map_err(|_| ApiError::new(400, "Invalid audio upload"))?;
-                            if data.is_empty() {
-                                return Err(ApiError::new(400, "Empty audio file"));
-                            }
-                            if data.len() > 10 * 1024 * 1024 {
-                                return Err(ApiError::new(413, "Audio file exceeds 10 MB"));
-                            }
-                            audio = Some(data.to_vec());
-                        }
-                    }
-                    audio.ok_or_else(|| ApiError::new(422, "Audio file is required"))
-                });
-                self.native_voice
-                    .run(path.trim_start_matches('/'), &audio?)?
-            }
-            ("POST", "/voice/warmup") => self.native_voice.warm_up()?,
             _ => return Err(ApiError::new(404, "Not Found")),
         };
         Ok(Reply::json(value))
@@ -149,29 +103,7 @@ impl App {
             );
             return;
         }
-        {
-            if let Some(value) = request
-                .headers()
-                .iter()
-                .find(|h| h.field.equiv("X-Jarvis-Keep-Warm"))
-                .map(|h| h.value.as_str())
-            {
-                if value == "0" || value == "1" {
-                    self.keep_warm.store(value == "1", Ordering::Relaxed);
-                }
-            }
-        }
-        let content_type = request
-            .headers()
-            .iter()
-            .find(|h| h.field.equiv("Content-Type"))
-            .map(|h| h.value.as_str().to_owned())
-            .unwrap_or_else(|| "application/json".into());
-        let limit = if ["/enroll", "/verify"].contains(&path.as_str()) {
-            10 * 1024 * 1024 + 65536
-        } else {
-            65536
-        };
+        let limit = 65536;
         if request.body_length().is_some_and(|n| n > limit) {
             respond(
                 request,
@@ -200,7 +132,7 @@ impl App {
             return;
         }
         let reply = self
-            .route(&method, &path, body, &content_type)
+            .route(&method, &path, body)
             .unwrap_or_else(Reply::error);
         respond(request, reply);
     }
@@ -249,20 +181,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let services = Services::new(
         Config::from_environment(&backend, data.clone())
     );
-    let native_dir = backend.parent().unwrap_or(&backend).join("native");
-    let native_voice = jarvis_core::voice_service::VoiceService::new(
-        native_dir.join("voice"),
-        native_dir.join("libonnxruntime.1.31.0.dylib"),
-        data.join("embeddings.npy"),
-    );
     let app = Arc::new(App {
         services,
         backend,
         data,
         token,
-        native_voice,
         owner,
-        keep_warm: AtomicBool::new(false),
     });
     let running = Arc::new(AtomicBool::new(true));
     let signal = running.clone();
@@ -295,9 +219,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             break;
         }
         std::thread::sleep(Duration::from_millis(250));
-        if !app.keep_warm.load(Ordering::Relaxed) {
-            app.native_voice.unload_if_idle();
-        }
     }
     running.store(false, Ordering::SeqCst);
     Ok(())

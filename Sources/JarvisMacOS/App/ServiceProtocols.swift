@@ -26,32 +26,9 @@ extension IntentModelRouter: IntentRouting {}
 
 protocol ActionPlanning {
     func plan(from raw: String, requestID: UUID) async -> [PlannedAction]
-    func planLocally(from raw: String, requestID: UUID) async -> [PlannedAction]
-}
-
-extension ActionPlanning {
-    func planLocally(from raw: String, requestID: UUID) async -> [PlannedAction] { [] }
 }
 
 extension ActionPlanner: ActionPlanning {}
-
-// MARK: - SpeakerVerifying
-
-/// Voiceprint enroll / verify / reset / stats. Production: VoiceAuthClient.
-protocol SpeakerVerifying {
-    func warmUp() async
-    func enroll(audio: VoiceAudioSample) async throws -> Int
-    func verify(audio: VoiceAudioSample) async throws -> Double
-    func verifyDetailed(audio: VoiceAudioSample) async throws -> VoiceVerificationResult
-    func reset() async throws
-    func enrolledCount() async throws -> Int
-}
-
-extension SpeakerVerifying {
-    func warmUp() async {}
-}
-
-extension VoiceAuthClient: SpeakerVerifying {}
 
 // MARK: - PlanExecuting
 
@@ -69,7 +46,7 @@ extension ActionExecutor: PlanExecuting {}
 
 // MARK: - AudioCapturing
 
-/// Microphone lifecycle + recent-audio export. Production: MicManager.
+/// Microphone lifecycle. Production: MicManager.
 protocol AudioCapturing {
     @MainActor func startListeningWithPermission(
         onLevelUpdate: @escaping (Float) -> Void,
@@ -77,7 +54,6 @@ protocol AudioCapturing {
     ) async throws
     @MainActor func stopListening()
     @MainActor func setInterruptionHandler(_ handler: @escaping (String) -> Void)
-    func exportRecentAudioSample(durationSeconds: Double, targetSampleRate: Double?) throws -> VoiceAudioSample
 }
 
 extension AudioCapturing {
@@ -112,7 +88,6 @@ protocol EventLogging: AnyObject {
     )
     func upsertDailyStats(_ batches: [StatsBatch]) async -> Bool
     func fetchDailyStats(sinceDays: Int) async -> [DayBucket]
-    func hasEnrollmentCompletionEvent() async -> Bool
 }
 
 extension DBManager: EventLogging {}

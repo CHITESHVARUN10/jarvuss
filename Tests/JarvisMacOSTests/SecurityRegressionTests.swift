@@ -49,26 +49,6 @@ final class SecurityRegressionTests: XCTestCase {
         XCTAssertTrue(url.absoluteString.contains("%2B%2B"))
     }
 
-    func testHTTPRejectionsDoNotBecomeOfflineVerificationFallbacks() {
-        for status in [400, 401, 403, 422, 500, 503] {
-            let response = HTTPURLResponse(url: URL(string: "http://127.0.0.1:8000/verify")!,
-                statusCode: status, httpVersion: nil, headerFields: nil)!
-            do {
-                try VoiceAuthClient.validate(response)
-                XCTFail("HTTP rejection must remain an error")
-            } catch {
-                let classified = VoiceAuthClient.classify(error)
-                XCTAssertFalse(VoiceAuthClient.isUnavailable(classified))
-                guard case VoiceAuthClientError.rejected(let code) = classified else {
-                    XCTFail("HTTP status lost"); continue
-                }
-                XCTAssertEqual(code, status)
-            }
-        }
-        XCTAssertTrue(VoiceAuthClient.isUnavailable(VoiceAuthClient.classify(URLError(.cannotConnectToHost))))
-        XCTAssertTrue(VoiceAuthClient.classify(URLError(.cancelled)) is CancellationError)
-    }
-
     func testLocalTokenRotatesAndNeverGoesToRemoteEndpoints() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

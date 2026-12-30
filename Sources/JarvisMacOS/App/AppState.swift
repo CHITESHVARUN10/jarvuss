@@ -5,9 +5,6 @@ import SwiftUI
 
 @MainActor
 final class AppState: ObservableObject {
-    static let enrollmentCompletedDefaultsKey = "jarvis.enrollment.completed"
-    static let backendSampleCountDefaultsKey = "jarvis.voice.backendSampleCount"
-
     enum AssistantState: String {
         case idle = "Idle"
         case listening = "Listening for wake word"
@@ -51,18 +48,6 @@ final class AppState: ObservableObject {
     @Published var logs: [String] = []
     @Published var commandInput = ""
     @Published var voiceModeEnabled = false
-    /// Action-pill (⌘⇧A) verification policy. True = voiceprint-check the
-    /// transcript like voice mode; false = the keypress IS the intent, run
-    /// immediately. UserDefaults-backed so it survives relaunch; toggled
-    /// from the in-app Settings (no code change to flip it).
-    @Published var actionPillRequiresVerify: Bool = UserDefaults.standard.object(forKey: "jarvis.actionPillRequiresVerify") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(actionPillRequiresVerify, forKey: "jarvis.actionPillRequiresVerify") }
-    }
-    /// Live-mode (wake word) verification policy — independent of the ⌘⇧A
-    /// toggle so either mode can be gated independently. Default true.
-    @Published var voiceModeRequiresVerify: Bool = UserDefaults.standard.object(forKey: "jarvis.voiceModeRequiresVerify") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(voiceModeRequiresVerify, forKey: "jarvis.voiceModeRequiresVerify") }
-    }
     /// Local helper process policy — Automatic (start on demand, idle out),
     /// Always running (launch at boot), or Off (never start).
     @Published var backendMode: BackendMode = BackendServiceManager.mode {
@@ -105,9 +90,6 @@ final class AppState: ObservableObject {
         UserDefaults.standard.bool(forKey: DictationDevLog.defaultsKey) {
         didSet { UserDefaults.standard.set(dictationDevLogEnabled, forKey: DictationDevLog.defaultsKey) }
     }
-    @Published var voiceVerificationStatus = "Unknown Voice ❌"
-    @Published var lastVoiceSimilarity = 0.0
-    @Published var backendEnrollmentSampleCount = 0
     @Published var automations: [VoiceAutomation] = []
     @Published var backendStatus: String = "Not started"
     @Published var backendStartupError: String?
@@ -151,57 +133,12 @@ final class AppState: ObservableObject {
 
     let popupManager = PopupManager()
 
-    @Published var enrollmentPhrases: [String] = [
-        // Layer 1 — original phrases
-        "Jarvis open Chrome",
-        "Jarvis open Finder",
-        "Jarvis close VS Code",
-        "Jarvis open folder Downloads",
-        "Jarvis create file notes dot txt",
-        "Jarvis explain recursion",
-        "Jarvis what is binary search",
-        // Layer 2 — additional phrases for improved accuracy
-        "Jarvis play music",
-        "Jarvis search Google for Swift UI",
-        "Jarvis open YouTube",
-        "Jarvis what time is it",
-        "Jarvis close Chrome",
-        "Jarvis open Documents",
-        "Jarvis next song"
-    ]
-    @Published var enrollmentIndex = 0
-    @Published var enrollmentPreparing = false
-    @Published var enrollmentPaused = false
-    @Published var enrollmentAwaitingNextPhrase = false
-    @Published var enrollmentSavingSample = false
-    @Published var enrollmentMessage = ""
-    @Published var voiceProfileResetting = false
-    @Published var voiceProfileError: String?
-    var enrollmentSessionID = UUID()
-    var enrollmentSampleTask: Task<Void, Never>?
-    var enrollmentPreparationTask: Task<Void, Never>?
-    @Published var enrollmentActive = false
-    @Published var enrollmentCompleted = false
-    @Published var enrollmentMatchedCount = 0
-    @Published var enrollmentAttemptCount = 0
-    @Published var enrollmentCurrentPhraseMatchCount = 0
-    @Published var enrollmentRequiredMatchesPerPhrase = 3
-    @Published var latestEnrollmentScore: Double = 0.0
-    /// Current enrollment layer: 1 = first 7 phrases, 2 = last 7 phrases
-    @Published var enrollmentLayer: Int = 1
-
-    static let layer1PhraseCount = 7
-    static let layer2PhraseCount = 7
-
-    var micStartedForEnrollment = false
     var activeCommandRunToken: UUID?
     let micManager: AudioCapturing
     private let logger: Logger
     let dbManager: DBManager
     let actionExecutor: PlanExecuting
     private let automationStore = AutomationStore()
-    let voiceAuthClient: SpeakerVerifying
-    let prepareVoiceBackend: @MainActor () async -> Bool
     let postgresClient = PostgresClient()
     let actionPlanner: ActionPlanning
     let statsRecorder: StatsRecorder
@@ -228,9 +165,6 @@ final class AppState: ObservableObject {
     private var pendingWakeWordDetected = false
     private var pendingWakeWordDetectedAt = Date.distantPast
     private var isStoppingMicrophone = false
-    var lastEnrollmentAcceptedAt = Date.distantPast
-
-    private var warmedVoiceForUtterance = false
     private var livePartial = ""
     /// The wake word was said alone, so the next phrase is the command.
     private var awaitingCommandAfterWake = false
@@ -243,54 +177,14 @@ final class AppState: ObservableObject {
     private var liveListenerPreparing = false
     private var interruptionResumes: [Date] = []
     private var interruptionToken: UUID?
-    var voiceProfileGeneration = UUID()
-    private var nativeVoiceEvidence: (generation: UInt64, evidence: UtteranceVerification)?
     private let smoothingFactor: Float = 0.35
-    let enrollmentAcceptCooldown: TimeInterval = 1.4
-    @Published var voiceVerificationThreshold = (UserDefaults.standard.object(forKey: "jarvis.voice.threshold") as? Double)
-        .map { $0.isFinite ? min(0.95, max(0.50, $0)) : 0.70 } ?? 0.70 {
-        didSet { UserDefaults.standard.set(voiceVerificationThreshold, forKey: "jarvis.voice.threshold") }
-    }
     /// How long after hearing "Jarvis" a follow-up without the wake word is
     /// still accepted as its command ("Jarvis" … pause … "open Spotify").
     private static let pendingWakeWordGraceSeconds: TimeInterval = 8.0
-    static let verifyAudioSeconds = 3.5
-    static let enrollAudioSeconds = 3.5
-    /// Minimum RMS of the verify clip — below this the buffer is silence and
-    /// the backend would 400 (or Resemblyzer would embed noise). Skip the
-    /// POST and reject locally instead.
-    static let verifyMinClipRMS: Float = 0.005
-    // Hallucinated-singleton filtering lives in TranscriptSanitizer
-    // (single table shared with the batch path).
-    /// Resemblyzer embeds via preprocess_wav at 16 kHz. Exporting at the
-    /// same rate removes a resample-variance source between enroll-time
-    /// and verify-time embeddings and keeps clips comparable sample-for-sample.
-    static let voiceSampleRate = 16_000.0
-
-    /// Read-only surfaces for the Assistant pane (threshold display, profile row).
-    var voiceVerifyThreshold: Double { voiceVerificationThreshold }
     var displayProfileName: String { displayController.profileName }
-
-    var voiceEnrollmentSampleTarget: Int {
-        enrollmentPhrases.count * enrollmentRequiredMatchesPerPhrase
-    }
-
-    var voiceProfileReady: Bool {
-        // The backend sample count is the source of truth. The local
-        // `enrollmentCompleted` flag is only a cache and can lag behind a
-        // restored profile (e.g. after deleting preferences).
-        backendEnrollmentSampleCount >= voiceEnrollmentSampleTarget
-    }
 
     var eventLogText: String {
         logs.joined(separator: "\n")
-    }
-
-    var canUseVoiceMode: Bool { !voiceModeRequiresVerify || voiceProfileReady }
-
-    var currentEnrollmentPhrase: String {
-        guard enrollmentPhrases.indices.contains(enrollmentIndex) else { return "Completed" }
-        return enrollmentPhrases[enrollmentIndex]
     }
 
     init(
@@ -299,20 +193,16 @@ final class AppState: ObservableObject {
         dbManager: DBManager = DBManager(),
         actionPlanner: ActionPlanning = ActionPlanner(),
         actionExecutor: PlanExecuting = ActionExecutor(),
-        voiceAuthClient: SpeakerVerifying = VoiceAuthClient(),
         statsRecorder: StatsRecorder = .shared,
         intentLog: IntentRouterLog = .shared,
         activateServices: Bool = true,
-        emergencyDisplayRecovery: (@MainActor () -> Void)? = nil,
-        prepareVoiceBackend: @escaping @MainActor () async -> Bool = { await BackendServiceManager.ensureRunningForFeature() }
+        emergencyDisplayRecovery: (@MainActor () -> Void)? = nil
     ) {
         self.micManager = micManager
         self.logger = logger
         self.dbManager = dbManager
         self.actionPlanner = actionPlanner
         self.actionExecutor = actionExecutor
-        self.voiceAuthClient = voiceAuthClient
-        self.prepareVoiceBackend = prepareVoiceBackend
         self.statsRecorder = statsRecorder
         self.intentLog = intentLog
         self.presentsUI = activateServices
@@ -321,7 +211,7 @@ final class AppState: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let pillActive = self.presentsUI && DictationController.shared.hasModalSession
-                let wasLive = self.isLiveListening && !self.enrollmentActive
+                let wasLive = self.isLiveListening
                 self.stopMicrophone(cancelPill: false)
                 self.microphoneError = message
                 self.appendLog(message)
@@ -345,8 +235,7 @@ final class AppState: ObservableObject {
             Task { @MainActor in self?.appendLog(msg) }
         }
         // Action pill (⌘⇧A): the press is the intent — no wake word, no
-        // voice-mode gate. Runs through the SAME verify/execute path as
-        // typed commands (verify per the user setting above).
+        // voice-mode gate. Runs through the same path as typed commands.
         STTRouter.shared.onActionTranscript = { [weak self] text in
             MainActor.assumeIsolated {
                 self?.handleActionPillCommand(text)
@@ -374,15 +263,12 @@ final class AppState: ObservableObject {
             guard let self, self.isLiveListening, !self.isStoppingMicrophone else { return }
             self.handleTranscript(text, isFinal: false)
         }
-        listener.onFinal = { [weak self] text, trace, evidence in
-            guard let self, self.isLiveListening, !self.isStoppingMicrophone else {
-                evidence?.pending?.cancel()
-                return
-            }
+        listener.onFinal = { [weak self] text, trace in
+            guard let self, self.isLiveListening, !self.isStoppingMicrophone else { return }
             self.appendLog("[Speech][live] FINAL: '\(text)'")
             CommandTestHarness.shared.finishSpeechTrial(mode: "live", model: "apple", transcript: text)
             PipelineTrace.$current.withValue(trace) {
-                self.handleTranscript(text, isFinal: true, evidence: evidence)
+                self.handleTranscript(text, isFinal: true)
             }
         }
         listener.onError = { [weak self] message in
@@ -392,15 +278,6 @@ final class AppState: ObservableObject {
             self.appendLog("[Speech][live] \(message)")
             self.microphoneError = message
             self.popupManager.show(message: "Live listening stopped. \(message)", icon: "mic.slash", duration: 6)
-        }
-        listener.captureVoiceAudio = { [weak self] duration, trace in
-            guard let self, self.voiceModeEnabled, self.voiceModeRequiresVerify, !self.enrollmentActive,
-                  let audio = try? self.micManager.exportRecentAudioSample(
-                    durationSeconds: min(Self.verifyAudioSeconds, duration + 0.5), targetSampleRate: Self.voiceSampleRate)
-            else { return nil }
-            let shouldScore = self.voiceProfileReady && !self.isTTSSpeaking &&
-                (TranscriptSanitizer.containsWakeWord(self.livePartial) || self.acceptsFollowUp)
-            return self.voiceEvidence(audio, scoreEarly: shouldScore, trace: trace)
         }
         // Wire TTS echo suppression: track every text we speak so the mic
         // ignores transcripts that mirror our own output.
@@ -516,7 +393,7 @@ final class AppState: ObservableObject {
         sessionExpiresAt = max(newExpiry, sessionExpiresAt ?? .distantPast)
         let timeStr = newExpiry.formatted(date: .omitted, time: .standard)
         if voiceSessionState != .active {
-            transitionToSessionState(.active, reason: "verified speaker command: '\(command)'")
+            transitionToSessionState(.active, reason: "command: '\(command)'")
         } else {
             appendLog("[VoiceSession] Session extended (+\(sessionTimeoutSeconds)s) by command: '\(command)'. Expires at \(timeStr)")
         }
@@ -566,9 +443,6 @@ final class AppState: ObservableObject {
         await refreshOllamaStatus()
         reflectPostgresConfigWithoutBackend()
 
-        restoreEnrollmentStateFast()
-        await reconcileEnrollmentFromDB()
-        await syncVoiceProfileStatusFromBackend()
         // Listening is MANUAL by design: the mic stays cold until the user
         // taps the orb or presses a hotkey. Wake word, VAD and dictation all
         // come up from the same startMicrophone() — nothing to arm here.
@@ -577,11 +451,11 @@ final class AppState: ObservableObject {
 
     /// Backend lifecycle at launch. `.always` starts the process; the other
     /// modes probe and report only — no helper is spawned until a
-    /// feature needs it (verification, enrollment or database connections).
+    /// feature needs it (database connections).
     private func applyBackendModeAtLaunch(_ mode: BackendMode) async {
         guard mode != .off else {
             backendStatus = "Backend off"
-            appendLog("[Backend] Mode is Off — speaker verification and intent inference are disabled.")
+            appendLog("[Backend] Mode is Off — the local helper stays stopped.")
             return
         }
 
@@ -610,7 +484,7 @@ final class AppState: ObservableObject {
                 Task { @MainActor in self?.appendLog(message) }
             }
             backendStatus = "Backend off"
-            appendLog("[Backend] Mode set to Off — speaker verification and intent inference are disabled.")
+            appendLog("[Backend] Mode set to Off — the local helper stays stopped.")
         case .always:
             await startBundledBackendIfNeeded()
         case .automatic:
@@ -644,7 +518,6 @@ final class AppState: ObservableObject {
     func shutdown() {
         bootstrapTask?.cancel()
         CommandTestHarness.shared.stop()
-        stopEnrollment()
         statsRecorder.flush()
         stopMicrophone()
         backendServiceManager.stopIfNeeded { [weak self] message in
@@ -682,7 +555,7 @@ final class AppState: ObservableObject {
     private var microphoneStartPending = false
     @Published private(set) var microphoneError: String?
 
-    func startMicrophone() async {
+    func startMicrophone(announcesFailure: Bool = true) async {
         if micActive, isLiveListening, !LiveCommandListener.shared.isRunning {
             // A shortcut borrowed the microphone first; the user now wants it live.
             await startLiveListener()
@@ -731,6 +604,7 @@ final class AppState: ObservableObject {
             }
 
             micActive = true
+            interruptionToken = nil
             assistantState = .listening
             appendLog(micTransientAutoStart ? "Microphone started for a shortcut." : "Microphone started. Live listening is on.")
             // Surface the auto-paste grant in the app's own log: a stale
@@ -749,7 +623,7 @@ final class AppState: ObservableObject {
             assistantState = .idle
             appendLog("Microphone start failed: \(error.localizedDescription)")
             microphoneError = error.localizedDescription
-            if presentsUI && !Task.isCancelled {
+            if presentsUI, announcesFailure, !Task.isCancelled {
                 popupManager.show(message: error.localizedDescription, icon: "mic.slash", duration: 6)
             }
         }
@@ -774,9 +648,10 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Plugging in headphones or an app changing the audio device interrupts the
-    /// input. The user asked for live listening, so bring it back.
-    private func resumeListeningAfterInterruption() {
+    /// Plugging in headphones or switching the output changes the audio device
+    /// and interrupts the input. The user asked for live listening, so bring it
+    /// back. A new device can refuse input for a few seconds while it settles.
+    func resumeListeningAfterInterruption(retryDelays: [Double] = [1, 1, 2, 4, 8]) {
         let now = Date()
         interruptionResumes = interruptionResumes.filter { now.timeIntervalSince($0) < 60 } + [now]
         guard interruptionResumes.count <= 4 else {
@@ -786,11 +661,18 @@ final class AppState: ObservableObject {
         let token = UUID(); interruptionToken = token
         appendLog("Audio input changed. Resuming live listening…")
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            guard let self, self.interruptionToken == token, !self.micActive else { return }
+            for delay in retryDelays {
+                try? await Task.sleep(for: .seconds(delay))
+                // Stopping or starting by hand, or a shortcut, takes over.
+                guard let self, self.interruptionToken == token, !self.micActive, !self.microphoneStartPending else { return }
+                self.noteManualMicStart()
+                await self.startMicrophone(announcesFailure: false)
+                if self.micActive { return }
+            }
+            guard let self, self.interruptionToken == token else { return }
             self.interruptionToken = nil
-            self.noteManualMicStart()
-            await self.startMicrophone()
+            self.popupManager.show(message: "Live listening stopped. \(self.microphoneError ?? "The microphone is unavailable.")",
+                                   icon: "mic.slash", duration: 8)
         }
     }
 
@@ -806,14 +688,9 @@ final class AppState: ObservableObject {
         micTransientAutoStart = false
         pendingWakeWordDetected = false
         livePartial = ""
-        warmedVoiceForUtterance = false
-        // Stopping a transient pill mic leaves its separate Rust capture
-        // alive until the sealed audio is handed off.
-        if cancelPill || STTRouter.shared.owner == .command { discardNativeVoiceEvidence() }
         LiveCommandListener.shared.stop()
         micManager.stopListening()
         micActive = false
-        if enrollmentActive { stopEnrollment() }
         assistantState = .idle
         appendLog("Microphone stopped.")
     }
@@ -836,11 +713,9 @@ final class AppState: ObservableObject {
     }
 
     /// The user started listening on purpose (orb tap / panel button): the
-    /// transient rule no longer applies — the mic stays up. The same goes for
-    /// an enrollment auto-start: the user owns the mic now.
+    /// transient rule no longer applies — the mic stays up.
     func noteManualMicStart() {
         micTransientAutoStart = false
-        micStartedForEnrollment = false
     }
 
     /// Called when a pill session ends. Stops the mic only when THIS session
@@ -854,66 +729,17 @@ final class AppState: ObservableObject {
 
     /// Action-pill (⌘⇧A) command entry. Same shape as executeTypedCommand:
     /// validate → classify → enqueue. No wake word (the keypress is the
-    /// intent). Verification is per `actionPillRequiresVerify`, changeable
-    /// in Settings without touching code.
+    /// intent).
     @discardableResult
     func recoverDisplayIfRequested(_ text: String) -> Bool {
         guard DisplaySafety.isRecoveryRequest(text) else { return false }
         commandQueue.cancelAll()
-        appendLog("[Display recovery] Exact recovery phrase accepted; no verification or AI required.")
+        appendLog("[Display recovery] Exact recovery phrase accepted; no AI required.")
         emergencyDisplayRecovery()
         return true
     }
 
-    private func voiceEvidence(_ audio: VoiceAudioSample, scoreEarly: Bool,
-                               trace: PipelineTrace?) -> UtteranceVerification {
-        let pending = scoreEarly ? Task { [weak self] in
-            guard let self else { throw CancellationError() }
-            return try await PipelineTrace.$current.withValue(trace) {
-                try await self.attemptVerification(capturedAudio: audio)
-            }
-        } : nil
-        return UtteranceVerification(profileGeneration: voiceProfileGeneration, audio: audio, pending: pending)
-    }
-
-    func prepareNativeVoiceEvidence(generation: UInt64, isAction: Bool, trace: PipelineTrace?) {
-        let interested = isAction ? actionPillRequiresVerify : (voiceModeEnabled && voiceModeRequiresVerify && !enrollmentActive)
-        guard interested, voiceProfileReady, !isTTSSpeaking, nativeVoiceEvidence?.generation != generation,
-              let audio = Self.takeCommandAudio() else { return }
-        discardNativeVoiceEvidence()
-        let scoreEarly = isAction || TranscriptSanitizer.containsWakeWord(livePartial) ||
-            (voiceSessionState == .active && (sessionExpiresAt ?? .distantPast) >= Date())
-        nativeVoiceEvidence = (generation, voiceEvidence(audio, scoreEarly: scoreEarly, trace: trace))
-    }
-
-    func discardNativeVoiceEvidence(except generation: UInt64? = nil) {
-        guard let nativeVoiceEvidence, nativeVoiceEvidence.generation != generation else { return }
-        nativeVoiceEvidence.evidence.pending?.cancel()
-        self.nativeVoiceEvidence = nil
-    }
-
-    private func takeNativeVoiceEvidence(required: Bool) -> UtteranceVerification? {
-        let generation = get_session_generation()
-        discardNativeVoiceEvidence(except: required ? generation : nil)
-        guard required else { return nil }
-        if let stored = nativeVoiceEvidence {
-            nativeVoiceEvidence = nil
-            return stored.evidence
-        }
-        return Self.takeCommandAudio().map { voiceEvidence($0, scoreEarly: false, trace: nil) }
-    }
-
-    private static func takeCommandAudio() -> VoiceAudioSample? {
-        let samples = take_verification_audio()
-        guard samples.len() > 0 else { return nil }
-        return VoiceAudioSample(samples: Array(UnsafeBufferPointer(start: samples.as_ptr(), count: samples.len())),
-                                sampleRate: voiceSampleRate)
-    }
-
     func handleActionPillCommand(_ raw: String) {
-        let evidence = takeNativeVoiceEvidence(required: actionPillRequiresVerify)
-        var verificationQueued = false
-        defer { if !verificationQueued { evidence?.pending?.cancel() } }
         if recoverDisplayIfRequested(raw) { return }
         let spokenWords = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !spokenWords.isEmpty else {
@@ -926,23 +752,10 @@ final class AppState: ObservableObject {
             appendLog("[Action] Invalid command skipped: '\(cleaned)'")
             return
         }
-        appendLog("[Action] Received: '\(command)' (verify: \(actionPillRequiresVerify ? "on" : "off"))")
+        appendLog("[Action] Received: '\(command)'")
         let priority = CommandPriority.classify(command)
-        if actionPillRequiresVerify {
-            // Snapshot before queuing or dismissing: a later recording must
-            // never replace the audio used to authorize this command.
-            guard let evidence else {
-                appendLog("[Action] No audio from this recording; verification rejected.")
-                voiceVerificationStatus = "No command audio available"
-                return
-            }
-            verificationQueued = commandQueue.enqueue(text: command, priority: priority) { [weak self] in
-                await self?.verifyThenRunCommand(command, evidence: evidence)
-            }
-        } else {
-            commandQueue.enqueue(text: command, priority: priority) { [weak self] in
-                await self?.runCommand(command)
-            }
+        commandQueue.enqueue(text: command, priority: priority) { [weak self] in
+            await self?.runCommand(command)
         }
     }
 
@@ -1048,14 +861,12 @@ final class AppState: ObservableObject {
         }
     }
 
-    func handleTranscript(_ rawTranscript: String, isFinal: Bool, evidence: UtteranceVerification? = nil) {
+    func handleTranscript(_ rawTranscript: String, isFinal: Bool) {
         // Live listening only: dictation and the action pill never come here.
-        let transcript = enrollmentActive ? rawTranscript : TranscriptSanitizer.canonicalizeWakeWord(rawTranscript)
+        let transcript = TranscriptSanitizer.canonicalizeWakeWord(rawTranscript)
         if isFinal, transcript != rawTranscript {
             appendLog("[Voice] wake word heard as '\(rawTranscript)' → '\(transcript)'")
         }
-        var verificationQueued = false
-        defer { if !verificationQueued { evidence?.pending?.cancel() } }
         lastRecognizedSpeech = transcript
 
         // Live partials update the on-screen card immediately (the user
@@ -1064,14 +875,12 @@ final class AppState: ObservableObject {
         guard isFinal else {
             if livePartial.isEmpty, assistantState == .listening { assistantState = .recording }
             livePartial = transcript
-            warmVoiceDuringUtterance()
             return
         }
         livePartial = ""
-        warmedVoiceForUtterance = false
         if assistantState == .recording { assistantState = .listening }
         PipelineTrace.current?.event("transcript_received", fields: ["characters": String(transcript.count)], text: transcript)
-        if !enrollmentActive && recoverDisplayIfRequested(transcript) { return }
+        if recoverDisplayIfRequested(transcript) { return }
 
         if voiceModeEnabled && TranscriptSanitizer.containsWakeWord(transcript) {
             pendingWakeWordDetected = true
@@ -1097,17 +906,8 @@ final class AppState: ObservableObject {
 
         dbManager.saveEvent(
             eventType: "speech_final",
-            transcript: transcript,
-            metadata: [
-                "enrollment_active": String(enrollmentActive),
-                "enrollment_completed": String(enrollmentCompleted)
-            ]
+            transcript: transcript
         )
-
-        if enrollmentActive {
-            handleEnrollmentTranscript(transcript, isFinal: true)
-            return
-        }
 
         // Voice-mode app shortcut mishear guard: Whisper often returns a bare
         // app name ("Spotify") when the user said "open Spotify". The typed
@@ -1120,11 +920,6 @@ final class AppState: ObservableObject {
             return transcript
         }()
         let transcriptForCommand = repairedTranscript
-
-        guard canUseVoiceMode else {
-            appendLog("Enrollment required before voice command execution.")
-            return
-        }
 
         // ── Explicit exit phrases check (Requirement 6) ───────────────
         let lowerTranscript = transcript.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1172,9 +967,8 @@ final class AppState: ObservableObject {
 
         // ── Whisper hallucination filter ──────────────────────────
         // "Thank you." on silence is the classic whisper hallucination —
-        // never a command. Drop singleton fillers without a wake word BEFORE
-        // verify/enqueue so they can't hit /verify (400), Ollama, or the
-        // queue.
+        // never a command. Drop singleton fillers without a wake word before
+        // they can reach Ollama or the queue.
         if !hasWakeWord, TranscriptSanitizer.isHallucinatedSingleton(transcriptForCommand) {
             appendLog("[Voice] dropped: hallucination filter ('\(transcriptForCommand)' without wake word).")
             return
@@ -1273,32 +1067,20 @@ final class AppState: ObservableObject {
             // together must all run, so only the first may do that.
             let priority = index == 0 ? CommandPriority.classify(validated) : .normal
             let accepted = commandQueue.enqueue(text: validated, priority: priority) { [weak self] in
-                if self?.voiceModeRequiresVerify == true {
-                    await self?.verifyThenRunCommand(validated, evidence: evidence,
-                        wakeWordDetected: hasWakeWord)
-                } else {
-                    await self?.runLiveCommand(validated, sessionExits: exits)
-                }
+                await self?.runLiveCommand(validated, sessionExits: exits)
             }
-            if accepted && voiceModeRequiresVerify { verificationQueued = true }
-            if accepted && !voiceModeRequiresVerify { extendSessionTimeout(forCommand: validated) }
-            if !accepted {
+            if accepted {
+                extendSessionTimeout(forCommand: validated)
+            } else {
                 appendLog("[Voice] dropped: queue rejected '\(validated)' (see [Queue] line above).")
             }
         }
     }
 
     func toggleVoiceMode() {
-        if voiceModeRequiresVerify {
-            guard voiceProfileReady else {
-                voiceModeEnabled = false
-                appendLog("Complete 7x3 enrollment voice samples before enabling verified voice mode (or turn live-mode verification off).")
-                return
-            }
-        }
         voiceModeEnabled.toggle()
         pendingWakeWordDetected = false
-        appendLog("Voice mode \(voiceModeEnabled ? "enabled" : "disabled")\(voiceModeRequiresVerify ? "" : " (wake word only — verification off)").")
+        appendLog("Voice mode \(voiceModeEnabled ? "enabled" : "disabled").")
     }
 
     // MARK: - Live commands
@@ -1374,18 +1156,6 @@ final class AppState: ObservableObject {
     private func showLiveFeedback(_ text: String, icon: String) {
         guard presentsUI else { return }
         FloatPanel.show(text: text, icon: icon, duration: 2, title: "Jarvis", meta: "Live listening")
-    }
-
-    private func warmVoiceDuringUtterance() {
-        guard !warmedVoiceForUtterance, voiceModeEnabled, voiceModeRequiresVerify,
-              voiceProfileReady, !enrollmentActive, !voiceProfileResetting, !isTTSSpeaking,
-              TranscriptSanitizer.containsWakeWord(livePartial) || acceptsFollowUp
-        else { return }
-        warmedVoiceForUtterance = true
-        Task(priority: .utility) { [weak self] in
-            guard let self, await BackendServiceManager.ensureRunningForFeature() else { return }
-            await self.voiceAuthClient.warmUp()
-        }
     }
 
     private func handleAudioLevel(_ level: Float) {

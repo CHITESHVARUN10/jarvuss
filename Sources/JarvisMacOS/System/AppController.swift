@@ -99,28 +99,65 @@ final class AppController {
         }
     }
 
-    func closeResult(appName: String) -> (message: String, success: Bool) {
-        let normalized = AppAliasResolver.resolveSpoken(appName)
+    /// Asks an app to quit and reports what happened to it. A reply to the quit
+    /// request proves nothing: WhatsApp closes its window at once, never answers,
+    /// and exits about 20 seconds later.
+    @MainActor
+    func close(appName: String) async -> ControllerResult {
+        let name = AppAliasResolver.resolveSpoken(appName)
         guard let app = NSWorkspace.shared.runningApplications.first(where: {
-            Self.matchesApp(normalized, name: $0.localizedName, bundleURL: $0.bundleURL, identifier: $0.bundleIdentifier)
+            Self.matchesApp(name, name: $0.localizedName, bundleURL: $0.bundleURL, identifier: $0.bundleIdentifier)
         }) else {
-            return Self.applicationURL(normalized) == nil
-                ? ("Could not find \(normalized).", false)
-                : ("\(normalized) is already closed.", true)
+            return Self.applicationURL(name) == nil
+                ? ControllerResult(message: "Could not find \(name).", success: false)
+                : ControllerResult(message: "\(name) is already closed.", success: true, verification: .verified)
         }
-        let target = NativeAppleEvents.Descriptor(processIdentifier: app.processIdentifier)
-        do {
-            _ = try NativeAppleEvents.send(NativeAppleEvents.event("aevt", "quit", target: target), timeout: 8)
-            return ("Closed \(normalized).", true)
-        } catch {
-            let code = (error as NSError).code
-            if code == -1712 || code == -128 {
-                return ("Failed to close \(normalized). Check for a confirmation dialog.", false)
+        let process = app.processIdentifier
+        var progress = QuitProgress(hadWindows: Self.windowCount(process) > 0)
+        guard app.terminate() || app.isTerminated else {
+            return ControllerResult(message: "macOS did not let Jarvis close \(name).", success: false)
+        }
+        let started = ContinuousClock.now
+        while true {
+            let waited = started.duration(to: .now)
+            switch progress.observe(exited: app.isTerminated, windows: Self.windowCount(process), after: waited) {
+            case .waiting: break
+            case .closed: return ControllerResult(message: "Closed \(name).", success: true, verification: .verified)
+            case .closing: return ControllerResult(message: "\(name) is closing in the background.", success: true)
+            case .blocked:
+                return ControllerResult(message: "\(name) is still open. It may be waiting for you to save or confirm something.", success: false)
             }
-            if code == -1743 {
-                return ("Allow Jarvis to control \(normalized) in System Settings → Privacy & Security → Automation.", false)
+            do { try await Task.sleep(for: .milliseconds(100)) }
+            catch { return ControllerResult(message: "Stopped waiting for \(name) to close.", success: false) }
+        }
+    }
+
+    /// Decides when a quit request has succeeded.
+    struct QuitProgress {
+        enum Outcome { case waiting, closed, closing, blocked }
+        let hadWindows: Bool
+        private var clearedAt: Duration?
+
+        init(hadWindows: Bool) { self.hadWindows = hadWindows }
+
+        mutating func observe(exited: Bool, windows: Int, after elapsed: Duration) -> Outcome {
+            if exited { return .closed }
+            if windows > 0 {
+                clearedAt = nil
+                return elapsed >= .seconds(6) ? .blocked : .waiting
             }
-            return ("Failed to close \(normalized): \(error.localizedDescription)", false)
+            let cleared = clearedAt ?? elapsed
+            clearedAt = cleared
+            // A save prompt can replace the window, so wait for it to stay gone.
+            if hadWindows { return elapsed - cleared >= .milliseconds(500) ? .closed : .waiting }
+            return elapsed >= .seconds(3) ? .closing : .waiting
+        }
+    }
+
+    private static func windowCount(_ process: pid_t) -> Int {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.count {
+            $0[kCGWindowOwnerPID as String] as? pid_t == process && $0[kCGWindowLayer as String] as? Int == 0
         }
     }
 
@@ -133,9 +170,6 @@ final class AppController {
         openResult(appName: appName).message
     }
 
-    func close(appName: String) -> String {
-        closeResult(appName: appName).message
-    }
 }
 
 /// Rust owns the alias table and fuzzy policy in both pipeline modes.

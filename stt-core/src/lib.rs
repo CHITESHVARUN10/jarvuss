@@ -119,7 +119,6 @@ static CAPTURE_TX: OnceLock<mpsc::Sender<CaptureJob>> = OnceLock::new();
 static CAPTURE_READY: AtomicBool = AtomicBool::new(false);
 static CAPTURE_SAMPLES: AtomicU64 = AtomicU64::new(0);
 static CAPTURE_LEVEL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-static VERIFICATION_AUDIO: Mutex<Vec<f32>> = Mutex::new(Vec::new());
 
 fn capture_sender() -> &'static mpsc::Sender<CaptureJob> {
     CAPTURE_TX.get_or_init(|| {
@@ -315,7 +314,6 @@ mod ffi {
 
     extern "Swift" {
         fn on_capture_started(session_id: u64);
-        fn on_verification_audio_ready(session_id: u64);
         fn on_state_changed(phase: AppPhase, model: ModelPhase, session_id: u64);
         fn on_transcript_ready(text: String, session_id: u64);
         fn on_partial_transcript(text: String, session_id: u64);
@@ -338,7 +336,6 @@ mod ffi {
         fn set_model_idle_timeout(seconds: u64);
         fn is_capture_ready() -> bool;
         fn get_recorded_seconds() -> f64;
-        fn take_verification_audio() -> Vec<f32>;
         fn stop_recording();
         fn cancel_recording();
         // True when the Whisper context is resident in RAM right now.
@@ -1285,7 +1282,6 @@ fn begin_capture(decoder: Option<alternative::Decoder>) -> bool {
     CAPTURE_READY.store(false, Ordering::SeqCst);
     CAPTURE_SAMPLES.store(0, Ordering::SeqCst);
     CAPTURE_LEVEL.store(0, Ordering::Relaxed);
-    VERIFICATION_AUDIO.lock().unwrap_or_else(|p| p.into_inner()).clear();
     if let Some(tx) = INFERENCE_TX.get() {
         let _ = tx.send(InferenceJob::ResetSession { session_id });
     }
@@ -1305,9 +1301,6 @@ fn set_recording_limit(seconds: u64) {
 }
 fn is_capture_ready() -> bool { CAPTURE_READY.load(Ordering::SeqCst) }
 fn get_recorded_seconds() -> f64 { CAPTURE_SAMPLES.load(Ordering::Relaxed) as f64 / 16000.0 }
-fn take_verification_audio() -> Vec<f32> {
-    std::mem::take(&mut *VERIFICATION_AUDIO.lock().unwrap_or_else(|p| p.into_inner()))
-}
 
 fn stop_recording() {
     let session_id = SESSION_EPOCH.current();
@@ -1324,8 +1317,6 @@ fn finish_captured_audio(samples: Vec<f32>, session_id: u64) {
         app.note_activity();
         CAPTURE_SAMPLES.store(samples.len() as u64, Ordering::Relaxed);
         app.recording_duration_ms = samples.len() as u64 * 1000 / 16000;
-        *VERIFICATION_AUDIO.lock().unwrap_or_else(|p| p.into_inner()) =
-            samples[samples.len().saturating_sub(56000)..].to_vec();
         true
     }) { return; }
     if samples.is_empty() {
@@ -1344,8 +1335,6 @@ fn finish_captured_audio(samples: Vec<f32>, session_id: u64) {
     }
 
     notify_state();
-
-    ffi::on_verification_audio_ready(session_id);
 
     // Keep the full recording until the inference worker reaches this final
     // job. Earlier queued chunks can still fail AFTER the user presses Stop.
@@ -1386,7 +1375,6 @@ fn cancel_recording() {
     let _ = capture_sender().send(CaptureJob::Cancel);
     CAPTURE_READY.store(false, Ordering::SeqCst);
     CAPTURE_LEVEL.store(0, Ordering::Relaxed);
-    VERIFICATION_AUDIO.lock().unwrap_or_else(|p| p.into_inner()).clear();
 
     // 3. Fresh session for the inference worker so already-queued chunks
     //    from the abandoned utterance can't stitch into the next one.
@@ -1704,7 +1692,6 @@ mod capture_lifecycle_tests {
         responses_tx.send(Ok(input())).unwrap();
         expect_final(&inference_rx, second);
         assert_eq!(get_recorded_seconds(), 60.0);
-        assert_eq!(take_verification_audio().len(), 56000);
 
         // No Swift timer or meter poll is needed to finish at the sample cap.
         let third = begin();

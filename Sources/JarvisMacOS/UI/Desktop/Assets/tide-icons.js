@@ -16,7 +16,7 @@ const TIDE_PATHS = {
   music: '<path d="M9 18V6l11-2v12M9 10l11-2"/><ellipse cx="6.5" cy="18" rx="2.5" ry="2"/><ellipse cx="17.5" cy="16" rx="2.5" ry="2"/>',
   doc: 'M5 4a2 2 0 0 1 2-2h7l5 5v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2zM14 2v6h5M9 12h6m-6 4h4',
   next: 'M9 5l7 7-7 7', back: 'M15 5l-7 7 7 7', up: 'M12 20V4m-7 7 7-7 7 7', close: 'm6 6 12 12M18 6 6 18',
-  check: 'm4 12 5 5L20 6', plus: 'M12 4v16M4 12h16',
+  check: 'm4 12 5 5L20 6', plus: 'M12 4v16M4 12h16', minus: 'M6 12h12',
   copy: '<rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 8V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h2"/>',
   lock: '<rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/>',
   play: 'M7 4.5v15l12.5-7.5z', edit: 'M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3zM14.5 7.5l3 3',

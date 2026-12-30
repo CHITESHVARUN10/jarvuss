@@ -8,7 +8,7 @@ final class DesktopInterfaceTests: XCTestCase {
     @MainActor
     func testBundledDesktopLoadsWithNativeBridgeAndResponsiveLayout() async throws {
         let state = AppState(activateServices: false)
-        let session = DesktopSession(app: state) { _ in }
+        let session = DesktopSession(app: state)
         let web = session.makeView()
         web.frame = NSRect(x: 0, y: 0, width: 1324, height: 890)
         try await waitForDesktop(web, condition: "document.querySelectorAll('#workspaceFolder option').length >= 4")
@@ -110,6 +110,70 @@ final class DesktopInterfaceTests: XCTestCase {
                 && !document.getElementById('app').classList.contains('open');
             """, arguments: [:], in: nil, contentWorld: .page) as? Bool
         XCTAssertEqual(searchReady, true)
+    }
+
+    @MainActor
+    func testResultCardShowsEachStepWithItsOwnOutcome() async throws {
+        let session = DesktopSession(app: AppState(activateServices: false))
+        let web = session.makeView()
+        defer { withExtendedLifetime(session) {} }
+        web.frame = NSRect(x: 0, y: 0, width: 1100, height: 760)
+        try await waitForDesktop(web)
+        let mixed = DesktopCommandResult(id: UUID(), command: "close WhatsApp and close Chrome", outcome: "partialFailure",
+            message: "WhatsApp is <still> open.\nClosed Google Chrome.", steps: [
+                .init(title: "Close 'WhatsApp'", state: .failed, message: "WhatsApp is <still> open."),
+                .init(title: "Close 'Google Chrome'", state: .done, message: "Closed Google Chrome.")
+            ], milliseconds: 8500)
+        let card = try await web.callAsyncJavaScript("""
+            window.jarvisUI.result(result);
+            const card = document.querySelector('#stream .reply');
+            return {
+                badge: card.querySelector('.reply-head b').textContent, count: card.querySelector('.count').textContent,
+                message: card.querySelectorAll('.reply-text').length, time: card.querySelector('.reply-meta span').textContent,
+                states: Array.from(card.querySelectorAll('.step'), step => step.className),
+                texts: Array.from(card.querySelectorAll('.step > div'), step => step.textContent)
+            };
+            """, arguments: ["result": mixed.values], in: nil, contentWorld: .page) as? [String: Any]
+        XCTAssertEqual(card?["badge"] as? String, "Partly done")
+        XCTAssertEqual(card?["count"] as? String, "1 of 2 steps")
+        XCTAssertEqual(card?["message"] as? Int, 0, "the steps already say it")
+        XCTAssertEqual(card?["time"] as? String, "8.5 s")
+        XCTAssertEqual(card?["states"] as? [String], ["step failed", "step done"])
+        XCTAssertEqual(card?["texts"] as? [String], ["Close 'WhatsApp'WhatsApp is <still> open.", "Closed Google Chrome."])
+    }
+
+    @MainActor
+    func testEverySetupTopicOpensInTheDesktopThemeAndKeepsTypedText() async throws {
+        let session = DesktopSession(app: AppState(activateServices: false))
+        let web = session.makeView()
+        defer { withExtendedLifetime(session) {} }
+        web.frame = NSRect(x: 0, y: 0, width: 1100, height: 760)
+        try await waitForDesktop(web)
+        let result = try await web.callAsyncJavaScript("""
+            const {state} = await native('ready');
+            const titles = [];
+            for (const button of document.querySelectorAll('#setupList [data-setup]')) {
+                button.click();
+                titles.push(document.getElementById('sheetTitle').textContent + (document.querySelector('.setup-state b').textContent ? '' : ' (empty)'));
+                document.querySelector('#sheet [data-close]').click();
+            }
+            document.querySelector('#setupList [data-setup="postgres"]').click();
+            document.querySelector('[data-mode="existing"]').click();
+            const host = document.querySelector('#pgExisting [name="host"]');
+            host.value = 'db.example';
+            const details = {...state.setup.details, busy: 'postgres', progress: 'Working on it'};
+            window.jarvisUI.state({...state, setup: {...state.setup, details}});
+            const busy = {typed: host.isConnected && host.value, note: document.querySelector('.setup-note').textContent.trim(),
+                disabled: document.querySelector('#pgExisting [data-setup-submit]').disabled, leftover: document.querySelectorAll('[data-action="setupDetails"], [data-action="settingsDetails"]').length};
+            window.jarvisUI.state(state);
+            return {titles, ...busy};
+            """, arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
+        XCTAssertEqual(result?["titles"] as? [String], ["Microphone", "Accessibility", "Intent command model", "Ollama and AI model",
+                                                       "PostgreSQL", "Local helper", "Spotify"])
+        XCTAssertEqual(result?["typed"] as? String, "db.example")
+        XCTAssertEqual(result?["note"] as? String, "Working on it")
+        XCTAssertEqual(result?["disabled"] as? Bool, true)
+        XCTAssertEqual(result?["leftover"] as? Int, 0)
     }
 
     @MainActor

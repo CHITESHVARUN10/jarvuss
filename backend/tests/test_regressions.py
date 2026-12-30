@@ -1,20 +1,15 @@
 """Run: python -m unittest discover -s backend/tests -v
 
-Uses real FastAPI/NumPy and replaces the voice model only. No model downloads,
-Keychain writes, live Spotify calls, or changes to an enrolled voice profile.
+Uses real FastAPI/NumPy. No model downloads, Keychain writes or live Spotify calls.
 """
 from __future__ import annotations
 
-import asyncio
 import importlib.util
-import io
 import json
 import os
 import sys
 import tempfile
-import subprocess
 import threading
-import types
 import unittest
 import uuid
 import ctypes
@@ -25,18 +20,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
-# Resemblyzer pulls in torch; these tests exercise scheduling/storage, not
-# model quality. The numerical and HTTP implementations remain real.
-fake_voice = types.ModuleType("resemblyzer")
-fake_voice.VoiceEncoder = Mock()
-fake_voice.preprocess_wav = Mock()
-sys.modules.setdefault("resemblyzer", fake_voice)
-
-import numpy as np
-import httpx
-from fastapi import UploadFile
 import intent_router_model as intent
-import voice_auth_service as service
 from runtime_config import RuntimeConfig, SECRET_KEYS, read_env, Keychain
 
 # Loading a script by file path does not add its directory to sys.path.
@@ -45,26 +29,6 @@ sys.path.insert(0, str(ROOT / "training"))
 spec = importlib.util.spec_from_file_location("post_train_review_tests", ROOT / "training/post_train.py")
 training = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(training)
-
-
-class LazyVoiceImportTests(unittest.TestCase):
-    def test_health_import_does_not_import_voice_dependencies(self):
-        script = """
-import builtins
-original_import = builtins.__import__
-def guarded_import(name, *args, **kwargs):
-    if name.split('.')[0] in {'torch', 'resemblyzer'}:
-        raise AssertionError('Voice dependency imported before a voice request: ' + name)
-    return original_import(name, *args, **kwargs)
-builtins.__import__ = guarded_import
-import voice_auth_service as service
-assert service.encoder is None
-assert service._voice_stack is None
-assert service.health()['status'] == 'ok'
-"""
-        result = subprocess.run([sys.executable, "-B", "-c", script], cwd=ROOT / "backend",
-                                capture_output=True, text=True, timeout=15)
-        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class MemoryKeychain:
@@ -309,68 +273,6 @@ class TrainingLabelTests(unittest.TestCase):
         self.assertEqual(len(pairs), 1)
         self.assertEqual(pairs[0]["source"], "executed_plan")
         self.assertIn("Spotify", pairs[0]["target_text"])
-
-
-class VoiceSchedulingTests(unittest.IsolatedAsyncioTestCase):
-    async def test_slow_voice_work_does_not_block_health(self):
-        started, release = threading.Event(), threading.Event()
-        def work():
-            started.set()
-            release.wait(timeout=5)
-            return {"similarity": 1}
-        task = asyncio.create_task(service._run_voice_job(work))
-        try:
-            await asyncio.wait_for(asyncio.to_thread(started.wait), timeout=1)
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=service.app), base_url="http://test") as client:
-                with patch.object(service.app.state, "auth_token", "health-test-token"):
-                    response = await asyncio.wait_for(client.get("/health", headers={"X-Jarvis-Token": "health-test-token"}), timeout=0.5)
-            self.assertEqual(response.status_code, 200)
-        finally:
-            release.set()
-            await task
-
-    async def test_worker_queue_is_bounded_and_cancellation_keeps_slot_until_work_ends(self):
-        started, release = threading.Event(), threading.Event()
-        def work():
-            started.set()
-            release.wait(timeout=5)
-        first = asyncio.create_task(service._run_voice_job(work))
-        await asyncio.wait_for(asyncio.to_thread(started.wait), timeout=1)
-        second = asyncio.create_task(service._run_voice_job(lambda: None))
-        await asyncio.sleep(0)
-        try:
-            with self.assertRaises(service.HTTPException) as error:
-                await service._run_voice_job(lambda: None)
-            self.assertEqual(error.exception.status_code, 503)
-            first.cancel()
-            with self.assertRaises(asyncio.CancelledError): await first
-            with self.assertRaises(service.HTTPException): await service._run_voice_job(lambda: None)
-        finally:
-            release.set()
-            await second
-
-    async def test_upload_is_bounded_before_embedding(self):
-        upload = UploadFile(filename="large.wav", file=io.BytesIO(b"a" * (10 * 1024 * 1024 + 1)))
-        with self.assertRaises(service.HTTPException) as error:
-            await service._read_voice_upload(upload)
-        self.assertEqual(error.exception.status_code, 413)
-
-
-class VoiceStorageTests(unittest.TestCase):
-    def test_enrollment_and_reset_update_runtime_profile_without_touching_bundle(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            legacy = root / "legacy"
-            legacy.mkdir()
-            np.save(legacy / "embeddings.npy", np.ones((1, 256), dtype=np.float32))
-            original = (legacy / "embeddings.npy").read_bytes()
-            with patch.object(service, "BASE_DIR", legacy), patch.object(service, "EMBEDDINGS_FILE", root / "runtime/embeddings.npy"), \
-                 patch.object(service, "_embedding_from_audio_bytes", return_value=np.ones(256, dtype=np.float32)):
-                self.assertEqual(service._load_embeddings().shape, (0, 256))
-                self.assertEqual(service._enroll_audio(b"audio", ".wav")["enrolled_count"], 1)
-                service._reset_profile()
-                self.assertEqual(service._load_embeddings().shape, (0, 256))
-            self.assertEqual((legacy / "embeddings.npy").read_bytes(), original)
 
 
 if __name__ == "__main__":
