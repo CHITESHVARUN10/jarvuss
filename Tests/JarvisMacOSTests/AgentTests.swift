@@ -126,7 +126,9 @@ final class AgentTests: XCTestCase {
         tools.bind(turn)
         let previous = ActionConfirmation.shared.override
         ActionConfirmation.shared.override = { _ in asked = true; return false }
-        defer { turn.end(); ActionConfirmation.shared.override = previous }
+        // Whatever app is in front while the tests run, it is not T3 Code.
+        T3Code.bench = (-1, Data())
+        defer { T3Code.bench = nil; turn.end(); ActionConfirmation.shared.override = previous }
         for phrase in ["Jarvis, yes", "press return", "type yes", "click Send", "copy", "paste", "undo",
                        "empty trash", "open Safari and open Mail", "take a screenshot", "search for secrets",
                        "open Safari", "open Pay", "open Safari"] {

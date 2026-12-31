@@ -428,7 +428,7 @@ function behaviorSheet(opener) {
     <div role="tabpanel" id="assistantPanel" aria-labelledby="assistantTab">
       <div id="agents"></div>
       <div class="group">
-        ${line('See the app in front', 'Skip the prompt for text and pictures.', switchFor('alwaysSee', 'See the app in front'))}
+        ${line('Share the screen without asking', 'Off: Jarvis asks once each time assistant mode is on before your AI provider gets the text or a picture of the app in front. On: it never asks.', switchFor('alwaysSee', 'Share the screen without asking'))}
         ${line('Turn off when quiet', '', `<select data-pref="assistantWindow" aria-label="Turn off when quiet">${[1, 2, 5, 10, 30].map(m => `<option value="${m}">${m} minute${m > 1 ? 's' : ''}</option>`).join('')}</select>`)}
       </div>
     </div>

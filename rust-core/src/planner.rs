@@ -223,7 +223,7 @@ fn fast_single_search(lower: &str) -> Option<PlannedAction> {
     ];
     for (pattern, engine) in PATTERNS {
         let re = search_re(pattern);
-        if let Some(caps) = re.captures(lower) {
+        if let Some(caps) = re.captures(lower).filter(|caps| !is_late(lower, caps)) {
             let query = caps
                 .get(1)
                 .map(|m| trim_search_query(m.as_str()))
@@ -238,6 +238,12 @@ fn fast_single_search(lower: &str) -> Option<PlannedAction> {
         }
     }
     None
+}
+
+/// In a long sentence, "for example search for" is only told, not asked.
+fn is_late(text: &str, found: &regex::Captures) -> bool {
+    let before = &text[..found.get(0).map_or(0, |m| m.start())];
+    before.split_whitespace().count() > 6
 }
 
 fn trim_search_query(raw: &str) -> String {
@@ -1220,7 +1226,7 @@ fn parse_search_query(lower: &str) -> Option<Vec<PlannedAction>> {
     ];
     for (pattern, engine) in patterns {
         let re = search_re(pattern);
-        if let Some(caps) = re.captures(lower) {
+        if let Some(caps) = re.captures(lower).filter(|caps| !is_late(lower, caps)) {
             let query = caps
                 .get(1)
                 .map(|m| trim_search_query(m.as_str()))
@@ -1514,6 +1520,8 @@ pub fn strip_trailing_noise(text: &str) -> String {
     let mut tokens: Vec<String> = text.split_whitespace().map(|t| t.to_string()).collect();
     loop {
         match tokens.last().map(|t| t.to_lowercase()) {
+            // "Not now" is the name of a button.
+            Some(last) if last == "now" && tokens.len() > 1 && tokens[tokens.len() - 2].eq_ignore_ascii_case("not") => break,
             Some(last) if NOISE.contains(&last.as_str()) => {
                 tokens.pop();
             }

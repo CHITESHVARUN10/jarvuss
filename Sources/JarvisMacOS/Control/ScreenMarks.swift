@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Rings, arrows, notes and drawings over other apps. They never take a click.
 /// A free drawing stays until it is cleared. Whatever points at something in an
@@ -39,6 +40,12 @@ final class ScreenMarks {
     private var window: WindowScale?
     private var nextStart = ContinuousClock.now
 
+    /// Labels and the things they point at in this request, so that no label covers another.
+    private var taken: [CGRect] = []
+    /// What the arrows of this request explain.
+    private var callouts: [(item: ScreenElement, frame: CGRect, note: String)] = []
+    static let numberColor = Color(red: 0.2, green: 0.36, blue: 0.95)
+
     var isEmpty: Bool { groups.isEmpty }
     /// A ring or arrow is showing, so "click that" means what it points at.
     var isPointing: Bool { groups.contains { $0.life == .pointer } }
@@ -54,6 +61,8 @@ final class ScreenMarks {
         self.request = String(request.prefix(80))
         (spot, size, window) = (CGPoint(x: 0.5, y: 0.5), 0.55, nil)
         windowHold = nil
+        (taken, callouts) = ([], [])
+        if AnswerCard.shared.isLegend { AnswerCard.shared.hide() }
         remove { $0.life == .pointer }
     }
 
@@ -160,7 +169,8 @@ final class ScreenMarks {
         if life == .pointer {
             expiry?.cancel()
             expiry = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(60))
+                // Explanations of many things take longer to read.
+                try? await Task.sleep(for: .seconds(self?.callouts.isEmpty == false ? 240 : 60))
                 if !Task.isCancelled { self?.remove { $0.life == .pointer } }
             }
         }
@@ -308,6 +318,44 @@ final class ScreenMarks {
         if numbered, let last = groups.indices.last { (groups[last].numbers, groups[last].isSmall) = (items.map(\.item), small) }
     }
 
+    /// An arrow with its words for a few things. Many things get numbers, and a card says what each one is.
+    func explain(_ item: ScreenElement, frame: CGRect, note: String, in app: NSRunningApplication) {
+        callouts.append((item, frame, note))
+        guard Self.wantsAll(request) || callouts.count > 4 else {
+            // A label that would cover the new thing moves away, with everything that is pointed at known.
+            let covered = taken.contains { $0.insetBy(dx: -6, dy: -6).intersects(frame) }
+            if covered { remove { $0.name == request && $0.life == .pointer }; taken = callouts.map { $0.frame.insetBy(dx: -4, dy: -4) } }
+            for callout in covered ? callouts : callouts.suffix(1) { draw(.arrow, around: callout.frame, note: callout.note, on: callout.item, in: app) }
+            return
+        }
+        // The first arrows of a longer explanation become numbers too.
+        if groups.contains(where: { $0.name == request && $0.life == .pointer && $0.numbers.isEmpty }) { remove { $0.name == request && $0.life == .pointer } }
+        for index in numbers.count..<callouts.count { number(callouts[index], index + 1, in: app) }
+        AnswerCard.shared.show(title: "On your screen", rows: callouts.map { $0.note.isEmpty ? $0.item.label : $0.note.replacingOccurrences(of: "|", with: " ") }, legend: true, avoiding: callouts.map(\.frame))
+        nextStart = .now + .milliseconds(90)
+    }
+
+    /// "Explain every element" is about all of them, before the first one is drawn.
+    nonisolated static func wantsAll(_ request: String) -> Bool {
+        request.range(of: #"\b(every\w*|each|all (the|of|these|those)|elements|walk me through|tour)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private func number(_ callout: (item: ScreenElement, frame: CGRect, note: String), _ number: Int, in app: NSRunningApplication) {
+        guard let screen = Self.screen(at: CGPoint(x: callout.frame.midX, y: callout.frame.midY)), let root = canvas(for: screen) else { return }
+        holding = Self.hold(app, [callout.item])
+        defer { holding = nil }
+        let box = callout.frame.applying(Self.flip(screen)), layer = CALayer()
+        layer.addSublayer(Self.outline(box, scale: screen.backingScaleFactor, thin: true))
+        layer.addSublayer(Self.badge(number, on: box, small: true, scale: screen.backingScaleFactor))
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let pop = CABasicAnimation(keyPath: "opacity")
+            (pop.fromValue, pop.toValue, pop.duration) = (0, 1, 0.2)
+            layer.add(pop, forKey: "in")
+        }
+        add(layer, to: root, life: .pointer)
+        if let last = groups.indices.last { groups[last].numbers.append(callout.item); groups[last].isSmall = true }
+    }
+
     private static func badge(_ number: Int, on box: CGRect, small: Bool, scale: CGFloat) -> CALayer {
         let text = NSAttributedString(string: "\(number)", attributes: [.font: NSFont.systemFont(ofSize: small ? 11 : 18, weight: .bold), .foregroundColor: NSColor.white])
         let size = text.size(), side: CGFloat = small ? 18 : 32, width = max(side, ceil(size.width) + (small ? 8 : 18))
@@ -318,7 +366,7 @@ final class ScreenMarks {
         // Dense toolbars leave no room beside a control, so a small number sits on its corner.
         if small { layer.frame.origin = CGPoint(x: max(2, box.minX - width / 3), y: box.maxY - side * 0.7) }
         layer.cornerRadius = small ? 5 : side / 2
-        layer.backgroundColor = CGColor(srgbRed: 0.2, green: 0.36, blue: 0.95, alpha: 1)
+        layer.backgroundColor = NSColor(numberColor).cgColor
         layer.borderColor = .white
         layer.borderWidth = small ? 1 : 2
         layer.shadowColor = .black
@@ -333,12 +381,13 @@ final class ScreenMarks {
         return layer
     }
 
-    private static func outline(_ box: CGRect, scale: CGFloat) -> CALayer {
-        let layer = CAShapeLayer(), box = box.insetBy(dx: -4, dy: -4)
+    private static func outline(_ box: CGRect, scale: CGFloat, thin: Bool = false) -> CALayer {
+        let layer = CAShapeLayer(), box = box.insetBy(dx: thin ? -2 : -4, dy: thin ? -2 : -4)
         layer.path = CGPath(roundedRect: box, cornerWidth: min(12, box.height / 2), cornerHeight: min(12, box.height / 2), transform: nil)
         layer.fillColor = nil
         layer.strokeColor = CGColor(srgbRed: 0.1, green: 0.78, blue: 0.7, alpha: 1)
         layer.lineWidth = 3.5
+        if thin { (layer.lineWidth, layer.strokeColor) = (1.5, NSColor(numberColor).blended(withFraction: 0.3, of: .white)?.cgColor) }
         layer.contentsScale = scale
         layer.shadowColor = .black
         layer.shadowOpacity = 0.5
@@ -362,11 +411,10 @@ final class ScreenMarks {
         func say(beside target: CGRect, tail: CGPoint?) {
             guard !note.isEmpty else { return }
             let words = String(note.prefix(300)), box = Self.room(for: words)
-            // Below when it fits, otherwise above.
-            let below = target.maxY + 26 + box.height < area.maxY - 12
-            let y = below ? target.maxY + 26 : target.minY - 26 - box.height
-            let x = min(max(target.midX - box.width / 2, area.minX + 12), area.maxX - 12 - box.width)
-            put("bubble \(Int(x)) \(Int(y)) \(Int(box.width)) \(tail == nil ? "none none" : "\(Int(target.midX)) \(Int(below ? target.maxY + 4 : target.minY - 4))") \(words)")
+            let place = Self.free(box, beside: target, gap: 26, in: area.insetBy(dx: 12, dy: 12), taken: taken)
+            let tip = Self.nearest(CGPoint(x: place.midX, y: place.midY), on: target.insetBy(dx: -4, dy: -4))
+            taken += [place, target]
+            put("bubble \(Int(place.minX)) \(Int(place.minY)) \(Int(box.width)) \(tail == nil ? "none none" : "\(Int(tip.x)) \(Int(tip.y))") \(words)")
         }
         guard let frame, shape != .note || !note.isEmpty else {
             let box = Self.room(for: note)
@@ -379,18 +427,52 @@ final class ScreenMarks {
             put("teal scribble \(Int(box.minX)) \(Int(box.minY)) \(Int(box.width)) \(Int(box.height))")
             say(beside: box, tail: box.origin)
         case .arrow:
+            if !note.isEmpty {
+                // The words stand on free ground, and the arrow runs from them to the edge of the thing.
+                let box = Self.room(for: note), target = frame.insetBy(dx: -4, dy: -4)
+                let place = Self.free(box, beside: target, gap: 44, in: area.insetBy(dx: 12, dy: 12), taken: taken)
+                let start = Self.nearest(CGPoint(x: target.midX, y: target.midY), on: place.insetBy(dx: -3, dy: -3)), tip = Self.nearest(start, on: target.insetBy(dx: -5, dy: -5))
+                if let root = canvas(for: screen) { add(Self.outline(frame.applying(Self.flip(screen)), scale: screen.backingScaleFactor), to: root, life: .pointer) }
+                taken += [place, target]
+                put("teal arrow \(Int(start.x)) \(Int(start.y)) \(Int(tip.x)) \(Int(tip.y))")
+                return put("bubble \(Int(place.minX)) \(Int(place.minY)) \(Int(box.width)) none none \(note.prefix(300))")
+            }
             // Comes from the side with more room.
             let up = frame.midY < area.midY, side: CGFloat = frame.midX > area.midX ? -1 : 1
             let tip = CGPoint(x: frame.midX, y: up ? frame.maxY + 7 : frame.minY - 7)
             let start = CGPoint(x: tip.x + 95 * side, y: tip.y + (up ? 95 : -95))
             put("teal arrow \(Int(start.x)) \(Int(start.y)) \(Int(tip.x)) \(Int(tip.y))")
-            guard !note.isEmpty else { return }
-            let box = Self.room(for: note)
-            put("bubble \(Int(min(max(start.x - box.width / 2, area.minX + 12), area.maxX - 12 - box.width))) \(Int(up ? start.y + 8 : start.y - 8 - box.height)) \(Int(box.width)) none none \(note.prefix(300))")
         case .note: say(beside: frame, tail: frame.origin)
         case .highlight: put("highlight \(x - 3) \(y - 1) \(max(w, 4) + 6) \(max(h, 4) + 2)")
         case .underline: put("teal underline \(x) \(y + h + 1) \(max(w, 8))")
         }
+    }
+
+    /// The closest point of a frame.
+    nonisolated static func nearest(_ point: CGPoint, on frame: CGRect) -> CGPoint {
+        CGPoint(x: min(max(point.x, frame.minX), frame.maxX), y: min(max(point.y, frame.minY), frame.maxY))
+    }
+
+    /// Room for words near a thing, away from what is already marked. Below comes first, then above and the sides.
+    nonisolated static func free(_ size: CGSize, beside target: CGRect, gap: CGFloat, in area: CGRect, taken: [CGRect]) -> CGRect {
+        var best = CGRect(origin: target.origin, size: size), lowest = CGFloat.infinity
+        for (ring, far) in [gap, gap + 50, gap + 110, gap + 190, gap + 290].enumerated() {
+            let below = target.maxY + far, above = target.minY - far - size.height, right = target.maxX + far, left = target.minX - far - size.width
+            let middle = CGPoint(x: target.midX - size.width / 2, y: target.midY - size.height / 2)
+            let spots = [CGPoint(x: middle.x, y: below), CGPoint(x: middle.x, y: above), CGPoint(x: right, y: middle.y), CGPoint(x: left, y: middle.y),
+                         CGPoint(x: right, y: below), CGPoint(x: left, y: below), CGPoint(x: right, y: above), CGPoint(x: left, y: above)]
+            for (order, spot) in spots.enumerated() {
+                let x = min(max(spot.x, area.minX), max(area.minX, area.maxX - size.width)), y = min(max(spot.y, area.minY), max(area.minY, area.maxY - size.height))
+                let frame = CGRect(x: x, y: y, width: size.width, height: size.height)
+                func shared(_ other: CGRect) -> CGFloat { let both = frame.insetBy(dx: -8, dy: -8).intersection(other); return both.isNull ? 0 : 1000 + both.width * both.height }
+                // An arrow across another thing seems to point at that one.
+                let from = nearest(CGPoint(x: target.midX, y: target.midY), on: frame), to = nearest(from, on: target)
+                let crossed = taken.contains { other in other != target && (1..<12).contains { step in let t = CGFloat(step) / 12; return other.contains(CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)) } }
+                let cost = shared(target.insetBy(dx: -gap / 2, dy: -gap / 2)) * 4 + (crossed ? 900 : 0) + taken.reduce(0) { $0 + shared($1) } + CGFloat(ring * 90 + order * 8)
+                if cost < lowest { (best, lowest) = (frame, cost) }
+            }
+        }
+        return best
     }
 
     /// A little more than the words need, so a short note stays on one line.

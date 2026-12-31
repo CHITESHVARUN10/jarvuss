@@ -77,6 +77,8 @@ const PHRASES: &[(&str, &str)] = &[
     // People want to see their apps, not read their names.
     (r"(?:(?:what|which|how many)(?: all)?(?: the| my)? (?:apps|applications)|(?:show|see|let me see|i want to see)(?: me)? (?:(?:which|what|how many)(?: all)? )?(?:the |all |all the |my |all my )?(?:(?:open|running) )?(?:apps|applications|windows))(?: (?:that|which|do i have|i have|are|is|currently|all|now|right now|there))*(?: (?:open|opened|running))?(?:(?: in| on)?(?: the| my)? background)?(?: on (?:my|the|this) (?:mac|computer|screen))?", "system.mission_control"),
     (r"(?:close|exit|leave|hide) mission control", "mission.close"),
+    (r"(?:press|hit|click(?: on)?) (?:the )?play(?: button)?", "media.play"),
+    (r"(?:press|hit|click(?: on)?) (?:the )?pause(?: button)?", "media.pause"),
     (r"how many tabs (?:are|do i have|have i got)(?: (?:there|currently))?(?: open(?:ed)?)?(?: (?:here|in (?:brave|chrome|safari|the browser|this window)))?|(?:list|show)(?: me)? (?:all )?(?:the |my )?(?:open )?tabs|(?:what|which) tabs (?:are|do i have) open", "info.tabs"),
     (r"(?:how much|what(?:'s| is)(?: my| the)?) (?:free |available )?(?:disk |storage )?(?:storage|space|disk space)(?: (?:is|do i have|have i got))?(?: (?:left|free|available|remaining))*(?: on (?:my|the|this) (?:mac|computer|disk))?|(?:check|show)(?: me)? (?:the |my )?(?:free )?(?:storage|disk space)", "info.storage"),
     (r"how much (?:free )?(?:ram|memory)(?: (?:is|do i have))?(?: (?:left|free|available|used|in use|being used))*|(?:check|show)(?: me)? (?:the |my )?(?:ram|memory)(?: usage)?", "info.memory"),
@@ -234,11 +236,18 @@ fn scrolling(text: &str) -> Option<A> {
     let text = &replace(r"(?i)^(?:school|score|screw|scrolls|scrolled|scrawl|crawl|skull|stroll|scroll it) (?=\S)", text, "scroll ");
     if let Some(action) = scroll_on(text).or_else(|| scroll_here(text)) { return Some(action); }
     // "scroll the right side down", "scroll the sidebar": a part of the window.
-    let part = r"(?:(left|right)(?:[- ]?hand)?[- ]?(?:side ?bar|side|pane|panel|part|column|list|half)|(side ?bar))";
-    if let Some(g) = captures(&format!(r"^(?:keep |start |continue )?scroll(?:ing)? (?:the |this |on the )?{part}((?: .+)?)$"), text) {
-        let place = if g[0].is_empty() { "sidebar".into() } else { g[0].to_lowercase() };
-        let rest = if g[2].trim().is_empty() { "scroll down".to_owned() } else { format!("scroll{}", g[2]) };
-        if let Some(A::Desktop { command }) = scroll_on(&rest).or_else(|| scroll_here(&rest)) { return full(&command.op, &command.target, &place, command.value); }
+    let part = r"(?:(left|right)(?:[- ]?hand)?[- ]?(?:side)?[- ]?(?:side ?bar|side|bar|pane|panel|part|column|list|half)|(side ?bar|(?:threads?|threats?|treads?|chats?|conversations?|projects?)(?: (?:section|list|area|panel|part|side ?bar|side|column|menu|bar))?|list of (?:threads|threats|chats|projects)))";
+    // "Scroll in the threads section", "scroll down the left side bar", "scroll the sidebar up".
+    let found = captures(&format!(r"^(?:keep |start |continue )?scroll(?:ing)?((?: (?:up|down))?(?: (?:a (?:little|bit|little bit|lot)|more|slowly|fast))?)(?: (?:in|on|inside|within|through|over|at))?(?: (?:the|this|my))? {part}((?: .+)?)$"), text)
+        .filter(|g| !(g[2].eq_ignore_ascii_case("chat") || g[2].eq_ignore_ascii_case("conversation") || g[2].eq_ignore_ascii_case("thread") || g[2].eq_ignore_ascii_case("project")));
+    if let Some(g) = found {
+        let place = if g[1].is_empty() { if g[2].to_lowercase().starts_with("side") { "sidebar" } else { "threads" }.to_owned() } else { g[1].to_lowercase() };
+        let tail = replace(r"(?i)^ (?:(?:in|on|of|inside) (?:the )?(?:t ?3|d ?3|tea ?3)(?: ?code)?|there|here|please)$", &g[3], "");
+        let said = format!("{}{tail}", g[0]);
+        // Without a direction, a list at its end goes the other way.
+        let either = !has(r"(?i)\b(?:up|down|left|right|slowly|fast)\b", &said);
+        let rest = format!("scroll{said}");
+        if let Some(A::Desktop { command }) = scroll_on(&rest).or_else(|| scroll_here(&rest)) { return full(&command.op, if either { "either" } else { &command.target }, &place, command.value); }
     }
     if let Some(g) = captures(r"^(.*?scroll.*?) (?:right |over |down )?(?:here|there|where (?:my|the) (?:mouse|cursor|pointer) is|under (?:my|the) (?:mouse|cursor|pointer))$", text) {
         if let Some(A::Desktop { command }) = scroll_on(&g[0]).or_else(|| scroll_here(&g[0])) { return full(&command.op, &command.target, "pointer", command.value); }
@@ -605,8 +614,13 @@ fn cursor(text: &str) -> Option<A> {
 
 /// "Open that link in Brave", "click on the Hugging Face link".
 fn links(text: &str) -> Option<A> {
+    // "Click on the link called pricing": the name comes last.
+    if let Some(g) = captures(r"^(?:open|visit|follow|go to|click(?: on)?|tap(?: on)?)(?: up)? (?:the |that |this )?(?:web )?link (?:(?:called|named|titled|with the name|that says|which says|for|about|to) )?(?:the )?([\w .&'’+/-]{2,60}?)(?: (?:one|link|page))?$", text) {
+        if !has(&format!(r"(?i)^(?:(?:number|no\.?) ?)?(?:{CARDINAL})$|^(?:in|on|from|with|inside|at|there|here|over|using|below|above|under|next|button|settings?)\b|\b(?:and|then)\b"), &g[0]) { return on("link.open", &g[0]); }
+    }
     let within = r"(?: (?:in|from|inside|on) (?:the|this|that|his|her|their|my) (?:last |latest )?(?:message|chat|e-?mail|mail|page|note|text|conversation))?";
-    let g = captures(&format!(r"^(?:open|visit|follow|launch|go to|click(?: on)?|tap(?: on)?)(?: up)? ((?:the |that |this |my )*)(.{{0,60}}?) ?(?:web )?(?:link|url)(?: (?:number|no\.?) ({CARDINAL}))?(?: (?:over )?(?:there|here))?{within}(?: (?:in|with|using|on) (?:the |my |a )?([\w .]{{2,30}}?))?$"), text)?;
+    let g = captures(&format!(r"^(?:open|visit|follow|launch|go to|click(?: on)?|tap(?: on)?)(?: up)? ((?:the |that |this |my )*)(.{{0,60}}?) ?(?:web )?(?:link|url)(?: (?:(?:number|no\.?) )?({CARDINAL}))?(?: (?:over )?(?:there|here))?{within}(?: (?:in|with|using|on) (?:the |my |a )?([\w .]{{2,30}}?))?$"), text)?;
+    if g[1].trim().is_empty() && g[2].is_empty() && has(r"(?i)\blink (?:called|named|that says|which says|for|to|about) \S", text) { return None; }
     let (name, place) = (g[1].trim(), g[3].trim());
     // A tab, window or list is not a browser, and settings or folders only mention links.
     if has(r"(?i)\b(?:tab|window|message|chat|page|sidebar|menu|corner|top|bottom|left|right)\b", place) || has(r"(?i)\b(?:and|settings?|folder|file|about|with)\b|^(?:a|an|any|new)\b", name) { return None; }
@@ -651,7 +665,7 @@ fn closing_tabs(text: &str) -> Option<A> {
     let g = captures(r"^close (?:the |my |both )*(tabs?) (?:called |named |with |about |of |for )?(.{2,80})$", text).map(|g| [g[1].clone(), g[0].clone()])
         .or_else(|| captures(r"^close (?:the |my |both )*(.{2,80}?) (tabs?)$", text).map(|g| [g[0].clone(), g[1].clone()]))?;
     let names = replace(r"(?i)(?:,| and| &)+ (?:the )?", &g[0], "|");
-    let vague = r"(?i)^(?:this|that|these|those|it|here|current|other|others|all|every|everything|two|three|first|second|third|last|next|previous|new|open|and .*|\d+)\b(?! tab)|\b(?:except|other|others|all|first|second|third|last|to the (?:left|right))\b";
+    let vague = r"(?i)^(?:the|my|this|that|these|those|it|here|current|other|others|all|every|everything|two|three|first|second|third|last|next|previous|new|open|and .*|\d+)\b(?! tab)|\b(?:except|other|others|all|first|second|third|last|to the (?:left|right))\b";
     if names.split('|').any(|n| n.trim().len() < 2 || has(vague, n.trim())) { return None; }
     // "The Research and Development tab" may be one title, which only the open tabs can tell.
     on("tab.close_named", if g[1].to_lowercase() == "tabs" { &names } else { &g[0] })
@@ -669,12 +683,12 @@ fn closing_panel(text: &str) -> Option<A> {
     on("ui.close", &name)
 }
 
-/// "Go to the second tab" is a shortcut in every browser.
+/// "Go to the second tab", "the first tab", "tab three": a shortcut in every browser.
 fn numbered_tab(text: &str) -> Option<A> {
-    let names = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"];
-    let g = captures(r"^(?:go to|switch to|open|select|show)(?: me)? (?:the |my )?(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|[1-8](?:st|nd|rd|th)) tab|tab (?:number )?([1-8]))$", text)?;
-    let number = names.iter().position(|name| *name == g[0].to_lowercase()).map(|i| i + 1)
-        .or_else(|| format!("{}{}", g[0], g[1]).chars().next().and_then(|c| c.to_digit(10)).map(|n| n as usize))?;
+    let g = captures(&format!(r"^(?:(?:go|switch|move|jump|change|come)(?: back| over)? to |open |select |show(?: me)? |click(?: on)? |to )?(?:the |my )?(?:({ORDINAL}) (?:browser )?tab|tab (?:number |no\.? ?)?({CARDINAL}))(?: (?:here|there|please))?$"), text)?;
+    let number = place_number(&g.concat());
+    // The last tab has the shortcut 9. "The last tab" alone is the one before.
+    if number == -1 || !(1..=8).contains(&number) { return None; }
     on("key.press", &format!("cmd+{number}"))
 }
 
@@ -682,6 +696,11 @@ fn numbered_tab(text: &str) -> Option<A> {
 const NEXT_STEP: &str = r",?\s+(?:and then|and after that|then after that|after that|and also|then)\s+(?:also\s+)?|,?\s+and\s+(?=(?:click|tap|press|hit|type|scroll|choose|select)\s)";
 
 fn screen(raw: &str, text: &str) -> Option<A> {
+    // "Search here for shoes": the field of this page, not the web.
+    let here = r"(?:here|in here|over here|(?:on|in) (?:this|the) (?:page|site|website|app|window))";
+    if let Some(g) = captures(&format!(r"^search {here}(?: for)? (.{{1,120}})$"), text).or_else(|| captures(&format!(r"^search(?: for)? (.{{1,120}}?) {here}$"), text)) {
+        if !has(r"(?i)\b(?:and|then) (?:open|click|press|play)\b", &g[0]) { return full("type.text", &g[0], "search", 1); }
+    }
     if let Some(action) = numbered_tab(text).or_else(|| entries(text)).or_else(|| links(text)).or_else(|| numbers(text)).or_else(|| closing_tabs(text)).or_else(|| closing_panel(text)).or_else(|| dictating(raw.trim())) { return Some(action); }
     if let Some(action) = typing_into(raw.trim()).or_else(|| clearing(text)) { return Some(action); }
     // Typed text is literal: keep its capitals and closing punctuation.
@@ -715,6 +734,10 @@ fn screen(raw: &str, text: &str) -> Option<A> {
     if let Some(g) = captures(&format!(r"^(?:click|tap)(?: on)? (?:the )?(.{{1,80}}?){noun}?$"), text)
         .or_else(|| captures(&format!(r"^(?:press|hit|push|select|choose|check|uncheck)(?: on)? (?:the )?(.{{1,80}}?){noun}$"), text)) {
         return full("ui.click", &g[0], &g[1].to_lowercase(), 0);
+    }
+    // "Press not now": keys and players were tried before this.
+    if let Some(g) = captures(r"^(?:press|hit)(?: on)? (?:the )?((?:[\w'’&-]+ ){0,4}[\w'’&-]+)$", text) {
+        if !has(r"(?i)^(?:play|pause|stop|next|previous|send|it|that|this|on|with|back|forward|ahead|for|your|me|down|up)\b|\b(?:and|times?|key|keys)\b", &g[0]) { return full("ui.click", &g[0], "", 0); }
     }
     if let Some(g) = captures(&format!(r"^(?:point (?:to|at|out)|point me (?:to|at)|highlight|circle|show me where) (?:the )?(.{{1,80}}?){noun}?(?: is)?(?: (?:to|for) me)?$"), text)
         .or_else(|| captures(&format!(r"^point (?:the )?(?!to |at |out |me )(.{{1,80}}?){noun}?(?: (?:out|out (?:to|for) me|to me|for me))$"), text))
@@ -1018,12 +1041,19 @@ fn personal_commands(raw: &str) -> Option<A> {
     None
 }
 
+/// "I want to go to YouTube Studio" asks for "go to YouTube Studio".
+pub(crate) fn wish(raw: &str) -> String {
+    replace(r"(?i)^(?:(?:please|so|and|now|okay|ok|just)[, ]+)*(?:i (?:just )?(?:want|need|would like|have)(?: you)? to|i['’]d like(?: you)? to|you (?:need|have) to) (?=(?:go|open|click|tap|press|scroll|switch|close|select|search|type|play|pause|show)\b)", raw.trim(), "")
+}
+
 /// One spoken clause → one direct action.
 pub fn parse(raw: &str) -> Option<A> {
     if let Some(action) = personal_commands(raw) { return Some(action); }
     // "Can you click can you click on Save" was started twice.
     let raw = &replace(r"(?i)^((?:can|could|would) you )?(\w+) (?:can|could|would) you (?:please )?\2\b", raw.trim(), "$2");
-    let text = replace(r"(?i)\s+(?:for me|right now|now)$", &clean_search(raw), "");
+    let raw = &wish(raw);
+    // "Not now" is the name of a button.
+    let text = replace(r"(?i)(?<!\bnot)\s+(?:for me|right now|now)$", &clean_search(raw), "");
     if text.is_empty() || text.len() > 600 { return None; }
     if let Some(action) = crate::t3code::parse(raw, false) { return Some(action); }
     if let Some(command) = crate::app_commands::parse(raw) { return Some(A::App { command }); }
@@ -1125,6 +1155,23 @@ fn words(text: &str) -> Vec<String> {
     text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_owned).collect()
 }
 
+/// "Nudes" and "Notes" differ only in letters that speech engines mix up.
+fn sounds_like(a: &str, b: &str) -> bool {
+    fn key(word: &str) -> String {
+        let word = word.replace("ph", "f").replace("ck", "k").replace("th", "t").replace("sh", "s").replace("ch", "s");
+        let mut out = String::new();
+        for (i, c) in word.chars().enumerate() {
+            let c = match c { 'd' => 't', 'b' => 'p', 'g' | 'c' | 'q' => 'k', 'v' => 'f', 'z' | 'x' | 'j' => 's', other => other };
+            if "aeiouywh".contains(c) { if i == 0 { out.push(if "wh".contains(c) { c } else { 'a' }); } continue; }
+            if !out.ends_with(c) { out.push(c); }
+        }
+        out
+    }
+    let (left, right): (Vec<&str>, Vec<&str>) = (a.split(' ').collect(), b.split(' ').collect());
+    left.len() == right.len() && a.chars().count() >= 4 && a.len().abs_diff(b.len()) <= 2
+        && left.iter().zip(&right).all(|(x, y)| x == y || key(x).len() >= 2 && key(x) == key(y))
+}
+
 /// Indexes of the controls that best fit the spoken name. One index means a
 /// certain match; several mean the caller must not guess.
 #[uniffi::export]
@@ -1171,6 +1218,7 @@ pub fn match_screen_controls(spoken: String, noun: String, controls: Vec<ScreenC
             else if text.starts_with(&format!("{joined} ")) { 70 }
             else if wanted.iter().all(|w| label.contains(w)) { 60 }
             else if joined.len() >= 5 && label.len() == wanted.len() && crate::alias::levenshtein(&text, &joined) <= 1 { 50 }
+            else if sounds_like(&text, &joined) { 40 }
             else { 0 };
         if score == 0 { continue; }
         // A long paragraph that happens to contain the word is not a control name.
@@ -1178,6 +1226,10 @@ pub fn match_screen_controls(spoken: String, noun: String, controls: Vec<ScreenC
         if role_fits(&control.role) { score += 8; }
         if score > best { best = score; found.clear(); }
         if score == best { found.push(index as u32); }
+    }
+    // "Click on update now" also means a button named "Update".
+    if found.is_empty() && wanted.len() > 1 && wanted.last().is_some_and(|w| w == "now" || w == "please") && wanted[wanted.len() - 2] != "not" {
+        return match_screen_controls(wanted[..wanted.len() - 1].join(" "), noun, controls);
     }
     found
 }
@@ -1409,6 +1461,29 @@ mod tests {
     }
 
     #[test]
+    fn everyday_browser_words_need_no_model() {
+        let said = |text: &str| match parse(text) {
+            Some(A::Desktop { command: c }) => format!("{} {}@{}", c.op, c.target, c.place),
+            Some(A::App { command: c }) => format!("{} {}", c.op, c.target),
+            Some(A::OpenUrl { url }) => url,
+            _ => "none".into(),
+        };
+        for (text, wanted) in [
+            ("click on not now", "ui.click not now@"), ("press not now", "ui.click not now@"), ("click on save now", "ui.click save@"), ("go to the first tab", "key.press cmd+1@"),
+            ("third tab", "key.press cmd+3@"), ("go to tab three", "key.press cmd+3@"), ("go to YouTube tab", "tabs.find YouTube"), ("YouTube tab", "tabs.find YouTube"),
+            ("go to the tab called pricing", "tabs.find pricing"), ("new tab", "tab.new @"), ("open a new tab", "tab.new @"), ("next tab", "tab.next @"), ("close the tab", "tab.close @"),
+            ("click on the link Google one", "link.open Google@"), ("open the link called pricing", "link.open pricing@"), ("open link four", "link.open @"),
+            ("scroll in the threads section", "scroll.down either@threads"), ("scroll up in the threats section of T3 code", "scroll.up @threads"), ("scroll in the left side bar", "scroll.down either@left"),
+            ("search here for running shoes", "type.text running shoes@search"), ("I want to go to YouTube studio", "https://studio.youtube.com"), ("I want you to click on Save", "ui.click Save@"), ("press play", "media.play @"),
+        ] { assert_eq!(said(text), wanted, "{text}"); }
+        let named = |spoken: &str, labels: &[&str]| match_screen_controls(spoken.into(), String::new(), labels.iter().map(|l| ScreenControl { label: l.to_string(), role: "AXButton".into() }).collect());
+        assert_eq!(named("nudes", &["Home", "Notes", "Settings"]), [1]);
+        assert_eq!(named("not now", &["Now playing", "Not now", "Turn on"]), [1]);
+        assert_eq!(named("update now", &["Update", "Later"]), [0]);
+        assert!(named("nudes", &["Home", "News"]).is_empty());
+    }
+
+    #[test]
     fn files_in_a_list_are_selected() {
         let said = |text: &str| match parse(text) { Some(A::Desktop { command }) => format!("{} {} {}@{}", command.op, command.target, command.value, command.place), other => format!("{other:?}") };
         for (text, wanted) in [
@@ -1418,7 +1493,7 @@ mod tests {
             ("select the last two photos", "list.select #-1|#-2 0@image"), ("select all the images", "list.select all 0@image"), ("also select notes.pdf", "list.select notes.pdf 1@"),
             ("deselect the second file", "list.select #2 2@file"), ("select the file named budget and the file named plan", "list.select budget|plan 0@"),
             ("select the fourth image from the list", "list.select #4 0@image"), ("select logo dot png", "list.select logo.png 0@"),
-            ("scroll down in the right hand side", "scroll.down  3@right hand side"), ("scroll the right side", "scroll.down  3@right"), ("scroll the sidebar up a little", "scroll.up  1@sidebar"),
+            ("scroll down in the right hand side", "scroll.down  3@right"), ("scroll the right side", "scroll.down either 3@right"), ("scroll the sidebar up a little", "scroll.up  1@sidebar"),
             ("scroll down here", "scroll.down  3@pointer"), ("scroll inside the Spotlight", "scroll.down  3@Spotlight"), ("open spotlight", "system.spotlight  0@"),
             ("move the cursor to the dock", "ui.point dock 0@"), ("open a new chat", "ui.click new chat 0@"), ("drag the window to the right hand side", "window.drag  0@right"),
         ] { assert_eq!(said(text), wanted, "{text}"); }

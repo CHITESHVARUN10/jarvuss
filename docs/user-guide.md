@@ -122,6 +122,15 @@ before sharing. Stopping/cancelling cannot undo completed actions.
     window to the other screen”, “hide Slack”, “force quit Preview”.
   - Page and keyboard: “scroll down a little”, “scroll more”, “go to the top”,
     “new tab”, “reopen the closed tab”, “copy that”, “type …”, “press command S”.
+  - Tabs and links: “go to the YouTube tab”, “first tab”, “open the link called
+    Pricing”. When several tabs match, say it again for the next one. Saying the name
+    of a button, such as “not now”, clicks it when it is on screen.
+  - Forms: “set the country to India”, “choose Large for the size”, “tick the terms
+    box”, “untick the newsletter”, “set the start date to 10 September 2026”, “enter
+    30 as the quantity”. Jarvis picks the real entry of a drop-down list. A
+    one-time code you say is typed on this Mac after you confirm it; it is not sent to
+    the assistant or kept in the log. Passwords and card numbers are never filled in.
+  - T3 Code: “scroll down in the threads section”, “send the prompt now”.
   - Video in Safari or a Chromium browser: “skip 10 seconds”, “go back 30
     seconds”, “pause the video”, “mute the video”, “skip the ad” (only when the
     site shows its Skip button). Playback speed, captions and exact positions
@@ -182,8 +191,8 @@ before sharing. Stopping/cancelling cannot undo completed actions.
     command that finds nothing.
   - It can read the text on screen and look at a picture of the front window, for
     icons without names, images and layout. It asks first; one yes lasts until
-    assistant mode is off. “See the app in front” under Assistant
-    behavior → Assistant skips the question. Pictures need the Screen Recording
+    assistant mode is off. “Share the screen without asking” under
+    Assistant behavior → Assistant skips the question. Pictures need the Screen Recording
     permission, are never saved by Jarvis, and are not taken of a screen that
     shows a password field, code or key.
   - The orb at the top centre of the screen shows the words it hears, the step it
@@ -215,6 +224,8 @@ before sharing. Stopping/cancelling cannot undo completed actions.
   - “Take a screenshot” copies the screen, with its marks and without the orb, so you
     can paste it anywhere. “Save a screenshot to the desktop” makes a file instead.
   - “List the Wi-Fi networks” writes the list on a card you can drag, copy or close.
+  - “Point at every element and tell me what it does” puts a number on each important
+    part and explains the numbers on a card. “Click 3” then clicks that one.
   - “Search …” uses the search field of the app in front; in a browser it searches
     the web. “The first option” after that means the first result.
   - A pause in the middle of a request is fine, and “no, I meant …” corrects it.

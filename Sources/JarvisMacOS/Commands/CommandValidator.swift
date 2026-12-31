@@ -178,6 +178,8 @@ enum CommandValidator {
         while changed {
             changed = false
             let lower = current.lowercased()
+            // "Not now" is the name of a button.
+            if lower == "not now" || lower.hasSuffix(" not now") { return current }
             for word in trailingStripWords {
                 let suffix1 = " \(word)"        // " and"
                 let suffix2 = ", \(word)"       // ", and"

@@ -73,6 +73,8 @@ pub fn strip_trailing_fillers(input: &str) -> String {
     loop {
         let lower = current.to_lowercase();
         let mut stripped: Option<String> = None;
+        // "Not now" is the name of a button.
+        if lower == "not now" || lower.ends_with(" not now") { return current; }
         for word in TRAILING_STRIP_WORDS {
             let s1 = format!(" {word}");
             let s2 = format!(", {word}");

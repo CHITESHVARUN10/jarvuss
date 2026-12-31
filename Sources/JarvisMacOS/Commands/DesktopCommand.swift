@@ -43,6 +43,7 @@ enum DesktopOp: String, CaseIterable {
     case zoomIn = "view.zoom_in", zoomOut = "view.zoom_out", zoomReset = "view.zoom_reset"
     case panelAccept = "panel.accept", panelCancel = "panel.cancel", panelFolder = "panel.folder"
     case selectItems = "list.select", openItems = "list.open", spotlight = "system.spotlight"
+    case fillForm = "form.fill"
     case typeText = "type.text", pressKey = "key.press"
     case click = "ui.click", clickPointer = "ui.click_pointer", point = "ui.point", moveCursor = "cursor.move"
     case setTimer = "timer.set", cancelTimer = "timer.cancel"
@@ -222,6 +223,7 @@ enum DesktopOp: String, CaseIterable {
         case .selectItems: "Select"
         case .openItems: "Open"
         case .spotlight: "Open Spotlight"
+        case .fillForm: "Fill in"
         case .typeText: "Type"
         case .pressKey: "Press"
         case .click: "Click"
@@ -266,6 +268,16 @@ struct DesktopCommand: Equatable, CustomStringConvertible {
         if op.isThread {
             let name = target.hasPrefix("#") ? "that is \(target.dropFirst() == "running" ? "running" : "waiting")" : target.isEmpty || op == .t3Key ? "" : "‘\(target)’"
             return [op.title, name, value > 0 && op == .threadOpen ? "number \(value)" : "", place.isEmpty ? "" : "in ‘\(place)’"].filter { !$0.isEmpty }.joined(separator: " ")
+        }
+        if op == .fillForm {
+            return switch value {
+            case 1: "Tick ‘\(place)’"
+            case 2: "Untick ‘\(place)’"
+            case 3: "Choose \(target.hasPrefix("#") ? "option \(target.dropFirst())" : "‘\(target)’")"
+            case 4: "Clear ‘\(place)’"
+            case 5: "Enter a code"
+            default: "Set ‘\(place)’ to ‘\(target)’"
+            }
         }
         if op == .openLink { return "Open \(target.isEmpty || target == "this" ? "the link" : "the link ‘\(target)’")\(place.isEmpty ? "" : " in \(place)")" }
         if op == .openEntry, target.isEmpty { return "Click number \(value)" }

@@ -25,7 +25,7 @@ enum PageScroller {
 
     static func side(_ place: String) -> Side {
         let place = place.lowercased().replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "-", with: "")
-        return place == "pointer" ? .pointer : place.contains("right") ? .right : place.contains("sidebar") || place.contains("left") ? .left : .main
+        return place == "pointer" ? .pointer : place.contains("right") ? .right : ["sidebar", "left", "threads", "threats", "threadsection", "threadlist", "listofthread"].contains(where: place.contains) ? .left : .main
     }
 
     /// The part of the window the user means. Never another part because that one can't move.

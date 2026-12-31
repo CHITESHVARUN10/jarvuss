@@ -14,7 +14,7 @@ struct PipelineTrace: Sendable {
         var event = fields
         event["request_id"] = id.uuidString; event["stage"] = stage; event["source"] = source
         event["elapsed_ms"] = String((DispatchTime.now().uptimeNanoseconds - started) / 1_000_000)
-        if UserDefaults.standard.bool(forKey: "jarvis.diagnostics.includeText"), let text { event["text"] = text }
+        if UserDefaults.standard.bool(forKey: "jarvis.diagnostics.includeText"), let text, !Logger.givesCode(text) { event["text"] = text }
         PipelineEventStore.shared.append(event)
     }
 }

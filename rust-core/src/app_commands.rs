@@ -96,8 +96,9 @@ pub fn parse_at<T: TimeZone>(raw: &str, now_local: DateTime<T>) -> Option<AppCom
         (r"^show this week in (?:my )?calendar\z", "calendar.week"),
         (r"^find (?:my|the|a) note (?:about|on) (.+)\z", "notes.find"),
         (r"^open (?:my|the) note (?:called|named) (.+)\z", "notes.open"),
-        (r"^switch to (?:the |my )?(.+) tab\z", "tabs.find"),
-        (r"^(?:open|go to|show(?: me)?|bring up|switch(?: over)? to|change to|jump to) (?:the |my )(.+?) tab(?: (?:in|on|of) (?:the |my )?(brave|(?:google )?chrome|safari|browser)(?: browser)?)?\z", "tabs.find"),
+        (r"^(?:open|go to|show(?: me)?|bring up|switch(?: over)? to|change to|jump to|move to|click(?: on)?|select|take me to|to) (?:the |my )?(.+?) tab(?: (?:in|on|of) (?:the |my )?(brave|(?:google )?chrome|safari|browser)(?: browser)?)?\z", "tabs.find"),
+        (r"^(?:the |my )?((?:[\w.'’&+-]+ ){0,2}[\w.'’&+-]+) tab(?: (?:in|on|of) (?:the |my )?(brave|(?:google )?chrome|safari|browser))?\z", "tabs.find"),
+        (r"^(?:open|go to|show(?: me)?|switch to) (?:the |my )?tab (?:about|for|called|named|with|of) (?:the )?(.+)\z", "tabs.find"),
         (r"^find (?:the |my |a )?tab (?:about|for|called) (.+)\z", "tabs.find"),
         (
             r"^(?:add|save) (?:this|the current) page to (?:my |the )?(?:safari )?reading list\z",
@@ -118,7 +119,7 @@ pub fn parse_at<T: TimeZone>(raw: &str, now_local: DateTime<T>) -> Option<AppCom
             let target = g.first().map_or("", String::as_str);
             if op == "tabs.find"
                 && has(
-                    r"(?i)^(?:(?:the |my )?(?:next|previous|last|current|other|new|new private|new incognito|private|incognito|same|first|second|third|fourth|fifth|\d+)|the|my)\z",
+                    r"(?i)^(?:(?:the |my )?(?:next|previous|last|current|other|new|new private|new incognito|private|incognito|same|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)?)|the|my|a|this|that|one\b.*|(?:open|close|reopen|restore|duplicate|pin|mute|reload|refresh|press|hit|move|drag|undo|copy|show|hide|start|make|add|create|what|which|how|on|in)\b.*|(?:a |an |another |the |my )?(?:new|next|previous|last|other|current)(?: .*)?|.* (?:in|on|to|the|this|a)|.*\b(?:key|settings?|and|then|every|all|each)\b.*)\z",
                     target,
                 )
             {

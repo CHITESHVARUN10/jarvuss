@@ -4,7 +4,7 @@ use crate::actions::PlannedAction as A;
 use crate::desktop::DesktopCommand;
 use crate::text_policy::{captures, clean_search, has, replace};
 
-const APP: &str = r"(?:the )?(?:t|d|tea|tee|dee) ?-?(?:3|three)(?: ?-?(?:code|codes|cold|coat|chat|court))?(?: app)?";
+const APP: &str = r"(?:the )?(?:(?:t|d|tea|tee|dee) ?-?(?:3|three)(?: ?-?(?:code|codes|cold|coat|chat|court|cord|quote|ko|co))?|(?:degree|tree) code)(?: app)?";
 const THREAD: &str = r"(?:thread|threat|tread|thred)";
 const PROJECT: &str = r"(?:project|folder|repo|repository|workspace)";
 
@@ -26,7 +26,7 @@ pub fn parse(raw: &str, front: bool) -> Option<A> {
     if !app && !has(&format!(r"(?i)\b(?:{THREAD}s?|new (?:trade|trend|tred|tweed|bread|third|trip|dread))\b"), raw) { return None; }
     let text = lead(&clean_search(raw));
     // Keep "now" and "for me" in dictated messages.
-    if has(r"(?i)^(?:ask|tell|send|submit|type|write|put)\b", &text) {
+    if has(r"(?i)^(?:ask|tell|send|submit|type|write|put|(?:press|click(?: on)?|hit|tap)(?: the)? (?:send|submit))\b", &text) {
         if let Some(action) = writing(&text, front) { return Some(action); }
     }
     if text.len() > 300 { return None; }
@@ -67,7 +67,9 @@ pub fn t3_command(raw: String) -> Option<A> { parse(&raw, true) }
 
 fn writing(text: &str, front: bool) -> Option<A> {
     if let Some(g) = captures(&format!(r"^(?:ask|tell) {APP}(?: thread)? (?:to |that )?(.+)$"), text) { return make("thread.write", &g[0], "", 1); }
-    if front && has(r"(?i)^(?:send|submit)(?: (?:it|this|that|(?:(?:the|this|my) )?(?:message|prompt)))?$", text) { return make("thread.write", "", "", 1); }
+    let what = r"(?:it|this|that|(?:(?:the|this|my|that) )?(?:message|prompt|text|draft)|(?:whatever|what|everything|all)(?: that)?(?: i(?:['’]ve| have| had)?(?: just)? (?:written|wrote|write|typed|type|said|dictated|drafted)| is (?:written|typed|there|in (?:the|that) box))?)";
+    // "The prompt now" is often heard as "the prompt number".
+    if front && has(&format!(r"(?i)^(?:press |click(?: on)? |hit |tap )?(?:the )?(?:send|submit)(?: button)?(?: (?:off )?{what})?(?: (?:in|to) (?:it|here|this (?:thread|chat)))?(?: (?:now|right now|number|for me|please))*$"), text) { return make("thread.write", "", "", 1); }
     if has(r"(?i)^send (?:me|(?:a |the |this |my )?(?:file|screenshot|image|link|photo))\b|^write (?:me )?(?:a|an|the|some|my) ", text) { return None; }
     // Only the destination names an app. The message can mention any app.
     let dest = format!(r"(?:((?:[\w'’.-]+ ){{1,7}}?)thread|(?:the )?thread (?:called|named) ([\w'’.-]+(?: [\w'’.-]+){{0,5}}?))(?: (?:in|on|of) {APP})?");
@@ -119,6 +121,7 @@ fn panels(text: &str, named: bool) -> Option<A> {
         if !changes && has(r"(?i)^(?:integrated )?terminal(?: panel| drawer)?$", &g[1]) && (named || verb != "open" || !g[1].eq_ignore_ascii_case("terminal")) { return make("t3.key", "terminal.toggle", "", wish); }
     }
     let whole = |pattern: &str| has(&format!("(?i)^(?:{pattern})$"), text);
+    if whole(r"(?:open|show|go to|bring up)(?: me)?(?: the| my)? (?:app )?settings") && named { return make("t3.press", "Settings", "", 0); }
     if whole(r"(?:increase|raise|turn up|more) (?:the )?(?:reasoning )?effort|turn (?:the )?(?:reasoning )?effort up") { return make("t3.key", "composer.increaseEffort", "", 0); }
     if whole(r"(?:decrease|lower|reduce|turn down|less) (?:the )?(?:reasoning )?effort|turn (?:the )?(?:reasoning )?effort down") { return make("t3.key", "composer.decreaseEffort", "", 0); }
     if whole(r"(?:search|find)(?: something)? in (?:the |my |this )?(?:project|code|files)") { return make("t3.key", "projectSearch.toggle", "", 1); }
@@ -385,6 +388,16 @@ mod tests {
             Some(A::OpenApp { name }) => format!("open {name}"),
             _ => "none".into(),
         }
+    }
+
+    #[test]
+    fn whatever_is_written_is_sent_without_a_model() {
+        for text in ["send the prompt now", "send the prompt number", "send whatever I have written", "Send what I've typed.", "press send", "click on the send button", "send it now please", "send this prompt", "submit"] {
+            assert_eq!(said(text, true), "thread.write ||1", "{text}");
+        }
+        for text in ["send me the prompt", "send the file", "send whatever is best to Sam"] { assert_ne!(said(text, true), "thread.write ||1", "{text}"); }
+        assert_eq!(said("send the prompt now", false), "none");
+        assert_eq!(said("open settings in T3 ko", true), "t3.press Settings||0");
     }
 
     #[test]

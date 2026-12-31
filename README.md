@@ -118,8 +118,8 @@ The provider receives requests and visible button names. Text you dictate with
 “type …” or “write …” (eight words or more) also goes to it, so it can correct
 the grammar before Jarvis types it. When it needs more
 context, Jarvis asks before sharing screen text or a picture of the app in
-front. Approval lasts until you turn off Assistant mode. **See the app in
-front** in Assistant behavior skips that prompt.
+front. Approval lasts until you turn off Assistant mode. **Share the
+screen without asking** in Assistant behavior skips that prompt.
 
 ## Troubleshooting
 

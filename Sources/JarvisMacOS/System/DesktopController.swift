@@ -56,7 +56,7 @@ final class DesktopController {
             return await WindowController.perform(op, app: command.target)
         case .scrollUp, .scrollDown, .scrollLeft, .scrollRight, .scrollAgain:
             if op != .scrollAgain { (lastScroll, lastPlace) = (op, command.place) }
-            return await scroll(lastScroll, amount: command.value, place: command.place.isEmpty ? lastPlace : command.place)
+            return await scroll(lastScroll, amount: command.value, place: command.place.isEmpty ? lastPlace : command.place, either: command.target == "either")
         case .back, .forward:
             // In a music app "go back" has always meant the previous song.
             if FrontApp.shared.target?.bundleIdentifier == "com.spotify.client" {
@@ -73,6 +73,7 @@ final class DesktopController {
             guard ChatOpener.supports(app) else { return failed("Jarvis can’t open chats in \(app.capitalized) yet.") }
             return await op == .openChat ? ChatOpener.open(command.target, app: app) : ChatOpener.search(command.target, app: app)
         case .pressKey: return await press(command.target)
+        case .fillForm: return await FormFiller.perform(command)
         case .typeText: return await type(command.target, into: command.place, submits: command.value == 1)
         case .click: return await LiveControl.shared.click(command.target, noun: command.place)
         case .point: return await LiveControl.shared.point(command.target, noun: command.place)
@@ -454,7 +455,7 @@ final class DesktopController {
         }
     }
 
-    private func scroll(_ op: DesktopOp, amount: Int, place: String) async -> ControllerResult {
+    private func scroll(_ op: DesktopOp, amount: Int, place: String, either: Bool = false) async -> ControllerResult {
         let app: NSRunningApplication, frame: CGRect, part: PageScroller.Pane
         switch await pane(place) {
         case .missing(let problem): return problem
@@ -475,7 +476,10 @@ final class DesktopController {
         case .moved: back(); return done("\(op.title) in \(name).", verified: true)
         case .unknown: back(); return .unchecked("\(op.title) in \(name).")
         case .stopped: return failed("Stopped, because you took over.")
-        case .still: return failed("\(name) didn’t scroll. It may already be at the end.")
+        case .still:
+            // "Scroll in the threads" names no direction, so a list at its end goes back up.
+            if either, op == .scrollDown { lastScroll = .scrollUp; return await scroll(.scrollUp, amount: amount, place: place) }
+            return failed("\(place.isEmpty ? name : "That part of \(name)") didn’t scroll. It may already be at the \(op == .scrollUp ? "top" : "end").")
         }
     }
 

@@ -40,6 +40,15 @@ final class ControlTools {
             return false
         }
 
+        /// A direct command asks its own questions, and answering one is not taking over.
+        func trusting<T>(_ work: () async -> T) async -> T {
+            confirming = true
+            let result = await work()
+            if activity != nil { activity = UserActivity() }
+            confirming = false
+            return result
+        }
+
         func beginActing() { if activity == nil { activity = UserActivity() } }
 
         // A global monitor excludes the Jarvis panel itself. Input in another app
@@ -102,9 +111,11 @@ final class ControlTools {
                 entries[id] = item
                 let label = item.label.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(80)
                 if item.isEntry { entry += 1 }
+                let ticked = ["AXCheckBox", "AXRadioButton", "AXSwitch"].contains(item.role) && AX.value(item.element, kAXValueAttribute) as? Int == 1
                 return heading + "#\(id) \(item.isFile ? "File" : item.role.dropFirst(item.role.hasPrefix("AX") ? 2 : 0).prefix(32)): \(label)"
                     + (scale.map { let at = $0.units(CGPoint(x: item.frame.midX, y: item.frame.midY)); return " (\(Int(at.x)),\(Int(at.y)))" } ?? "")
                     + (focus.map { CFEqual($0.element, item.element) } == true ? focusHasText ? " (focused, has text)" : " (focused)" : "")
+                    + (ticked ? " (on)" : "")
                     + (item.isEntry ? " [entry \(entry)]" : item.place.isEmpty ? "" : " [\(item.place)]")
             }.joined(separator: "\n")
         }
@@ -467,7 +478,7 @@ final class ControlTools {
             }
             await ScreenMarks.shared.penReady()
             guard ready(turn) else { return Self.stopped }
-            ScreenMarks.shared.draw(shape, around: frame, note: step.note, on: owner, in: app)
+            if shape == .arrow, let owner, let frame, !step.note.isEmpty { ScreenMarks.shared.explain(owner, frame: frame, note: step.note, in: app) } else { ScreenMarks.shared.draw(shape, around: frame, note: step.note, on: owner, in: app) }
             Self.drew(pointer: true)
             return ToolReply("Drawn.")
         }
@@ -544,6 +555,18 @@ final class ControlTools {
             guard isListed(field) else { return Self.movedOn }
             // DictationInsertion snapshots the clipboard. Never fall back to paste.
             return await insert(step.target, into: field, app, turn)
+        case .fill:
+            listedFocus = nil
+            var element: AXUIElement?
+            if step.target.hasPrefix("#") {
+                guard screen.pid == app.processIdentifier, let item = Int(step.target.dropFirst()).flatMap({ screen[$0] }) else { return Self.stale }
+                element = item.element
+                if ["AXCheckBox", "AXSwitch"].contains(item.role), coreIsRiskyControl(label: item.label) {
+                    guard await turn.confirm("Change ‘\(item.label.prefix(60))’?", detail: "In \(app.localizedName ?? "this app").", action: "Change") else { return .refused("Cancelled.") }
+                }
+            }
+            let result = await turn.trusting { await FormFiller.fill(step.target, element, with: step.note) }
+            return ToolReply(result.message, success: result.success, isChecked: result.verification == .verified)
         case .key:
             let combo = step.target.lowercased().replacingOccurrences(of: " ", with: "")
             guard Self.allowedKey(combo) else { return Self.invalid }
@@ -653,7 +676,8 @@ final class ControlTools {
         guard !text.isEmpty, text.utf8.count <= 512, text.rangeOfCharacter(from: .controlCharacters) == nil,
               ActionConfirmation.reply(text) == nil, case .allowed = SafetyGuard.validate(rawCommand: text) else { return Self.invalid }
         let plan = corePrepareCommandPlan(raw: text)
-        let actions = RustPipeline.map(plan.actions ?? corePlanAfterModel(cleaned: plan.text).actions)
+        // In T3 Code its own words come first, as they do when the user says them.
+        let actions = T3Code.command(text).map { [$0] } ?? RustPipeline.map(plan.actions ?? corePlanAfterModel(cleaned: plan.text).actions)
         guard actions.count == 1, let action = actions.first, case .allowed = SafetyGuard.validate(action: action) else { return Self.invalid }
         // Pass exactly the checked action. Re-parsing raw text can trigger routines, model
         // fallback, confirmation answers, file operations or a second set of UI actions.
@@ -664,18 +688,22 @@ final class ControlTools {
         // Only steps that never need a confirmation of their own.
         case .app(let step) where step.op == "tabs.find": break
         case .desktop(let step) where [.scrollStart, .scrollStop, .openLink, .selectItems, .openItems, .spotlight, .moveCursor, .threadOpen, .threadNew, .threadNext, .threadPrevious, .threadSearch, .threadList, .t3Key, .agentOpen, .agentList, .t3Press, .t3Copy, .t3Find].contains(step.op): break
+        case .desktop(let step) where step.op.rawValue.hasPrefix("scroll.") || step.op.rawValue.hasPrefix("panel.") || step.op == .openEntry: break
+        // Sending shows the message and asks. Nothing else that is written to a thread comes this way.
+        case .desktop(let step) where step.op == .threadWrite && step.target.isEmpty && step.place.isEmpty: break
         case .desktop(let step) where ["tab.", "nav.", "view."].contains(where: step.op.rawValue.hasPrefix) && FrontApp.shared.target.map(DesktopController.isTerminal) == true:
             return .refused("Jarvis does not work in terminal apps.")
         case .desktop(let step) where ["window.", "tab.", "nav.", "media.", "chat.", "info.", "view."].contains(where: step.op.rawValue.hasPrefix) || step.op == .closePanel || [.screenshot, .screenshotWindow].contains(step.op) && asksForScreenshot: break
         default: return Self.invalid
         }
-        if coreIsRiskyControl(label: text) || coreIsRiskyControl(label: action.description) {
+        let asksItself = { if case .desktop(let step) = action { step.op == .threadWrite } else { false } }()
+        if !asksItself, coreIsRiskyControl(label: text) || coreIsRiskyControl(label: action.description) {
             guard await turn.confirm("Run this command?", detail: action.description, action: "Run") else { return .refused("Command cancelled.") }
         }
         if case .openApp(let name) = action,
            AppController.applicationURL(AppAliasResolver.resolveSpoken(name))?.pathExtension != "app" { return Self.invalid }
         guard ready(turn) else { return Self.stopped }
-        let reply = await runCommand(action)
+        let reply = await turn.trusting { await runCommand(action) }
         if reply.success, case .openApp(let name) = action {
             // The next step is already waiting and must not land in the previous app.
             let front = await settled(turn) { () -> Bool? in

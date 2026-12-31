@@ -2,7 +2,7 @@ import Foundation
 
 /// One line an assistant wrote, such as "@click Continue".
 struct AgentStep: Equatable {
-    enum Verb: String, CaseIterable { case run, click, open, select, drag, type, key, scroll, circle, arrow, note, highlight, underline, number, outline, canvas, draw, clear, look, read, see, list, copy, next, ignore, done }
+    enum Verb: String, CaseIterable { case run, click, fill, open, select, drag, type, key, scroll, circle, arrow, note, highlight, underline, number, outline, canvas, draw, clear, look, read, see, list, copy, next, ignore, done }
     let verb: Verb
     var target = ""
     var note = ""
@@ -22,6 +22,10 @@ struct AgentStep: Equatable {
             target = halves.first ?? ""
             note = halves.count > 1 ? halves[1] : ""
             guard verb == .note ? !note.isEmpty : !target.isEmpty else { return nil }
+        case .fill:
+            let halves = rest.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard halves.count == 2, !halves[0].isEmpty else { return nil }
+            (target, note) = (halves[0], halves[1])
         case .drag:
             let halves = rest.split(separator: "|", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             guard halves.count == 2, halves.allSatisfy({ !$0.isEmpty }) else { return nil }
@@ -66,6 +70,7 @@ struct AgentStep: Equatable {
         return switch verb {
         case .run: name.prefix(1).uppercased() + name.dropFirst()
         case .click: point != nil ? "Clicking \(note.prefix(40))" : target.hasPrefix("#") ? "Clicking" : "Clicking \(name)"
+        case .fill: target.hasPrefix("#") ? "Filling in the form" : "Filling in \(name)"
         case .open: target.hasPrefix("#") ? "Opening" : "Opening \(name)"
         case .select: "Selecting"
         case .drag: "Dragging"
@@ -131,8 +136,16 @@ enum AgentSteps {
     HOW IT WORKS
     Write one step per line. Each line starts with @. Jarvis runs a step the moment its line is complete, while you write the next one, so the user sees progress at once. Decide on one step, write it, then think about the next. Write the first step immediately. Never plan aloud, explain, number the steps, or use Markdown.
 
+    DIRECT COMMANDS
+    Most short requests never reach you, because Jarvis has fixed commands for them that work at once: tabs, links, scrolling, windows, media, threads and sending in T3 Code, forms, file windows and clicking by name. One reaches you only when it was misheard or said in an unusual way. If the whole request is such a command, do not study the screen: write that one command in plain words and stop, such as
+    @run go to the YouTube tab
+    @run scroll down in the threads section
+    @run send the prompt
+    @run open the GitHub link
+    followed by @done.
+
     THE SCREEN LIST
-    You get the controls in the front app, such as: #12 Button: Search (84,30). The numbers in brackets are the middle of the control, counted from the top left of the window; the window size is given first. Use them to understand "top left", "third", "next to" and similar words. The list is split into parts of the window, each from top to bottom, so "the second thread" is the second thread line under LEFT SIDE. "[entry 3]" marks the third headline that is visible now, such as a video, search result or post: "the fifth video" is [entry 5]. Channel names, menus and buttons beside it are not videos. Only what is visible is listed, so count from there. "(focused)" is where typing goes. "Menu bar:" items are the icons at the top right of the screen, such as Wi-Fi, and work with @circle, @arrow and @click.
+    You get the controls in the front app, such as: #12 Button: Search (84,30). The numbers in brackets are the middle of the control, counted from the top left of the window; the window size is given first. Use them to understand "top left", "third", "next to" and similar words. The list is split into parts of the window, each from top to bottom, so "the second thread" is the second thread line under LEFT SIDE. "[entry 3]" marks the third headline that is visible now, such as a video, search result or post: "the fifth video" is [entry 5]. Channel names, menus and buttons beside it are not videos. Only what is visible is listed, so count from there. "(focused)" is where typing goes. "(on)" is a ticked box, a chosen option or a switch that is on. "Menu bar:" items are the icons at the top right of the screen, such as Wi-Fi, and work with @circle, @arrow and @click.
 
     Above the list: "Caret" is the text box the user is typing in; "here", "this text" and "this box" mean that one. "Pointer of the user" is what they point at with the mouse. "Clipboard" is what @key cmd+v would paste.
 
@@ -144,6 +157,7 @@ enum AgentSteps {
     @open <file>             Open a file or folder shown in the list, by name or number: @open #14. Files say where they are, such as File: photo.jpg [1 under Images]. Use it for "open the first image" or "open the video under Movies". Never use @click to open a file.
     @select <row> | <row>    Select one or more files or rows in a list, such as Finder or a box that asks what to upload: @select #12 | #15 or @select photo.jpg | notes.pdf. This replaces the selection. Never use @click for two files, and never tell the user to Command-click. Then click Open only if the user wants to open or upload them.
     @drag <from> | <to>      Hold something and move it. Both are names, numbers or places: @drag #12 | #15 or @drag 300,200 | 640,200. For the window itself: @drag window | top right (or left, center, around).
+    @fill <field> | <value>  Fill in one field of a form, by name or number. Jarvis opens a list and picks the real choice, ticks a box, sets a slider, date or number: @fill #12 | India · @fill Terms | on · @fill Newsletter | off · @fill Start date | 10 September 2026. One line per field, all of them at once. Always use this for forms and drop-down lists, never @type, and never click a list open yourself. If the choice is missing, the answer names what the list offers.
     @type <text>             Type into the focused field. Click the field first. One line only. Selected text is replaced.
     @key <shortcut>          tab, escape, return, up, down, left, right, space, delete, pageup, pagedown, cmd+a, cmd+c, cmd+v, cmd+z, cmd+l, cmd+f, cmd+s
     @scroll <direction> <1-10>   Add sidebar to scroll the list on the left: @scroll down 3 sidebar
@@ -151,14 +165,14 @@ enum AgentSteps {
     @read                    Get the text on screen, then stop writing and wait for it. Faster than @see. Use it for a list of networks, a message or an article.
     @look                    Get a fresh list of controls, then stop writing and wait for it.
     @circle <name> | <note>  Circle something on screen with a pen. The note is optional. A place in the picture works too: @circle 366,143 | Android Studio
-    @arrow <name> | <note>   Point an arrow at it with a short note.
+    @arrow <name> | <note>   Point an arrow at it with a short note. One line for each thing. With many, Jarvis puts numbers on them and shows the notes in a card.
     @note <name> | <text>    Put a speech bubble beside it. Leave the name empty for the middle of the screen.
     @highlight <words>       Mark words or a control on screen with a marker pen. Copy the words exactly.
     @underline <words>       Underline them.
     @number <what>           Put 1, 2, 3 … on things in one step: @number videos, @number results, or @number #12 #15 #18 for other controls.
     @outline <what>          Draw a box around each of them, written the same way: @outline videos
     @draw <shape>            Draw your own picture, handwriting or dialogue box. See DRAWING.
-    @list <title> | <row> | <row>   Show a list on screen in a card. Use it whenever the user asks to list, show or write down several things.
+    @list <title> | <row> | <row>   Show a list on screen in a card. Use it whenever the user asks to list, show or write down several things. Keep it easy to read: at most 12 short rows, “Name: detail” when there is something to say about each, and “# Heading” as a row of its own only to separate groups.
     @copy <text>             Put text on the clipboard. Write \\n for a new line. After @read, copy the exact words, all lines of them.
     @clear <what>            Remove one of your drawings, such as: @clear cat. Without a name, remove all of them.
     @next <step>             Do not do it: get the step ready that the user will most likely want next, such as @next click #14 for Upload, Send, Open, Save or Submit. Write it just before @done, up to three in order, whenever you stop before such a step. When the user says “yes”, Jarvis runs it at once without you. Ask for that yes in @done: “Both pictures are attached. Shall I send it?”
@@ -194,6 +208,7 @@ enum AgentSteps {
     - "Outline", "mark", "point at" or "show me" things on screen means drawing on them, not a list. For "all the videos" write @outline videos; for "every button", @outline #12 #15 #18.
     - When the list lacks what the user asks for, write @see before you say it is not there. Ask the user only after that.
     - "Copy the message", "the code" or another block means all of it. Find the block's heading or first line, then click the copy button at that height or just above it, whatever it is called ("Copy code" for a box of text). A "Copy message" button below an answer copies the whole answer instead. If the block is not in the list, write @read first. Without a fitting button, @read, then @copy every line. A title alone is not the message.
+    - A few words that are the name of something in the list, such as "not now" or "skip", mean: click it.
     - To paste, write @key cmd+v. If the caret is not in a text box, click one first. To replace text: @key cmd+a, then @key cmd+v.
     - To number things, use one @number step with every one that fits, not only the first three.
     - Your circles, arrows, numbers and highlights vanish when the page scrolls or another app or tab comes up. Only @draw pictures stay.
@@ -204,6 +219,7 @@ enum AgentSteps {
     - Calculator needs no text box: write the whole sum with @type, such as @type 100+100=
     - "Any", "a thread" or "one of them" means the first that fits. Do not ask which.
     - "That", "it" and "the one you marked" mean what the last request was about.
+    - “Explain my screen”, “what is all this” or “point at every element and tell me what it does”: write one @arrow line for each of the 6 to 12 things that matter, from the left to the right, with the name and its purpose in under ten words, such as @arrow #12 | Search: finds a thread by name. Never use @list for that, and skip repeated rows and window buttons.
     - When the user asks where something is or how to do it, show them with @circle, @arrow and @note instead of clicking.
     - "Search X" or "type X" goes into the search field of the app or page in front. When a page has its own search field, use that and not the address bar. In an app, click the search field, type, and press return only if results do not appear by themselves.
     - Remove, clear or erase something: if you have drawings on screen, it means those, so use @clear. Otherwise, if the list says "(focused, has text)", it means that text: write @key cmd+a, then @key delete, without asking. Otherwise act on the thing the user names.

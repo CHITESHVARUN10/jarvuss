@@ -1186,7 +1186,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func handleAssistantSpeech(_ transcript: String) {
+    private func handleAssistantSpeech(_ transcript: String, looked: Bool = false) {
         guard !TranscriptSanitizer.isHallucinatedSingleton(transcript) else { return }
         var named = TranscriptSanitizer.containsWakeWord(transcript)
         var spoken = named ? Self.commandsAddressedToJarvis(transcript, isActionable: isActionable).joined(separator: " ") : transcript
@@ -1199,6 +1199,17 @@ final class AppState: ObservableObject {
         }
         // "Yes these two", "no, the fourth and fifth" and "go to Downloads" are about the file window.
         if FilePanel.plan(spoken) != nil { return sendToAssistant(spoken) }
+        // The answer to "Which one? Say click 1".
+        if !ScreenMarks.shared.numbers.isEmpty, words.count <= 2, let number = Int(coreSpokenDigits(text: words.filter { $0 != "number" }.joined(separator: " "))), ScreenMarks.shared.numbers.indices.contains(number - 1) { return sendToAssistant("click \(number)") }
+        // "Not now" and "skip" are buttons while one with that name is in front. Looking takes a moment.
+        if !looked, ScreenNames.bare(spoken) != nil, !LiveAgent.shared.isBusy, !isActionable(spoken) || corePrepareCommandPlan(raw: spoken).actions.map(RustPipeline.map)?.contains(where: ScreenNames.isTransport) == true {
+            Task { [weak self] in
+                let shown = await ScreenNames.isShown(spoken)
+                guard let self, isLiveListening else { return }
+                if shown { sendToAssistant(spoken) } else { handleAssistantSpeech(transcript, looked: true) }
+            }
+            return
+        }
         // "Scroll" said alone is often heard as one of these.
         if words.count == 1, ["school", "screw", "scroll", "skull", "scrawl", "stroll"].contains(words[0]) { return sendToAssistant("scroll") }
         // Undo takes back what the running request did so far.
@@ -1288,7 +1299,7 @@ final class AppState: ObservableObject {
         let chatter = phrase.range(of: "^(yeah|yes|yep|hello|hi|hmm|oh|haha|thanks|thank) |\\b(he|she|they|we|him|her|them|us|we're|he's|she's|i'll|i will|i was|i am|i'm)\\b", options: .regularExpression) != nil
         guard let before else { return clear ? .new : .none }
         if !sent, gap < 8 { return .joined("\(before) \(text)", replaces: false) }
-        if gap < 20, phrase.range(of: "^(no |not |i meant|i mean|i said|actually|instead)", options: .regularExpression) != nil, words.count > 1 {
+        if gap < 20, phrase.range(of: "^(no |not (?!now)|i meant|i mean|i said|actually|instead)", options: .regularExpression) != nil, words.count > 1 {
             return .joined("\(before). Correction: \(text)", replaces: true)
         }
         // "Can you see all" … "Wi-Fi is available"

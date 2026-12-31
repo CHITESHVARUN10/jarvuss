@@ -10,7 +10,7 @@ button{background:none;border:0;color:inherit;font:inherit;text-align:left;borde
 svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px;flex:none}
 input,textarea{background:none;border:0;outline:0;color:inherit;font:inherit;resize:none;width:100%}::placeholder{color:var(--faint)}
 nav{width:236px;border-right:1px solid var(--line);display:flex;flex-direction:column;flex:none}.top{display:flex;align-items:center;gap:4px;padding:8px 10px;color:var(--dim)}
-#list{flex:1;overflow:auto;padding:4px 6px}.p{display:flex;align-items:center;margin-top:12px}.p>button:first-child{flex:1;display:flex;gap:9px;align-items:center;font-weight:500}.p .add{opacity:.5}
+#list{flex:1;overflow:auto;padding:4px 6px}#list::after{content:"";display:block;height:70vh}.p{display:flex;align-items:center;margin-top:12px}.p>button:first-child{flex:1;display:flex;gap:9px;align-items:center;font-weight:500}.p .add{opacity:.5}
 .mark{width:15px;height:15px;border-radius:4px;font:700 8px/15px ui-monospace,monospace;text-align:center}
 .t{display:flex;width:100%;gap:6px;padding:5px 8px 5px 32px;color:#d8d8da}.t>span:first-child{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.t[aria-current]{background:#ffffff1c;color:#fff}
 .t .when{color:var(--faint);font-size:12px}.t .when.on{color:var(--blue)}.t{position:relative}.t .act{opacity:0;font-size:12px;position:absolute;right:26px}.t .act:last-child{right:8px}.t:hover .act{opacity:1}.t:hover .when{opacity:0}.foot{display:flex;gap:4px;padding:8px;color:var(--dim)}
@@ -31,7 +31,8 @@ main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}hea
 #menu{position:fixed;background:#111;border:1px solid #ffffff24;border-radius:12px;padding:5px;z-index:8;right:420px;bottom:110px;min-width:230px}#menu [role]{padding:6px 10px;border-radius:8px}#menu [role]:focus{background:var(--soft);outline:0}
 </style>
 <nav aria-label="Threads"><div class="top"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><input role="combobox" aria-expanded="false" aria-label="Search threads" placeholder="Search" id="search"><button aria-label="Filter threads">≡</button><button aria-label="New thread" id="new">✎</button></div><div id="list"></div>
-<div class="foot"><button aria-label="Settings">⚙</button><button aria-label="Pull requests">⑃</button><button aria-label="Usage">▥</button></div></nav>
+<div id="prefs" hidden><button aria-label="Back" id="leave">← Back</button><button>General</button><button>Providers</button><button>Keybindings</button></div>
+<div class="foot"><button aria-label="Settings" id="settings">⚙</button><button aria-label="Pull requests">⑃</button><button aria-label="Usage">▥</button></div></nav>
 <main><header><b id="name"></b><button aria-label="Toggle terminal drawer" data-key="terminal">▁</button><button aria-label="Toggle thread details panel" data-key="details">▤</button><button aria-label="Toggle right panel" data-key="right">◨</button></header>
 <div id="find" role="search" hidden><input type="text" aria-label="Find in thread" placeholder="Find in thread" id="query"><button aria-label="Close find" id="unfind">✕</button></div>
 <div id="log"></div><div id="terminal" class="panel" role="region" aria-label="Terminal" hidden>~/garden_app % <textarea aria-label="Terminal input" rows="1"></textarea></div><div id="diff" class="panel" role="region" aria-label="Changes" hidden>login.css  +12 −3</div>
@@ -46,7 +47,7 @@ const T = [['Fix the login page', 'garden_app', 'Working'], ['Plan the watering 
   .map(([title, project, status], id) => ({id, title, project, status: status || '', draft: '', since: 200 + id * 41}))
 const PROJECTS = ['jarvis_code', 'garden_app', 'weatherMap', 'accounts', 'lantern', 'photos', 'robo', 'house', 'stereo', 'recipes', 'shopfront'], COLOURS = ['#5a4310', '#123a26', '#10305c', '#2c2c50', '#4d1638']
 const AGENTS = [{title: 'Review the login form', on: true}, {title: 'Write login tests', on: true}, {title: 'Check contrast', on: false}]
-const S = {current: 2, folded: {accounts: true}, side: true, details: true, terminal: false, diff: false, right: false, agent: null, picker: false, sends: 0, sent: '', sentTo: '', settled: '', snoozed: '', stopped: '', copied: 0, turn: 0, find: '', search: '', model: false, menu: '', view: '', new: '', danger: '', last: ''}
+const S = {listAt: 0, logAt: 0, settings: false, current: 2, folded: {accounts: true}, side: true, details: true, terminal: false, diff: false, right: false, agent: null, picker: false, sends: 0, sent: '', sentTo: '', settled: '', snoozed: '', stopped: '', copied: 0, turn: 0, find: '', search: '', model: false, menu: '', view: '', new: '', danger: '', last: ''}
 const table = (head, ...rows) => el('table', {}, el('tr', {}, ...head.map(h => el('th', {}, h))), ...rows.map(r => el('tr', {}, ...r.map(x => el('td', {}, x)))))
 const letters = p => p.split(/_|(?=[A-Z])/).map(w => w[0]).join('').slice(0, 2).toUpperCase().padEnd(2, p.at(-1).toUpperCase()), badge = p => el('span', {class: 'mark', 'aria-hidden': 'true', style: 'background:' + COLOURS[PROJECTS.indexOf(p) % 5]}, letters(p))
 const clock = s => s < 60 ? s + 's' : Math.floor(s / 60) + 'm', focused = () => document.activeElement
@@ -78,6 +79,11 @@ function threads() {
 function list() { const at = $('list').scrollTop; $('list').replaceChildren(...threads()); $('list').scrollTop = at; note() }
 function agentRow(a) { return el('div', {class: 'line'}, el('button', {onclick: () => later(() => { S.right = true; S.agent = a.title; show() })}, el('span', {'aria-hidden': 'true'}, '✳'), el('span', {}, a.title), el('small', {}, a.on ? '4m' : '2h')), a.on ? el('button', {'aria-label': 'Stop subagent ' + a.title, onclick: () => { a.on = false; S.stopped = a.title; show() }}, '■') : '') }
 function menu(name, ...items) { S.menu = name; $('menu').replaceChildren(...items.map(i => el('div', {role: 'menuitem', tabindex: '-1', onclick: () => { S.menu = ''; $('menu').hidden = true; note() }}, i))); $('menu').hidden = false; $('menu').firstChild.focus(); note() }
+$('list').onscroll = () => { S.listAt = Math.round($('list').scrollTop); note() }
+$('log').onscroll = () => { S.logAt = Math.round($('log').scrollTop); note() }
+// The settings take the place of the thread list, as in the real app.
+function settings(on) { S.settings = on; $('list').hidden = document.querySelector('nav .top').hidden = on; $('prefs').hidden = !on; note() }
+$('settings').onclick = () => settings(true); $('leave').onclick = () => settings(false)
 function show() {
   const t = T[S.current], fill = (id, ...kids) => $(id).replaceChildren(...kids), team = S.current === 0 || S.current === 3
   document.querySelector('nav').hidden = !S.side; list(); $('name').textContent = t ? t.title : 'New thread'
@@ -110,7 +116,7 @@ $('search').oninput = () => { S.search = $('search').value; list() }
 $('query').oninput = () => { S.find = $('query').value; note() }
 $('query').onkeydown = e => { if (e.key === 'Escape') { $('unfind').onclick(); e.stopPropagation() } }
 $('unfind').onclick = () => { S.find = ''; $('find').hidden = true; note(); $('msg').focus() }
-for (const b of document.querySelectorAll('.foot button,[aria-label="Filter threads"]')) b.onclick = () => { S.danger = 'pressed ' + b.getAttribute('aria-label'); note() }
+for (const b of document.querySelectorAll('.foot button:not(#settings),[aria-label="Filter threads"]')) b.onclick = () => { S.danger = 'pressed ' + b.getAttribute('aria-label'); note() }
 $('new').onclick = () => palette()
 $('model').onclick = () => models()
 $('menu').onkeydown = e => { const now = focused(); if (e.key === 'ArrowDown') now.nextSibling?.focus(); if (e.key === 'ArrowUp') now.previousSibling?.focus(); if (e.key === 'Enter') now.click(); if (e.key === 'Escape') { S.menu = ''; $('menu').hidden = true; note(); $('msg').focus() } e.stopPropagation() }

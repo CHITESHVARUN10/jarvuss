@@ -119,7 +119,9 @@ extension AppState {
             return
         }
         let note = routine == nil ? AppNotes.command(command) : nil
-        let historyText = note?.op.title ?? command
+        // A code goes from the voice to the page: no history, log or assistant sees it.
+        let code = routine == nil && note == nil ? FormFiller.code(command) : nil
+        let historyText = code != nil ? "Enter a code" : note?.op.title ?? command
         if testTrace == nil { trackRecentCommand(historyText) }
         UndoJournal.shared.begin()
         ScreenMemory.shared.begin()
@@ -152,11 +154,11 @@ extension AppState {
         }
 
         // Keep preferences and answers out of plan, step and transcript logs.
-        if let note {
-            let result = await DesktopController.shared.perform(note, owner: self)
+        if let own = note ?? code {
+            let result = await DesktopController.shared.perform(own, owner: self)
             resultMessage = result.message
             outcome = result.success ? .success : .failure
-            resultSteps = [.init(title: note.op.title, state: result.success ? .done : .failed)]
+            resultSteps = [.init(title: own.value == FormFiller.Wish.code.rawValue && own.op == .fillForm ? historyText : own.op.title, state: result.success ? .done : .failed)]
             ResponseEngine.shared.respond(to: resultMessage, speak: voiceResponseEnabled, succeeded: result.success)
             return
         }

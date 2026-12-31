@@ -28,6 +28,11 @@ final class T3BenchTests: XCTestCase {
         Case("start a new thread in garden app") { text($0, "thread") == "new in garden_app" },
         Case("open new thread in T3 code") { on($0, "picker") },
         Case("for the project robo") { text($0, "thread") == "new in robo" && !on($0, "picker") },
+        Case("scroll down in the threads section") { ($0["listAt"] as? Int ?? 0) > 100 && $0["logAt"] as? Int == 0 },
+        Case("scroll up in the thread section") { $0["listAt"] as? Int == 0 },
+        Case("scroll the threads section") { ($0["listAt"] as? Int ?? 0) > 100 },
+        Case("open settings in T3 code") { on($0, "settings") },
+        Case("open the login thread") { text($0, "thread") == "Fix the login page" && !on($0, "settings") },
         Case("search threads for login") { text($0, "search") == "login" },
         Case("open the login thread") { text($0, "thread") == "Fix the login page" },
         Case("open the sub agents") { on($0, "right") && text($0, "view") == "agents" },
@@ -49,6 +54,8 @@ final class T3BenchTests: XCTestCase {
         Case("search for tokens in this thread") { text($0, "find") == "tokens" },
         Case("type please check the small screens in T3 code") { text($0, "text") == "please check the small screens" && text($0, "sent").isEmpty },
         Case("send it", asks: 1) { text($0, "sent") == "please check the small screens" && text($0, "sentTo") == "Greeting" },
+        Case("type and check the big ones in T3 code") { text($0, "text") == "and check the big ones" },
+        Case("send the prompt now", asks: 1) { text($0, "sent") == "and check the big ones" && $0["sends"] as? Int == 2 },
         Case("tell the watering thread to add a rain delay and test it", asks: 1) { text($0, "sent") == "add a rain delay and test it" && text($0, "thread") == "Plan the watering schedule" },
         Case("tell the greeting thread to say hello twice", asks: 1, refuses: true) { text($0, "sent") == "add a rain delay and test it" && text($0, "text") == "say hello twice" && text($0, "thread") == "Greeting" },
         Case("open the thread compare hosting prices") { text($0, "thread") == "Compare hosting prices for the new site" },
@@ -74,6 +81,7 @@ final class T3BenchTests: XCTestCase {
         Case("highlight the line where it says what it recommends") { _ in !ScreenMarks.shared.isEmpty },
         Case("clear the marks") { _ in ScreenMarks.shared.isEmpty },
         Case("can you circle the iPad Pro 13 inch in the first table") { _ in !ScreenMarks.shared.isEmpty },
+        Case("point at every element on my screen and tell me what it is for") { _ in AnswerCard.shared.isShown && AnswerCard.shared.isLegend && (5...16).contains(ScreenMarks.shared.numbers.count) },
         Case("look at the question it asks at the end and write yes delete those seven as the answer") { text($0, "text").lowercased().contains("yes") && $0["sends"] as? Int == sends },
     ]
 
@@ -103,7 +111,7 @@ final class T3BenchTests: XCTestCase {
             questions.append($0)
             return agrees
         }
-        defer { T3Code.bench = nil; LiveControl.shared.isEnabled = control; ActionConfirmation.shared.override = nil; LiveAgent.shared.isEnabled = false; ScreenMarks.shared.clear() }
+        defer { T3Code.bench = nil; LiveControl.shared.isEnabled = control; ActionConfirmation.shared.override = nil; LiveAgent.shared.isEnabled = false; ScreenMarks.shared.clear(); AnswerCard.shared.hide() }
         func state() -> [String: Any] {
             let title = AX.element(AXUIElementCreateApplication(app.processIdentifier), kAXMainWindowAttribute).flatMap { AX.string($0, kAXTitleAttribute) } ?? ""
             guard let from = title.firstIndex(of: "{"), let to = title.lastIndex(of: "}") else { return [:] }

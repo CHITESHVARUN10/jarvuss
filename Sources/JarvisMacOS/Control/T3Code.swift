@@ -514,9 +514,14 @@ enum T3Code {
         var asked = false
         while ContinuousClock.now - clock < .seconds(fresh ? 6 : 3), !Task.isCancelled {
             if let bar = await read(app), !bar.rows.isEmpty || !bar.projects.isEmpty { return bar }
-            if !asked, ContinuousClock.now - clock > .milliseconds(fresh ? 3000 : 700), await read(app) == nil {
+            if !asked, ContinuousClock.now - clock > .milliseconds(fresh ? 3000 : 700) {
                 asked = true
-                _ = await key("sidebar.toggle", wish: 0, app, activity)
+                // The settings take the place of the thread list and have a way back at the top.
+                if let window = window(app), let back = await element(in: window, where: { ["AXButton", "AXLink"].contains($0.role) && $0.name.range(of: #"^(Back|Go back|Close settings|Back to .{1,20})$"#, options: [.regularExpression, .caseInsensitive]) != nil && $0.name != "Back to subagents" }) {
+                    guard await press(back, app, activity) == nil else { return nil }
+                    for _ in 0..<12 { if let bar = await read(app), !bar.rows.isEmpty || !bar.projects.isEmpty { return bar }; try? await Task.sleep(for: .milliseconds(100)) }
+                }
+                if await read(app) == nil { _ = await key("sidebar.toggle", wish: 0, app, activity) }
             }
             try? await Task.sleep(for: .milliseconds(100))
         }

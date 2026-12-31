@@ -63,6 +63,15 @@ final class ActionPlanner {
             logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: inPanel)
             return inPanel
         }
+        let native = preparation.actions.map(RustPipeline.map)
+        // Fields, boxes and buttons in front come before what the words mean elsewhere.
+        var inFront = await FormFiller.plan(raw, instead: native)
+        // Cleaning turns "not now" into "not".
+        if inFront == nil { inFront = await ScreenNames.meant(raw, instead: native).map { [$0] } }
+        if let inFront {
+            logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: inFront)
+            return inFront
+        }
         let assisted = await assistantReady()
         if assisted, let search = await Self.searchHere(cleaned) {
             logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: [search])

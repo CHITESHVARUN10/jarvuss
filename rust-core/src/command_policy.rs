@@ -303,6 +303,7 @@ pub fn prepare_command_plan(raw: String) -> PlanPreparation {
         PlanPreparation { text, branch: branch.into(), actions: Some(actions), verb_count: 0 }
     }
 
+    let raw = crate::desktop::wish(&raw);
     let raw_verdict = command_safety(raw.clone());
     if matches!(&raw_verdict, SafetyVerdict::Allowed) {
         if let Some(actions) = native_command(raw.clone()).filter(|actions| !actions.is_empty()) {

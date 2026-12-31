@@ -57,11 +57,18 @@ final class Logger {
     /// "Type hunter42 in the password field", in any order.
     static func entersSecret(_ text: String) -> Bool {
         text.range(of: #"(?i)\b(type|enter|write|put|fill|paste)\b.*\b(password|passcode|passphrase|pin code|verification code|card number|cvv)\b"#, options: .regularExpression) != nil
+            || givesCode(text)
+    }
+
+    /// "The code is 4 8 2 9", in digits or words. Jarvis can enter it, but never writes it down.
+    static func givesCode(_ text: String) -> Bool {
+        let digits = #"(?:(?:\d|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|double|triple)\b)[\s,.-]*){4,}"#, name = #"\b(?:o ?t ?p|one[ -]?time \w+|code|passcode)\b"#
+        return text.range(of: "(?i)\(name).{0,30}?\(digits)|\(digits).{0,30}?\(name)", options: .regularExpression) != nil
     }
 
     /// Narrower than the log filter, because this one refuses the request.
     static func givesSecret(_ text: String) -> Bool {
-        let secret = #"(password|passcode|passphrase|pin code|verification code|card number|cvv)"#
+        let secret = #"(password|passcode|passphrase|card number|cvv)"#
         return text.range(of: #"(?i)\b(type|enter|write|put|fill|paste)\b.*\b(in|into|on)\b (?:\w+ ){0,2}"# + secret + #"\b|\b(type|enter) (in )?(my|the) "# + secret + #"\b"#,
                           options: .regularExpression) != nil
     }

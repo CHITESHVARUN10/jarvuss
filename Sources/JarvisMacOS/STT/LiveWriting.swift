@@ -11,7 +11,7 @@ struct LiveWriting {
     let isLong: Bool
     var trailsOff: Bool {
         guard let last = command.last else { return false }
-        return ["but", "because", "if", "when", "while", "an", "is", "was", "i"].contains(last)
+        return ["basically", "saying", "telling", "about", "to", "the", "a", "and", "with", "but", "because", "if", "when", "while", "an", "is", "was", "i"].contains(last)
             || command.suffix(2) == ["for", "example"] || command.suffix(2) == ["that", "it"]
             || (last == "that" && (command.count == 2 || isLong))
     }

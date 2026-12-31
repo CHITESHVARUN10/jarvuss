@@ -245,7 +245,7 @@ enum AppCommands {
 
     private static func automate(_ c: AppCommandRequest) async throws -> ControllerResult {
         let running = c.op == "tabs.find" ? browsers.filter { (c.detail.isEmpty || "\($0)" == c.detail) && !NSRunningApplication.runningApplications(withBundleIdentifier: $0.rawValue).isEmpty } : []
-        let front = c.op.hasPrefix("slides.") || c.op == "safari.reading" ? FrontApp.shared.target?.bundleIdentifier : nil
+        let front = c.op.hasPrefix("slides.") || ["safari.reading", "tabs.find"].contains(c.op) ? FrontApp.shared.target?.bundleIdentifier : nil
         guard let script = script(c, front: front, running: running) else {
             if c.op == "safari.reading" { return failure("Bring the Safari page to the front first.") }
             if c.op == "tabs.find" { return failure("Open Safari, Chrome or Brave first.") }
@@ -276,6 +276,9 @@ enum AppCommands {
         }
         if reply == "none" { return failure("I couldn’t find a match.") }
         if reply.hasPrefix("many\n") { return failure("Which one?\n" + reply.dropFirst(5)) }
+        if c.op == "tabs.find", let count = Int(reply.dropFirst(3)), reply.hasPrefix("ok ") {
+            return ControllerResult(message: count > 1 ? "Switched tabs. \(count) tabs match, so say it again for the next one." : message, success: true, verification: .verified)
+        }
         guard reply == "ok" else { return failure("I couldn’t confirm that action.") }
         return ControllerResult(message: message, success: true)
     }
@@ -347,9 +350,11 @@ enum AppCommands {
             add reading list item pageURL
             """, "Added the page to Reading List.")
         case "tabs.find":
-            let open = browsers.filter(running.contains)
+            // The browser in front is looked through first.
+            let open = browsers.filter(running.contains).sorted { ($0.rawValue == front ? 0 : 1) < ($1.rawValue == front ? 0 : 1) }
             guard !open.isEmpty, !c.target.isEmpty else { return nil }
-            return Script(source: tabScript(open), arguments: [c.target], message: "Switched to the matching tab.")
+            // "You tube" is written as one word in titles and addresses.
+            return Script(source: tabScript(open), arguments: [c.target, c.target.filter { $0 != " " }], message: "Switched to the matching tab.")
         case "slides.start", "slides.next", "slides.previous":
             let start = c.op == "slides.start", next = c.op == "slides.next"
             let message = start ? "Started the presentation." : next ? "Next slide." : "Previous slide."
@@ -370,7 +375,7 @@ enum AppCommands {
     // Count all matches first. A tab can move during the scan, so check again before selecting it.
     private static func tabScript(_ open: [PageMediaBrowser]) -> String {
         var scans = "", selections = ""
-        for browser in open {
+        for (index, browser) in open.enumerated() {
             let safari = browser == .safari
             let title = safari ? "name" : "title"
             let label = safari ? "Safari" : browser == .chrome ? "Chrome" : "Brave"
@@ -378,20 +383,32 @@ enum AppCommands {
             scans += """
 
             tell application id "\(browser.rawValue)"
+                set windowPlace to 0
                 repeat with w in windows
+                    set windowPlace to windowPlace + 1
+                    set nowAt to \(safari ? "index of current tab of w" : "active tab index of w")
                     set tabTitles to \(title) of every tab of w
                     set tabURLs to URL of every tab of w
                     repeat with i from 1 to count of tabTitles
                         set candidateTitle to item i of tabTitles
                         set candidateURL to item i of tabURLs
-                        if candidateTitle contains queryText or candidateURL contains queryText then
+                        if candidateTitle contains queryText or candidateTitle contains shortText or candidateURL contains shortText then
                             set hitCount to hitCount + 1
-                            set choices to choices & linefeed & "\(label) — " & candidateTitle
-                            set whichApp to "\(label)"
-                            set windowID to id of w
-                            set tabNumber to i as integer
-                            set savedTitle to candidateTitle
-                            set savedURL to candidateURL
+                            -- The next one after the tab in front, then those before it, then other windows.
+                            set tabRank to 50
+                            if windowPlace is 1 and \(index) is 0 then
+                                if i > nowAt then set tabRank to 1
+                                if i < nowAt then set tabRank to 2
+                                if (i as integer) is (nowAt as integer) then set tabRank to 90
+                            end if
+                            if tabRank < bestRank then
+                                set bestRank to tabRank
+                                set whichApp to "\(label)"
+                                set windowID to id of w
+                                set tabNumber to i as integer
+                                set savedTitle to candidateTitle
+                                set savedURL to candidateURL
+                            end if
                         end if
                     end repeat
                 end repeat
@@ -409,7 +426,7 @@ enum AppCommands {
                     set index of w to 1
                     activate
                 end tell
-                return "ok"
+                return "ok " & hitCount
             end if
 
             """
@@ -417,11 +434,11 @@ enum AppCommands {
         return """
         on run argv
             set queryText to item 1 of argv
+            set shortText to item 2 of argv
             set hitCount to 0
-            set choices to "many"
+            set bestRank to 99
             \(scans)
             if hitCount is 0 then return "none"
-            if hitCount > 1 then return choices
             \(selections)
         end run
         """

@@ -65,8 +65,10 @@ final class AppCommandsTests: XCTestCase {
         let c = request("tabs.find", "music")
         XCTAssertNil(AppCommands.script(c))
         let source = try XCTUnwrap(AppCommands.script(c, running: [.brave, .safari, .chrome])).source
-        let parts = source.components(separatedBy: "if hitCount > 1 then return choices")
+        // Every tab is looked at before one is chosen, and the next match is taken instead of a question.
+        let parts = source.components(separatedBy: "if hitCount is 0 then return")
         XCTAssertEqual(parts.count, 2)
+        XCTAssertTrue(parts[0].contains("if i > nowAt then set tabRank to 1"))
         XCTAssertFalse(parts[0].contains("activate"))
         for id in ["com.brave.Browser", "com.apple.Safari", "com.google.Chrome"] {
             XCTAssertTrue(parts[0].contains(id))
@@ -75,6 +77,10 @@ final class AppCommandsTests: XCTestCase {
         XCTAssertTrue(parts.last?.contains("set active tab index") == true)
         XCTAssertTrue(parts.last?.contains("is not savedURL") == true)
         XCTAssertFalse(source.contains("JavaScript"))
+        let front = try XCTUnwrap(AppCommands.script(c, front: "com.brave.Browser", running: [.safari, .brave])).source
+        XCTAssertLessThan(try XCTUnwrap(front.range(of: "com.brave.Browser")).lowerBound, try XCTUnwrap(front.range(of: "com.apple.Safari")).lowerBound)
+        XCTAssertTrue(AppCommands.scriptResult(c, reply: "ok 1", message: "Switched").verification == .verified)
+        XCTAssertTrue(AppCommands.scriptResult(c, reply: "ok 3", message: "Switched").message.contains("3 tabs"))
     }
 
     func testFrontApplicationGuards() throws {

@@ -33,10 +33,10 @@ final class ScreenAhead {
         })
     }
 
-    /// The list, if it still belongs to what is in front. Each one is used once.
-    func take(_ kind: Kind, _ pid: pid_t) async -> [ScreenElement]? {
+    /// The list, if it still belongs to what is in front. Each one is used once, unless it was only looked at.
+    func take(_ kind: Kind, _ pid: pid_t, keeps: Bool = false) async -> [ScreenElement]? {
         guard let last = reading else { return nil }
-        reading = nil
+        if !keeps { reading = nil }
         guard last.kind == kind, last.pid == pid, last.at.duration(to: .now) < .seconds(5) else { return nil }
         let (window, title) = Self.front(pid)
         guard title == last.title, window == last.window || window.flatMap({ now in last.window.map { CFEqual(now, $0) } }) == true else { return nil }

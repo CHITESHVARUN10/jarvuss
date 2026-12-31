@@ -177,6 +177,9 @@ final class ACPAgent: AgentProgram {
         case "session/set_config_option", "session/set_model":
             // Another model may offer other levels.
             readEffort(result["configOptions"] as? [JSON] ?? [])
+            // What the program itself says it uses now, as proof for the log.
+            let now = (result["configOptions"] as? [JSON] ?? []).compactMap { $0["category"] as? String == "model" || $0["category"] as? String == "thought_level" ? $0["currentValue"] as? String : nil }
+            if !now.isEmpty { let line = "[Assistant] \(kind.name) confirms: \(now.joined(separator: ", "))"; DispatchQueue.main.async { AppState.shared?.appendLog(line) } }
             settle()
         case "session/prompt":
             guard active else { return }

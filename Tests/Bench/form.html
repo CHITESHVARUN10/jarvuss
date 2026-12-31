@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Form</title>
+<!-- A made-up form with every kind of control, for FormBenchTests. The title shows what it holds. -->
+<style>
+body{font:15px -apple-system;margin:20px 30px;color:#222;columns:2;column-gap:50px;max-width:1300px}
+.f{break-inside:avoid;margin:0 0 13px;position:relative}label,.l{display:block;font-weight:600;margin-bottom:3px}
+input:not([type=checkbox]):not([type=radio]),select,textarea,.box{font:inherit;width:300px;padding:5px;border:1px solid #888;border-radius:5px;box-sizing:border-box;background:#fff;text-align:left}
+.row{display:flex;gap:12px;align-items:center}.row label,.row .l{font-weight:400;display:inline;margin:0}
+ul{position:absolute;z-index:5;margin:0;padding:3px;list-style:none;background:#fff;border:1px solid #888;width:292px;max-height:150px;overflow:auto}li{padding:4px}li:hover,li[aria-selected=true]{background:#dde8ff}
+.otp input{width:38px!important;text-align:center}.t{width:18px;height:18px;border:2px solid #555;display:inline-block}.t[aria-checked=true]{background:#36c}.r{border-radius:50%}
+dialog{border:1px solid #777;border-radius:10px}button{font:inherit;padding:6px 14px}
+</style>
+<body>
+<div class="f"><label for="first">First name *</label><input id="first"></div>
+<div class="f"><div class="l">Last name</div><input id="last" placeholder=""></div>
+<div class="f"><label for="email">Email address</label><input id="email" type="email" placeholder="you@example.com"></div>
+<div class="f"><label for="phone">Phone number</label><input id="phone" type="tel"></div>
+<div class="f"><label for="country">Country</label><select id="country"><option value="">Choose…</option></select></div>
+<div class="f"><span class="l" id="stl">State</span><button class="box" id="state" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="stl state">Select a state</button></div>
+<div class="f"><label for="school">School</label><input id="school" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off"></div>
+<div class="f"><span class="l">Date of birth</span><div class="row">
+ <div class="box" style="width:130px" id="month" role="combobox" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-label="Month">Month</div>
+ <input id="day" aria-label="Day" inputmode="numeric" style="width:70px"><input id="year" aria-label="Year" inputmode="numeric" style="width:80px"></div></div>
+<div class="f"><label for="start">Start date</label><input id="start" type="date"></div>
+<div class="f"><label for="qty">Quantity</label><input id="qty" type="number" min="0" max="99"></div>
+<div class="f"><label for="budget">Budget</label><input id="budget" type="range" min="0" max="100" value="20"></div>
+<div class="f"><span class="l">Size</span><div class="row" role="radiogroup" aria-label="Size"><input type="radio" name="size" id="s"><label for="s">Small</label><input type="radio" name="size" id="m"><label for="m">Medium</label><input type="radio" name="size" id="l"><label for="l">Large</label></div></div>
+<div class="f"><span class="l">Delivery</span><div class="row" role="radiogroup" aria-label="Delivery"><span class="t r" role="radio" tabindex="0" aria-checked="false" aria-label="Pick up" id="pick"></span><span>Pick up</span><span class="t r" role="radio" tabindex="0" aria-checked="false" aria-label="Courier" id="courier"></span><span>Courier</span></div></div>
+<div class="f row"><input type="checkbox" id="terms"><label for="terms">I agree to the terms</label></div>
+<div class="f row"><span class="t" role="checkbox" tabindex="0" aria-checked="true" aria-label="Send me the newsletter" id="news"></span><span>Send me the newsletter</span></div>
+<div class="f row"><span class="t" role="switch" tabindex="0" aria-checked="false" aria-label="Notifications" id="notes"></span><span>Notifications</span></div>
+<div class="f"><label for="about">About you</label><textarea id="about" rows="2"></textarea></div>
+<div class="f"><label for="find">Search this site</label><input id="find" type="search"></div>
+<div class="f otp"><span class="l">Verification code</span><div class="row" id="boxes"></div></div>
+<div class="f row"><button id="next">Next</button><button id="skip">Skip</button><button id="submit">Submit</button></div>
+<dialog id="ask" aria-label="Turn on backup"><p>Turn on backup?</p><div class="row"><button id="on">Turn on</button><button id="later">Not now</button></div></dialog>
+<script>
+const $=id=>document.getElementById(id),state={clicked:[]}
+const countries='Argentina,Australia,Brazil,British Indian Ocean Territory,Canada,France,Germany,India,Indonesia,Ireland,Japan,Mexico,Nepal,Niger,Nigeria,Norway,United Arab Emirates,United Kingdom,United States'.split(',')
+for(const c of countries)$('country').add(new Option(c,c))
+const months='January,February,March,April,May,June,July,August,September,October,November,December'.split(',')
+const states='Goa,Gujarat,Karnataka,Kerala,Maharashtra,Punjab,Tamil Nadu,Telangana,West Bengal'.split(',')
+const schools=['Riverbank Engineering College','Riverbank High School','Riverside College of Arts','Lakeview Engineering College','Hilltop School']
+for(let i=0;i<6;i++){const b=document.createElement('input');b.maxLength=1;b.inputMode='numeric';b.ariaLabel='Digit '+(i+1);b.oninput=()=>{if(b.value)b.nextElementSibling?.focus();show()};$('boxes').append(b)}
+let list
+function close(owner){list?.remove();list=null;owner?.setAttribute('aria-expanded','false')}
+function open(owner,items,done){close();list=document.createElement('ul');list.role='listbox';list.id='list';for(const text of items){const li=document.createElement('li');li.role='option';li.textContent=text;li.tabIndex=-1;li.onmousedown=e=>e.preventDefault();li.onclick=()=>{done(text);close(owner);show()};list.append(li)}
+ owner.after(list);owner.setAttribute('aria-expanded','true');owner.setAttribute('aria-controls','list')}
+$('state').onclick=()=>list?close($('state')):open($('state'),states,t=>{state.state=t;$('state').textContent=t})
+$('month').onclick=()=>list?close($('month')):open($('month'),months,t=>{state.month=t;$('month').textContent=t})
+// Only a choice from the list counts; words alone are dropped, as many real forms do.
+$('school').oninput=()=>{state.school='';const q=$('school').value.toLowerCase(),hits=schools.filter(s=>q&&s.toLowerCase().includes(q));setTimeout(()=>hits.length?open($('school'),hits,t=>{state.school=t;$('school').value=t}):close($('school')),250);show()}
+for(const id of ['pick','courier','news','notes'])$(id).onclick=()=>{const e=$(id);if(e.role=='radio')for(const o of e.parentElement.querySelectorAll('[role=radio]'))o.ariaChecked=String(o==e);else e.ariaChecked=String(e.ariaChecked!='true');show()}
+for(const id of ['next','skip','submit','on','later'])$(id).onclick=()=>{state.clicked.push(id);if(id=='on'||id=='later')$('ask').close();if(id=='next')$('ask').show();show()}
+function show(){const v={...state};for(const id of ['first','last','email','phone','country','day','year','start','qty','budget','about','find'])v[id]=$(id).value
+ v.size=document.querySelector('[name=size]:checked')?.id||'';v.terms=$('terms').checked;for(const id of ['pick','courier','news','notes'])v[id]=$(id).ariaChecked=='true'
+ v.code=[...$('boxes').children].map(b=>b.value).join('');v.dialog=$('ask').open;document.title=JSON.stringify(v)}
+document.oninput=document.onchange=show;show()
+</script>
