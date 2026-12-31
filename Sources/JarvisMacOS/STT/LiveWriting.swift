@@ -2,6 +2,8 @@ import Foundation
 
 struct LiveWriting {
     private static let verbs: Set<String> = ["write", "type", "draft", "compose", "dictate", "reply"]
+    private static let starts: Set<String> = ["write", "make", "create", "prepare", "record", "give", "start", "take", "build", "generate"]
+    private static let kinds: Set<String> = ["a", "an", "the", "me", "down", "up", "my", "new", "another", "big", "long", "short", "quick", "detailed", "good", "better", "proper", "clear", "full"]
     private static let fillers: Set<String> = [
         "jarvis", "hey", "hi", "okay", "ok", "now", "please", "just", "so", "um", "uh", "and", "then", "also",
     ]
@@ -29,9 +31,9 @@ struct LiveWriting {
             || (["tell", "ask"].contains(verb) && rest.dropFirst().first == "the" && rest.contains("thread")) {
             command = rest
         } else if let index = rest.indices.first(where: { i in
-            guard rest[i] == "write" else { return false }
-            let target = rest[(i + 1)...].drop(while: { ["a", "an", "the"].contains($0) })
-            return ["prompt", "message", "email"].contains(target.first ?? "")
+            guard Self.starts.contains(rest[i]) else { return false }
+            let target = rest[(i + 1)...].drop(while: { Self.kinds.contains($0) })
+            return target.first == "prompt" || rest[i] == "write" && ["message", "email"].contains(target.first ?? "")
         }) {
             command = rest[index...]
         } else { return nil }

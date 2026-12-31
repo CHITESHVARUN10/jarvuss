@@ -381,7 +381,8 @@ final class DesktopController {
     }
 
     /// Puts words at the caret of the app in front, for dictation that goes on.
-    func insert(_ text: String, in app: NSRunningApplication) async -> ControllerResult {
+    /// Dictated lines are pasted without a question. Pasting sends nothing, except in a terminal.
+    func insert(_ text: String, in app: NSRunningApplication, isDictated: Bool = false) async -> ControllerResult {
         guard FrontApp.shared.hasKeys(app), !Task.isCancelled else { return failed(Self.moved) }
         guard !Self.passwordFieldFocused(app) else { return failed(Self.noPasswords) }
         let terminal = Self.isTerminal(app), sensitive = ControlTools.sensitive(text) || ControlTools.showsSecret(text)
@@ -391,7 +392,7 @@ final class DesktopController {
         if terminal {
             guard case .allowed = SafetyGuard.validate(request: text) else { return failed("Jarvis does not type that command into a terminal.") }
         }
-        if terminal || text.contains(where: \.isNewline) || sensitive {
+        if terminal || text.contains(where: \.isNewline) && !isDictated || sensitive {
             let focus = ScreenReader.focus(app.processIdentifier)
             let detail = sensitive ? "This looks like a password or key." : text
             guard await ActionConfirmation.shared.ask("Type this into \(app.localizedName ?? "the app")?", detail: detail, action: "Type") else { return failed("Didn’t type it.") }

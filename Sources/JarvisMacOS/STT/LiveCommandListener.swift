@@ -340,6 +340,8 @@ final class LiveCommandListener {
     private var deliveredThrough = 0.0
     private var phrase: Phrase?
     private var finishing = false
+    /// Words were said that have not been delivered yet.
+    var isSettling: Bool { finishing || phrase != nil || !finals.isEmpty }
     private let finals = LiveFinals()
     private var mutes: Set<MuteReason> = []
     private var recentFailures: [TimeInterval] = []

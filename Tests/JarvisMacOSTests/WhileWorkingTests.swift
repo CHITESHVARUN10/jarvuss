@@ -104,17 +104,30 @@ final class WhileWorkingTests: XCTestCase {
     }
 
     func testRecordingAPrompt() {
-        for text in ["record a prompt", "Can you record a prompt for me?", "start recording my prompt", "transcribe this", "okay now record the prompt and transcribe it", "meanwhile record a message"] { XCTAssertEqual(PromptRecorder.opening(text, busy: false), "", text) }
-        XCTAssertEqual(PromptRecorder.opening("record a prompt that says fix the login page", busy: false), "fix the login page")
-        for text in ["write a prompt", "record my screen", "write a prompt that fixes the login", "open the prompt"] { XCTAssertNil(PromptRecorder.opening(text, busy: false), text) }
-        XCTAssertEqual(PromptRecorder.opening("write a prompt", busy: true), "")
-        for (text, order) in [("done", PromptRecorder.Order.finish), ("okay that's it", .finish), ("stop recording", .finish), ("discard it", .discard), ("cancel the prompt", .discard), ("never mind", .discard), ("scratch that", .takeBack)] { XCTAssertEqual(PromptRecorder.order(text), order, text) }
+        typealias Opening = PromptRecorder.Opening
+        for text in ["record a prompt", "Can you record a prompt for me?", "start recording my prompt", "transcribe this", "okay now record the prompt and transcribe it", "meanwhile record a message",
+                     "write a prompt", "Prompt mode.", "turn on prompt mode", "go to prompt mode", "I want to write a big prompt", "help me write a prompt", "make a detailed prompt for me", "start a new prompt"] { XCTAssertEqual(PromptRecorder.opening(text), Opening(), text) }
+        for (text, words, place) in [
+            ("record a prompt that says fix the login page", "fix the login page", ""),
+            ("Write a prompt in T3 code telling that the model works, but the brightness is wrong.", "the model works, but the brightness is wrong.", "T3 code"),
+            ("write a prompt in Notes", "", "Notes"), ("write a prompt in t3 code saying add tests", "add tests", "t3 code"),
+            ("write a big prompt telling it to fix the login page and keep the colours", "to fix the login page and keep the colours", ""),
+            ("write a prompt that fixes the login", "that fixes the login", ""), ("create a prompt about a garden planner app", "about a garden planner app", ""),
+            ("write a prompt to sort the list in the order I said", "to sort the list in the order I said", ""),
+        ] { XCTAssertEqual(PromptRecorder.opening(text), Opening(words: words, place: place), text) }
+        for text in ["record my screen", "open the prompt", "open the command prompt", "what is a prompt", "clear the prompt", "send the prompt", "write a message to Sam", "don't write a prompt", "make that prompt shorter",
+                     "write a prompt for this picture", "write a prompt about the error on my screen", "prompt modes are useful"] { XCTAssertNil(PromptRecorder.opening(text), text) }
+        XCTAssertEqual(PromptRecorder.ending("and keep the colours as they are. That's it."), "and keep the colours as they are")
+        XCTAssertNil(PromptRecorder.ending("check the page when the build is done"))
+        XCTAssertEqual([PromptRecorder.patience(words: 0, atOnce: false, assistantIsBusy: false), PromptRecorder.patience(words: 30, atOnce: true, assistantIsBusy: false), PromptRecorder.patience(words: 30, atOnce: false, assistantIsBusy: false), PromptRecorder.patience(words: 30, atOnce: true, assistantIsBusy: true)], [120, 6, 20, 120])
+        for text in ["write a big prompt for the garden app telling", "make a detailed prompt saying that the list"] { XCTAssertNotNil(LiveWriting(LiveEndpoint.words(text)), text) }
+        for (text, order) in [("done", PromptRecorder.Order.finish), ("okay that's it", .finish), ("stop recording", .finish), ("discard it", .discard), ("cancel the prompt", .discard), ("never mind", .discard), ("scratch that", .takeBack), ("paste it here", .finish), ("end the prompt", .finish)] { XCTAssertEqual(PromptRecorder.order(text), order, text) }
         for text in ["stop the server when it is done", "delete the login page", "cancel the subscription button"] { XCTAssertNil(PromptRecorder.order(text), text) }
     }
 
     @MainActor func testWhatIsSaidWhileRecording() {
         let recorder = PromptRecorder()
-        recorder.start("")
+        recorder.start(PromptRecorder.Opening())
         XCTAssertTrue(recorder.take("fix the login page", assistantIsBusy: true))
         XCTAssertTrue(recorder.take("and keep the colours", assistantIsBusy: true))
         XCTAssertFalse(recorder.take("stop", assistantIsBusy: true), "That is for the assistant")
@@ -126,6 +139,58 @@ final class WhileWorkingTests: XCTestCase {
         XCTAssertFalse(recorder.isOn)
         XCTAssertEqual(LiveWriting.recorded(apple: "fix the log in page now", parakeet: "Fix the login page now."), "Fix the login page now.")
         XCTAssertNil(LiveWriting.recorded(apple: "fix the login page now", parakeet: "Yes."))
+    }
+
+    func testTidyingAPromptKeepsItsMeaning() {
+        let said = "so um the the login page is broken on small screens fix it and do not change the 3 colours"
+        XCTAssertTrue(PromptWriter.keeps(said, in: "The login page is broken on small screens. Fix it.\n- Do not change the 3 colours."))
+        XCTAssertFalse(PromptWriter.keeps(said, in: "The login page is broken on small screens. Fix it and change the 3 colours."), "The “not” is gone")
+        XCTAssertFalse(PromptWriter.keeps(said, in: "The login page is broken on small screens. Fix it, but do not change the colours."), "The number is gone")
+        XCTAssertTrue(PromptWriter.keeps(said, in: "The login page is broken on small screens. Fix it, but do not change the three colours."))
+        XCTAssertFalse(PromptWriter.keeps(said, in: "Sure."))
+        XCTAssertTrue(PromptWriter.keeps("find a phone for 10,000 rupees please", in: "Find a phone for 10000 rupees."))
+        XCTAssertEqual(PromptWriter.text(in: "Here it is <prompt>\nFix it.\n</prompt> done"), "Fix it.")
+        XCTAssertNil(PromptWriter.text(in: "I cannot do that."))
+    }
+
+    @MainActor func testAPromptIsWrittenApartFromTheRunningTask() async {
+        final class Writer: AgentSession {
+            let stream = AsyncStream.makeStream(of: AgentEvent.self)
+            var events: AsyncStream<AgentEvent> { stream.stream }
+            var asked = "", answer: [AgentEvent] = []
+            func warm() async {}
+            func startTurn(text: String, image: Data?) async { asked = text; XCTAssertNil(image); answer.forEach { stream.continuation.yield($0) } }
+            func cancel() {}
+            func setModel(_ model: String?, effort: String?) {}
+            func models() async -> [AgentModel] { [] }
+            func shutdown() { stream.continuation.finish() }
+        }
+        let good = Writer(), words = "fix the login page and keep the colours the same"
+        good.answer = [.textDelta("<prompt>Fix the login page"), .textDelta(" and keep the colours the same.</prompt>"), .turnFinished]
+        let written = await PromptWriter(agent: good).write(words)
+        XCTAssertEqual(written, "Fix the login page and keep the colours the same.")
+        XCTAssertTrue(good.asked.contains(words))
+        let broken = Writer()
+        broken.answer = [.failed("no limit left")]
+        let nothing = await PromptWriter(agent: broken).write(words)
+        XCTAssertNil(nothing)
+        let silent = await PromptWriter(agent: Writer()).write(words, timeout: 0.2)
+        XCTAssertNil(silent)
+    }
+
+    @MainActor func testTheWebOpensInTheUsersOwnBrowser() {
+        XCTAssertEqual(ControlTools.usualBrowser(.openApp("Safari"), asked: ["compare", "phones"], usual: "Brave Browser"), .openApp("Brave Browser"))
+        XCTAssertEqual(ControlTools.usualBrowser(.openApp("Safari"), asked: ["safari"], usual: "Brave Browser"), .openApp("Safari"))
+        XCTAssertEqual(ControlTools.usualBrowser(.openApp("Notes"), asked: [], usual: "Brave Browser"), .openApp("Notes"))
+        let open = RustPipeline.map(corePrepareCommandPlan(raw: "open the browser").actions ?? [])
+        XCTAssertEqual(open.map { ControlTools.usualBrowser($0, asked: [], usual: "Brave Browser") }, [.openApp("Brave Browser")])
+        for (text, engine) in [("search google for flights from Pune to Goa", "Google"), ("search youtube for cat videos", "YouTube"), ("search amazon for headphones", "amazon")] {
+            guard case .searchWeb(let found, _)? = RustPipeline.map(corePrepareCommandPlan(raw: text).actions ?? []).first else { XCTFail(text); continue }
+            XCTAssertEqual(found, engine, text)
+        }
+        XCTAssertEqual([ActionExecutor.amazon("IN"), ActionExecutor.amazon("US"), ActionExecutor.amazon(nil)], ["amazon.in", "amazon.com", "amazon.com"])
+        for address in ["https://amazon.com", "https://www.amazon.in/"] { XCTAssertTrue(ControlTools.isFrontPage(address), address) }
+        for address in ["https://example.com/?q=secret", "https://example.com/a", "https://me:pw@example.com", "file:///etc"] { XCTAssertFalse(ControlTools.isFrontPage(address), address) }
     }
 
     func testLookingCloser() {

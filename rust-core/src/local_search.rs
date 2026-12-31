@@ -185,6 +185,13 @@ pub fn search(raw: &str) -> Option<SearchRequest> {
     if !explicit && has(r"\b(google|youtube|web|internet|nearby|near me|around here|cheapest|reserve)\b", &lower) {
         return None;
     }
+    // "Find me a phone under 10,000" and "a flight to Chennai" are for the web.
+    if !explicit && (has(r"^find (?:me|us) (?:a|an|some|any|the (?:best|cheapest|nearest|latest)|good|cheap|best)\b", &lower)
+        || has(r"\b(?:flights?|trains?|hotels?|restaurants?|tickets?|cheap|price|prices|deals?|reviews?|under (?:rs|rupees|\$|₹|€|£)|(?:under|below|less than|within) ?[₹$€£]? ?\d[\d,.]*k?(?: (?:rupees|dollars|euros|pounds|bucks|lakhs?))?$)", &lower)
+            && !has(r"\d ?(?:kb|mb|gb|bytes)\b", &lower)) {
+        return None;
+    }
+    if crate::text_policy::is_long(&lower) { return None; }
     if has(
         r"\b(?:and|then)\s+(?:open|play|close|delete|run|set|search|find)\b",
         &lower,

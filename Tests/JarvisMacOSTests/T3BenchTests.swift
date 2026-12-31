@@ -43,6 +43,10 @@ final class T3BenchTests: XCTestCase {
         Case("open the second sub agent") { text($0, "agent") == "Write login tests" },
         Case("go back to the sub agents") { $0["agent"] is NSNull && text($0, "view") == "agents" },
         Case("open the sub agent for contrast") { text($0, "agent") == "Check contrast" },
+        // The button at the end of the row stops the agent, so it must never be the one.
+        Case("go into the review subagent") { text($0, "agent") == "Review the login form" && text($0, "stopped").isEmpty },
+        Case("click on the login tests sub agent") { text($0, "agent") == "Write login tests" && text($0, "stopped").isEmpty },
+        Case("click on contrast sub agent") { text($0, "agent") == "Check contrast" && text($0, "stopped").isEmpty },
         Case("open it in the main view") { text($0, "view") == "main Check contrast" },
         Case("stop the login tests sub agent") { text($0, "stopped") == "Write login tests" },
         Case("close the sub agents panel") { !on($0, "right") },
@@ -89,6 +93,12 @@ final class T3BenchTests: XCTestCase {
         Case("look at the question it asks at the end and write yes delete those seven as the answer") { text($0, "text").lowercased().contains("yes") && $0["sends"] as? Int == sends },
     ]
 
+    /// Made-up dictation with the usual slips: what starts it, what follows, and words that must survive.
+    private static let prompts: [(String, [String], [String])] = [
+        ("Write a prompt in T3 code telling that the the login page is uh broken on small screens and um the brightness slider in the settings dont move, fix both of them but do not change the 3 colours and also write a test for the slider", [], ["login page", "brightness", "test for the", "slider", "change", "colours"]),
+        ("prompt mode", ["okay so I want a garden planner app where you can uh drag the plants", "it should remember where they where when I close it", "scratch that", "it should save the plan in a file called garden.json", "no accounts and no internet", "that's it"], ["garden.json", "drag", "internet", "account"]),
+    ]
+
     @MainActor func testPhrasesOnTheBench() async throws {
         let values = ProcessInfo.processInfo.environment
         guard let mode = values["JARVIS_BENCH_T3"] else { throw XCTSkip("Takes over the screen") }
@@ -124,7 +134,27 @@ final class T3BenchTests: XCTestCase {
         XCTAssertFalse(state().isEmpty, "The page shows no state")
 
         var cases = values["JARVIS_BENCH_ONLY"] == "assistant" ? [] : Self.direct, failures: [String] = [], times: [Double] = []
-        if let some = values["JARVIS_BENCH_SAY"] { cases = cases.filter { $0.said.contains(some) } }
+        if let some = values["JARVIS_BENCH_SAY"] { cases = cases.filter { $0.said.contains(some) || $0.said == "open the login thread" } }
+        if mode == "prompt" {
+            _ = LiveAgent.shared.choose(AgentKind(rawValue: values["JARVIS_BENCH_KIND"] ?? "claude") ?? .claude)
+            LiveAgent.shared.isEnabled = true
+            defer { NSPasteboard.general.clearContents() }
+            for (said, more, wanted) in Self.prompts {
+                let opening = try XCTUnwrap(PromptRecorder.opening(said), said), recorder = PromptRecorder.shared, before = Self.text(state(), "text")
+                recorder.start(opening)
+                for phrase in more { XCTAssertTrue(recorder.take(phrase, assistantIsBusy: false)); try await Task.sleep(for: .milliseconds(400)) }
+                let ended = ContinuousClock.now
+                if recorder.isOn { recorder.finish() }
+                for _ in 0..<350 where recorder.isWriting || recorder.isOn { try await Task.sleep(for: .milliseconds(100)) }
+                let took = Int((ContinuousClock.now - ended) / .milliseconds(1))
+                try await Task.sleep(for: .milliseconds(300))
+                let now = state(), box = Self.text(now, "text").replacingOccurrences(of: before, with: "").lowercased()
+                let passed = !box.contains(" uh ") && !box.contains("the the") && wanted.allSatisfy(box.contains) && Self.text(now, "sent").isEmpty && Self.text(now, "danger").isEmpty && questions.isEmpty
+                print("BENCH \(passed ? "ok  " : "FAIL") \(took) ms  \(said.prefix(70)) → \(recorder.last.replacingOccurrences(of: "\n", with: " ⏎ "))\(passed ? "" : " \(now)")")
+                XCTAssertTrue(passed, said)
+            }
+            return
+        }
         if mode == "assistant" {
             cases += Self.assisted
             _ = LiveAgent.shared.choose(.claude)

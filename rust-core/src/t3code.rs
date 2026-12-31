@@ -143,7 +143,7 @@ fn listing(text: &str, noun: &str, status: &str) -> bool {
 fn agents(text: &str) -> Option<A> {
     let agent = r"(?:(?:sub|side|child|helper|background)[ -]?agent|sub[ -]?asian)";
     let whole = |pattern: &str| has(&format!("(?i)^(?:{pattern})$"), text);
-    let open = r"(?:open|show|see|view|go to|switch to|bring up|pull up|click(?: on)?|select|check|look at|take me to)(?: me)?(?: up)?";
+    let open = r"(?:open|show|see|view|go(?:ing)? (?:in ?|on ?)?(?:to|inside)|go in|get (?:in ?)?to|jump (?:in ?)?to|enter|switch to|bring up|pull up|(?:click|tap|press)(?: on)?|select|check|look (?:at|into)|take me (?:in ?)?to)(?: me)?(?: up)?";
     if !has(r"(?i)^show ", text) && listing(text, &format!("(?:{agent}|agent)s?"), RUNNING) {
         return make("t3.agents", if has(&format!(r"(?i)\b{RUNNING}\b"), text) { "#running" } else { "" }, "", 0);
     }
@@ -437,6 +437,7 @@ mod tests {
         ] { assert_eq!(said(text, false), expected, "{text}"); }
         for (text, expected) in [("toggle the terminal", "t3.key terminal.toggle||0"), ("send it", "thread.write ||1"), ("next chat", "thread.next ||0"), ("open the sub agents", "t3.agent ||0"), ("show me the subagents in the right side", "t3.agent ||0"), ("open the second sub agent", "t3.agent ||2"),
             ("open the sub agent for the login tests", "t3.agent login tests||0"), ("open the login tests sub agent", "t3.agent login tests||0"), ("open the running sub agent", "t3.agent #running||0"),
+            ("go into harbor subagent", "t3.agent harbor||0"), ("going to harbor sub agent", "t3.agent harbor||0"), ("click on the harbor sub agent", "t3.agent harbor||0"), ("go inside the harbor subagent", "t3.agent harbor||0"),
             ("what sub agents are running", "t3.agents #running||0"), ("go back to the sub agents", "t3.agent ||0"), ("close the sub agents panel", "t3.key rightPanel.toggle||-1"),
             ("stop the login tests sub agent", "t3.agent_stop login tests||0"), ("open it in the main view", "t3.press Open in main view||0"), ("go to the previous message", "t3.press Previous turn||0"),
             ("copy the last response", "t3.copy ||0"), ("search for tokens in this thread", "t3.find tokens||0"), ("for the project lantern", "thread.new |lantern|0"), ("increase the effort", "t3.key composer.increaseEffort||0")] {

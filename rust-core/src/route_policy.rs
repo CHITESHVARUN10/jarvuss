@@ -17,11 +17,76 @@ macro_rules! pattern {
     }};
 }
 
+/// Explicit speech boundaries precede statistical classification. A policy
+/// override still needs independent 0.90 model agreement to bind an action.
+pub fn classify<'a>(guess: &'a str, raw: &str) -> (&'a str, Option<&'static str>) {
+    use crate::speech_policy as speech;
+    let lower = raw.trim().to_lowercase().replace('’', "'");
+    if let Some(mode) = speech::prompt_mode(raw) {
+        return ("prompt", Some(mode));
+    }
+    if speech::prose(raw) || pattern!(r"\b(?:how (?:do|would|should|can|could) i|how to|why|teach me|give me advice|explain|and (?:email|summari[sz]e|tell|report|recommend|write|send|check|choose)|then (?:go|open|check|tell|close|read|click)|command prompt|password prompt|prompt engineering|what is a prompt|(?:reset|clear|delete|dismiss|edit|explain|copy|improve|evaluate|read) (?:the|this|that|my) prompt)\b").is_match(&lower) {
+        return ("assistant", None);
+    }
+    if speech::negated(raw) {
+        return (
+            if guess == "assistant" || lower.contains("instead") {
+                "assistant"
+            } else {
+                "ignore"
+            },
+            None,
+        );
+    }
+    if guess == "prompt" {
+        return if lower.contains("prompt") {
+            (
+                "prompt",
+                Some(if lower.contains("saying") || lower.contains(':') {
+                    "inline"
+                } else {
+                    "record"
+                }),
+            )
+        } else {
+            ("assistant", None)
+        };
+    }
+    if pattern!(r"\b(?:search|look up|find|locate|look for)\b").is_match(&lower)
+        && !matches!(guess, "ignore")
+    {
+        if pattern!(r"\b(?:on|in|via|using|search) (?:google|you ?tube|amazon|wiki ?pedia|git ?hub|bing|reddit|duck ?duck ?go)\b").is_match(&lower) {
+            return ("search_web",None);
+        }
+        if pattern!(
+            r"\b(?:find my|locate my|my files|this mac|my downloads|in finder|find me my)\b"
+        )
+        .is_match(&lower)
+        {
+            return ("search_files", None);
+        }
+        if pattern!(r"\b(?:find me|look up reviews (?:of|for)|near me|tickets to|for sale)\b")
+            .is_match(&lower)
+            && !pattern!(r"\b(?:here|spotlight|page|files?|folders?|pdf|my|in this|on this)\b")
+                .is_match(&lower)
+        {
+            return ("search_web", None);
+        }
+    }
+    (guess, None)
+}
+
 pub fn bind(label: &str, confidence: f64, raw: &str, kind: &str, app: &str) -> Option<Vec<A>> {
     if !(0.90..=1.0).contains(&confidence)
         || raw.len() > 512
         || raw.contains(['\n', '\r', ';'])
-        || matches!(label, "assistant" | "search_unclear" | "search_spotlight")
+        || crate::speech_policy::prose(raw)
+        || crate::speech_policy::prompt_mode(raw).is_some()
+        || (label != "ignore" && crate::speech_policy::negated(raw))
+        || matches!(
+            label,
+            "prompt" | "assistant" | "search_unclear" | "search_spotlight"
+        )
     {
         return None;
     }
@@ -44,7 +109,18 @@ pub fn bind(label: &str, confidence: f64, raw: &str, kind: &str, app: &str) -> O
     }
     if !matches!(crate::validate_raw(raw), SafetyVerdict::Allowed)
         || crate::validate_command(raw).is_none()
-        || pattern!(r"\b(not|don'?t|no|never|without|avoid|forget|cancel|send|pay|transfer|purchase|buy|passwords?|passcode|code|pin|otp|sign|secret|token|submit|confirm|delete|remove|trash|erase|post|share|click|type|enter|press|install|run|execute|copy|email|message|private|my|who|which|where|why|how|tell|show|write|explain|compare|summarize|best|read|choose|decide|should)\b").is_match(&text.replace("my files", "files")) {
+    {
+        return None;
+    }
+    let check = match label {
+        "search_files" if text.starts_with("find my ") => &text[8..],
+        "display" => text
+            .strip_prefix("turn down my ")
+            .or_else(|| text.strip_prefix("turn up my "))
+            .unwrap_or(text),
+        _ => text,
+    };
+    if pattern!(r"\b(not|don'?t|no|never|without|avoid|forget|cancel|send|pay|transfer|purchase|buy|passwords?|passcode|code|pin|otp|sign|secret|token|submit|confirm|delete|remove|trash|erase|post|share|click|type|enter|press|install|run|execute|copy|email|message|private|my|who|which|where|why|how|tell|show|write|explain|compare|summarize|best|read|choose|decide|should)\b").is_match(&check.replace("my files", "files")) {
         return None;
     }
     let action = match label {
@@ -65,17 +141,54 @@ pub fn bind(label: &str, confidence: f64, raw: &str, kind: &str, app: &str) -> O
             A::VolumeControl { action }
         }
         "display" => {
+            let text = pattern!(r" (?:a little|slightly|a bit|a notch)$").replace(text, "");
+            let text = text.as_ref();
             let action = match text {
-                "brighten this"
+                "turn up my display brightness"
+                | "turn up the display brightness"
+                | "bring the brightness up"
+                | "turn the brightness up"
+                | "raise the screen brightness"
+                | "turn the screen up"
+                | "brighten the display"
+                | "brighten the monitor"
+                | "brighten this display"
+                | "raise brightness"
+                | "raise the brightness"
+                | "increase brightness"
+                | "increase the brightness"
+                | "make the display brighter"
+                | "brighten my screen"
+                | "turn up the brightness"
+                | "make the screen brighter"
+                | "brightness up"
+                | "brighten this"
                 | "brighten the screen"
                 | "make it brighter"
                 | "a little brighter"
                 | "a bit brighter"
                 | "boost brightness" => D::IncreaseBrightness { by: 5 },
-                "dim this" | "dim it" | "dim the display" | "dim the screen" | "make it dimmer"
-                | "a bit dimmer" | "a little dimmer" | "darken the display" => {
-                    D::DecreaseBrightness { by: 5 }
-                }
+                "turn down my display brightness"
+                | "turn down the display brightness"
+                | "bring the brightness down"
+                | "turn the brightness down"
+                | "turn the screen down"
+                | "dim the monitor"
+                | "make the display dimmer"
+                | "make the screen dimmer"
+                | "lower the brightness"
+                | "turn down the brightness"
+                | "decrease brightness"
+                | "brightness down"
+                | "make the display darker"
+                | "dim this"
+                | "dim it"
+                | "dim the display"
+                | "dim the screen"
+                | "make it dimmer"
+                | "a bit dimmer"
+                | "a little dimmer"
+                | "darken the display" => D::DecreaseBrightness { by: 5 },
                 _ => return None,
             };
             A::DisplayControl { action }
@@ -151,7 +264,7 @@ pub fn bind(label: &str, confidence: f64, raw: &str, kind: &str, app: &str) -> O
                 desktop("scroll.bottom", 0)
             }
             _ => {
-                let g = pattern!(r"^(?:scroll|scroll it|stroll|scrawl|school|move the page|nudge the page|slide the page|roll|move|go)(?: a little)? (up|down)(?:wards)?( a little| a bit| slightly| a notch| the page| on this page)?$").captures(text)?;
+                let g = pattern!(r"^(?:scroll|scroll the page|scroll it|slow|skroll|stroll|scrawl|school|move the page|nudge the page|slide the page|roll|move|go)(?: a little)? (up|down)(?:wards)?( a little| a bit| slightly| a notch| the page| on this page)?$").captures(text)?;
                 desktop(
                     if &g[1] == "up" {
                         "scroll.up"
@@ -166,6 +279,16 @@ pub fn bind(label: &str, confidence: f64, raw: &str, kind: &str, app: &str) -> O
                 )
             }
         },
+        "search_files"
+            if pattern!(
+                r"^find my [a-z0-9]+(?: [a-z0-9]+){0,5} (?:pdf|file|document|spreadsheet)$"
+            )
+            .is_match(text) =>
+        {
+            A::SearchFiles {
+                request: crate::local_search::search(text)?,
+            }
+        }
         "search_web" | "search_files" | "search_here" => search(text, label, kind, app)?,
         _ => return None,
     };
@@ -186,6 +309,14 @@ fn desktop(op: &str, value: i32) -> A {
 // Only a literal query, never free typing. Require independent agreement on
 // destination. No generic address-bar fallback for a page or app search.
 fn search(text: &str, label: &str, kind: &str, app: &str) -> Option<A> {
+    if label == "search_web" && !pattern!(r"\b(?:account|bank|login|contacts?|address|history|payment|card|credentials?|private|email|chats?|notes?|password|secret|passphrase|phone|messages?|token|finder|spotlight|documents?|photos?|my|me on)\b").is_match(text) {
+        if let Some((engine, query)) = crate::speech_policy::web(text) {
+            if query.len() <= 120 && !query.contains(['/', '@', ':', '?', '='])
+                && !(engine == "Google" && text.starts_with("look up ") && !text.contains("reviews") && !text.ends_with("on google") && kind != "browser") {
+                return Some(A::SearchWeb {engine:engine.into(), query});
+            }
+        }
+    }
     let captures = pattern!(r"^(?:search (?:in )?(finder|my files|google|the web|the internet|here) for|do a search for|(?:look up|look for|find|search up|search|try searching|try to find|query|locate)(?: for)?|google) (.+?)(?: (?:in|on|using|via|with) (finder|my files|google|the web|the internet)| (online|here))?$").captures(text)?;
     if (captures.get(1).is_some() || text.starts_with("google "))
         && (captures.get(3).is_some() || captures.get(4).is_some())

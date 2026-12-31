@@ -318,21 +318,56 @@ struct ModelSelection {
     configured: PathBuf,
     library: PathBuf,
     configured_override: bool,
+    compact: bool,
     desired: Option<Receipt>,
 }
 
 impl ModelSelection {
     fn read(bundled: &Path, data: &Path, library: &Path) -> Self {
         let root = data.join("models/intent");
+        let compact = std::env::var("JARVIS_INTENT_MODEL").as_deref() == Ok("compact");
         let override_dir = std::env::var_os("JARVIS_INTENT_MODEL_DIR");
-        let desired = override_dir.is_none().then(|| intent_store::receipt(&root, "current.json")).flatten();
+        let desired = (!compact && override_dir.is_none()).then(|| intent_store::receipt(&root, "current.json")).flatten();
         let configured_override = override_dir.is_some();
         let configured = override_dir.map(PathBuf::from).unwrap_or_else(|| bundled.to_owned());
-        Self { root, configured, library: library.to_owned(), configured_override, desired }
+        Self { root, configured, library: library.to_owned(), configured_override, desired, compact }
     }
 }
 
-struct State<E = Engine> {
+enum Runtime {
+    T5(Box<Engine>),
+    Compact(crate::compact_intent::Model),
+}
+
+impl Runtime {
+    fn generate_cancellable(
+        &mut self,
+        text: &str,
+        deadline: Option<Instant>,
+        cancellation: Option<&crate::InferenceCancellation>,
+    ) -> Result<Generation> {
+        match self {
+            Self::T5(engine) => engine.generate_cancellable(text, deadline, cancellation),
+            Self::Compact(model) => {
+                let check = || {
+                    if cancellation.is_some_and(|c| c.is_cancelled()) {
+                        return Err("intent inference cancelled".to_owned());
+                    }
+                    if deadline.is_some_and(|t| Instant::now() >= t) {
+                        return Err("intent inference timed out".to_owned());
+                    }
+                    Ok(())
+                };
+                check()?;
+                let result = model.generate(text)?;
+                check()?;
+                Ok(result)
+            }
+        }
+    }
+}
+
+struct State<E = Runtime> {
     selection: Option<ModelSelection>,
     engine: Option<E>,
     active: Value,
@@ -400,6 +435,28 @@ fn cache_enabled() -> bool {
         .unwrap_or(true)
 }
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+
+impl State<Runtime> {
+    fn select(&mut self, selection: &ModelSelection) -> Result<()> {
+        if self.selection.as_ref().is_some_and(|old| old.compact != selection.compact) {
+            // Never retain a previous engine as a fallback across architectures.
+            *self = Self::default();
+        }
+        if selection.compact {
+            if self.engine.is_none() {
+                let engine = crate::compact_intent::Model::load()?;
+                self.engine = Some(Runtime::Compact(engine));
+                self.active = json!({"source":"compact","schema":5});
+                self.selection = Some(selection.clone());
+            }
+            return Ok(());
+        }
+        self.load(selection, |folder, library, downloaded| {
+            open_engine(folder, library, downloaded).map(|e| Runtime::T5(Box::new(e)))
+        })
+    }
+}
+
 impl<E> State<E> {
     fn load(&mut self, selection: &ModelSelection, open: impl Fn(&Path, &Path, bool) -> Result<E>) -> Result<()> {
         if self.selection.as_ref() == Some(selection) {
@@ -409,7 +466,7 @@ impl<E> State<E> {
         if let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() {
             *cache = IntentCache::default();
         }
-        let ModelSelection { root, configured, library, configured_override, desired } = selection;
+        let ModelSelection { root, configured, library, configured_override, desired, .. } = selection;
         self.update_error = None;
         let mut choices: Vec<(Option<Receipt>, &str)> = Vec::new();
         if let Some(r) = desired.clone() {
@@ -484,7 +541,7 @@ pub fn parse_cancellable(text: &str, bundled: &Path, data: &Path, library: &Path
     };
     let start = Instant::now();
     state.last_activity = Some(start);
-    state.load(&selection, open_engine)?;
+    state.select(&selection)?;
     // A concurrent inference may have filled the entry between the first
     // lookup and acquiring the engine.
     if use_cache {
@@ -575,7 +632,7 @@ mod tests {
     fn cache_is_bounded_and_deduplicates() {
         let model = ModelSelection {
             root: PathBuf::from("test"), configured: PathBuf::from("bundled"),
-            library: PathBuf::from("lib"), configured_override: false, desired: None,
+            library: PathBuf::from("lib"), configured_override: false, compact: false, desired: None,
         };
         let mut cache = IntentCache::default();
         for index in 0..100 {
@@ -602,7 +659,7 @@ mod tests {
         let bundled = dir.path().join("bundled");
         let select = || ModelSelection {
             root: root.clone(), configured: bundled.clone(), library: PathBuf::new(),
-            configured_override: false, desired: intent_store::receipt(&root, "current.json"),
+            configured_override: false, compact: false, desired: intent_store::receipt(&root, "current.json"),
         };
         let mut state = State::default();
         assert!(state.load(&select(), open).is_err());
@@ -636,6 +693,27 @@ mod tests {
         chosen.load(&ModelSelection { configured_override: true, desired: None, ..select() }, open).unwrap();
         assert_eq!(chosen.engine.as_ref(), Some(&bundled));
         assert_eq!(chosen.active["source"], "configured");
+    }
+
+    #[test]
+    fn compact_selection_uses_no_t5_files_and_respects_cancellation() {
+        let compact = ModelSelection {
+            root: PathBuf::new(), configured: PathBuf::new(), library: PathBuf::new(),
+            configured_override: true, desired: None, compact: true,
+        };
+        let mut state: State<Runtime> = State::default();
+        state.select(&compact).unwrap();
+        assert_eq!(state.active["source"], "compact");
+        let engine = state.engine.as_mut().unwrap();
+        let g = engine.generate_cancellable("open Safari", None, None).unwrap();
+        assert!(crate::intent_mapper::map_intents_json(&g.raw).is_some());
+        let cancel = crate::InferenceCancellation::new();
+        cancel.cancel();
+        assert!(engine.generate_cancellable("pause", None, Some(&cancel)).is_err());
+        assert!(engine.generate_cancellable("pause", Some(Instant::now()), None).is_err());
+        // A failed switch cannot keep the other engine running.
+        assert!(state.select(&ModelSelection { compact: false, ..compact }).is_err());
+        assert!(state.engine.is_none());
     }
 
     #[test]

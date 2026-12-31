@@ -316,7 +316,11 @@ pub fn map_intents_with_source(json: String, source: Option<String>) -> Option<V
     let value: Value = serde_json::from_str(&json).ok()?;
     let intents = value.as_array()?;
     if intents.is_empty() { return None; }
-    if intents.iter().any(|i| ["app.new_window","app.new_tab","project.open"].contains(&i["name"].as_str().unwrap_or(""))) {
+    use crate::compact_intent::policy;
+    let compact = policy::enabled();
+    if source.as_deref().is_some_and(|s| crate::speech_policy::guard(s).is_some())
+        && !intents.iter().all(|i| i["name"] == "ai.query") { return None; }
+    if !compact && intents.iter().any(|i| ["app.new_window","app.new_tab","project.open"].contains(&i["name"].as_str().unwrap_or(""))) {
         let native = crate::command_policy::native_command(source.clone()?)?;
         if native.len() != intents.len() { return None; }
         for (i,a) in intents.iter().zip(&native) {
@@ -326,7 +330,10 @@ pub fn map_intents_with_source(json: String, source: Option<String>) -> Option<V
         }
         return Some(native);
     }
-    let clauses = source.as_deref().map(crate::planner::split_by_conjunction).unwrap_or_default();
+    let clauses = source.as_deref().map(|s| if compact {
+        crate::compact_intent::features::split(s).into_iter().map(str::to_owned).collect()
+    } else {crate::planner::split_by_conjunction(s)}).unwrap_or_default();
+    if compact && source.is_some() && clauses.len()!=intents.len() && !intents.iter().all(|i| i["name"]=="ai.query") {return None;}
     let aligned = intents.len() > 1 && clauses.len() == intents.len();
     let mut mapped = Vec::new();
     for (index, intent) in intents.iter().enumerate() {
@@ -336,9 +343,23 @@ pub fn map_intents_with_source(json: String, source: Option<String>) -> Option<V
         if !args.is_object() { return None; }
         if let Some(source_raw) = source.as_deref() {
             let raw = if aligned { clauses[index].as_str() } else { source_raw };
-            if crate::command_policy::negated_action(raw) && name != "ai.query" { return None; }
+            if crate::command_policy::negated_action(raw) && name != "ai.query" && !(name=="media.shuffle" && !crate::speech_policy::negated(raw)) { return None; }
+            if compact && name == "web.search" {
+                if crate::speech_policy::local_or_sensitive(raw) { return None; }
+                if let Some((engine,query))=crate::speech_policy::web(crate::compact_intent::fields::clean(raw)) {
+                    mapped.push(PlannedAction::SearchWeb{engine:engine.into(),query});
+                    continue;
+                }
+            }
+            if compact && matches!(name, "settings.open"|"media.shuffle"|"files.result"|"files.search"|"app.new_window"|"app.new_tab"|"project.open") {
+                if !args.as_object()?.is_empty(){return None}
+                let native=policy::native_slot(raw,name)?;
+                if crate::command_policy::intent_name(&native)!=name {return None}
+                mapped.push(native);
+                continue;
+            }
             if (intents.len() == 1 || aligned) && ["volume.set","volume.up","volume.down","volume.mute","volume.unmute"].contains(&name) {
-                mapped.push(crate::system_volume::parse(raw)?); continue;
+                mapped.push(if compact {policy::volume(raw,name)?} else {crate::system_volume::parse(raw)?}); continue;
             }
             if ["files.search","files.result","settings.open","media.shuffle"].contains(&name) {
                 if (intents.len() != 1 && !aligned) || !args.as_object()?.is_empty() { return None; }
@@ -346,7 +367,7 @@ pub fn map_intents_with_source(json: String, source: Option<String>) -> Option<V
                 if crate::command_policy::intent_name(&native) != name { return None; }
                 mapped.push(native); continue;
             }
-            if intents.len() == 1 || aligned {
+            if !compact && (intents.len() == 1 || aligned) {
                 let native = crate::command_policy::native_single(raw).or_else(|| {
                     let mut actions = crate::planner::fast_path_route(raw)?;
                     (actions.len() == 1).then(|| actions.remove(0))

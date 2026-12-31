@@ -1,6 +1,13 @@
 """Token and phrase groups shared with the Rust tokenizer via the exported file."""
 
 CUES = {
+    "prompt": "prompt|prompts|dictation|dictate",
+    "ask": "how to|how can i|how do i|why|should i|tell me how|teach|show me how|help me decide|what if|explain|can i afford|help me choose|is it safe|could i ever|show me why|what happens",
+    "capture": "prompt mode|new prompt|a prompt|prompt for|take this prompt|record my prompt|my prompt is|my prompt read|dictate|prompt saying|prompt to|following prompt|this prompt down",
+    "exception": "command prompt|password prompt|system prompt|prompt engineering|login prompt|prompt injection|clear the prompt|reset this prompt|dismiss the prompt",
+    "mine": "find my|locate my|look for my|my files|my downloads|my documents|my pdf|this mac",
+    "analysis": "compare|comparison|across|recommend|choose|cheaper|cheapest|shortlist|rank|weigh|versus|vs|which|pick|between|summarize|summarise|explain",
+    "commercial": "find me|under|below|reviews of|reviews for|near me|prices|deals|tickets|flight|train to",
     "negative": "never|dont|do not|shouldnt|should not|must not|mustnt|not to|avoid|no need|not asking|wasnt asking|didnt ask|did not ask|dont want|refrain from|could you not|can you not|no thanks|forget it|never mind|nevermind|forget that|cancel that|disregard|leave it|not you|ignore that",
     "reported": "he|she|they|we usually|i usually|i already|myself|i might|i just|i was|ill|i will|i said|i told|i saw|i know|instructions say|last night|yesterday|i opened|i closed|we were|i heard|you said",
     "direction": "up|down|upwards|downwards|further|back to top|to the bottom",
@@ -10,14 +17,14 @@ CUES = {
     "vague": "it|somewhere|something|that|this|whatever|anything|someplace|somewhere else",
     "spotlight": "spotlight|spot light",
     "files": "finder|files|file|folder|folders|pdf|downloads|documents|desktop|this mac|my mac|computer|local|drive|disk|spreadsheet|saved|hard disk",
-    "web": "web|internet|online|google|goggle|youtube|you tube|browser|bing|duckduckgo|on safari|in safari|on chrome|in chrome|on brave|in brave",
+    "web": "web|internet|github|git hub|amazon|wikipedia|reddit|duck duck go|online|google|goggle|youtube|you tube|browser|bing|duckduckgo|on safari|in safari|on chrome|in chrome|on brave|in brave",
     "here": "in this|on this|current page|current tab|this page|this tab|the page|inside|within|here|the word|this app|search bar|on spotify|in spotify|in mail|in messages|in slack|my chats|the app|this window|this document|this site|find text",
     "app": "safari|chrome|brave|mail|messages|music|terminal|spotify|finder|maps|app|notes|calendar|calculator|photos|preview|facetime|firefox|podcasts|slack|discord|zoom|settings|whatsapp|reminders|textedit|clock|contacts|xcode|telegram|excel|word|pages|numbers|obsidian|notion|vscode|code|arc|books|app store|activity monitor|keynote|camera|weather|teams",
     "window": "window|windows|fullscreen|full screen|half|tile|minimize|maximize|snap|monitor|display|split screen",
     "media": "playing|playback|song|track|shuffle|pause|resume|playlist|music|video|album|player|unpause|play|skip|paws",
     "audio": "loud|louder|volume|sound|audio|speakers|mute|unmute|quieter|quiet|silence",
-    "screen": "brightness|dimmer|bright|dim|brighten|brighter|darker|contrast|resolution|darken",
+    "screen": "brightness|bright ness|backlight|illumination|dimmer|bright|dim|brighten|brighter|darker|contrast|resolution|darken",
     "tabs": "tab|tabs|new tap|close the tap",
-    "scroll": "scroll|scrolling|scrawl|school|stroll|page up|page down|the top|the bottom|the page",
+    "scroll": "scroll|slow a|skroll|scrolling|scrawl|school|stroll|page up|page down|the top|the bottom|the page",
 }
 CUES = {name: terms.split("|") for name, terms in CUES.items()}

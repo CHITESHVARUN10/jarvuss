@@ -380,8 +380,15 @@ enum T3Code {
         if command.target.isEmpty, command.value == 0, let list { return await press(list, app, activity) ?? done("Here are the sub-agents.") }
         let agents = await agents(app)
         let found = coreMatchThreads(spoken: command.target, project: "", position: Int32(command.value), threads: agents.map(\.core))
-        guard let index = found.first else { return failed("I can’t find that sub-agent in this thread.") }
-        return await press(agents[Int(index)].element, app, activity) ?? done("Opened ‘\(agents[Int(index)].title.prefix(60))’.")
+        guard let first = found.first.map({ agents[Int($0)] }) else { return failed("I can’t find that sub-agent in this thread.") }
+        // One that was sent a second task is listed again. The one at work is meant.
+        let agent = found.map { agents[Int($0)] }.first { $0.title == first.title && $0.isWorking } ?? first
+        if let problem = await press(agent.element, app, activity) { return problem }
+        for _ in 0..<15 {
+            if await element(in: window, where: { $0.name == "Message \(agent.title)" || $0.name == "Back to subagents" }) != nil { return done("Opened ‘\(agent.title.prefix(60))’.", verified: true) }
+            try? await Task.sleep(for: .milliseconds(80))
+        }
+        return done("Opened ‘\(agent.title.prefix(60))’.")
     }
 
     /// Only answers can be forked, so the copy button beside the last "Fork" belongs to the last answer.
@@ -413,7 +420,16 @@ enum T3Code {
         return await element(in: window, where: { $0.role == "AXTextArea" && $0.name.hasPrefix("Message") })
     }
 
-    private static func write(_ text: String, sends: Bool, _ app: NSRunningApplication, _ first: UserActivity) async -> ControllerResult {
+    /// A dictated prompt goes into the message box and is not sent.
+    static func put(_ text: String, in app: NSRunningApplication) async -> ControllerResult { await write(text, sends: false, app, UserActivity(), isDictated: true) }
+
+    /// T3 Code when it was named, however the name was heard.
+    static func running(_ spoken: String) -> NSRunningApplication? {
+        guard spoken.range(of: #"(?i)^(?:t|d|tea) ?(?:3|three)(?: ?code)?$"#, options: .regularExpression) != nil else { return nil }
+        return isT3(FrontApp.shared.target) ? FrontApp.shared.target : NSWorkspace.shared.runningApplications.first { isT3($0) }
+    }
+
+    private static func write(_ text: String, sends: Bool, _ app: NSRunningApplication, _ first: UserActivity, isDictated: Bool = false) async -> ControllerResult {
         var activity = first, box: AXUIElement?
         for _ in 0..<12 where box == nil {
             box = await messageBox(app)
@@ -423,7 +439,7 @@ enum T3Code {
         guard await focus(box, app, activity) else { return failed("I couldn’t reach the message box.") }
         func message() -> String? { AX.string(box, kAXValueAttribute)?.trimmingCharacters(in: .whitespacesAndNewlines) }
         if !text.isEmpty {
-            let typed = await DesktopController.shared.insert(text, in: app)
+            let typed = await DesktopController.shared.insert(text, in: app, isDictated: isDictated)
             guard typed.success, sends else { return typed }
             activity = UserActivity()
         }

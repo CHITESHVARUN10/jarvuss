@@ -69,7 +69,7 @@ final class AgentBadge {
         let agent = LiveAgent.shared
         Publishers.Merge5(agent.$activity.map { _ in () }, agent.$isEnabled.map { _ in () }, agent.$trail.map { _ in () },
                           app.$livePartial.map { _ in () }, app.$micActive.map { _ in () })
-            .merge(with: AutoScroller.shared.$state.map { _ in () }, LiveTyping.shared.$mode.map { _ in () }, PromptRecorder.shared.$parts.map { _ in () }, app.$assistantPaused.map { _ in () })
+            .merge(with: AutoScroller.shared.$state.map { _ in () }, LiveTyping.shared.$mode.map { _ in () }, PromptRecorder.shared.$parts.map { _ in () }, PromptRecorder.shared.$isWriting.map { _ in () }, app.$assistantPaused.map { _ in () })
             .merge(with: NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).map { _ in () })
             // Published values change after they are announced.
             .receive(on: DispatchQueue.main)
@@ -95,6 +95,7 @@ final class AgentBadge {
         case .idle where app?.assistantPaused == true: phase = reply ?? .paused
         case .idle where LiveTyping.shared.mode != nil: phase = .typing
         case .idle where PromptRecorder.shared.isOn: phase = .recording(PromptRecorder.shared.words)
+        case .idle where PromptRecorder.shared.isWriting: phase = .working(request: "Your prompt", step: "Tidying your prompt", done: 0)
         case .idle: phase = reply ?? AutoScroller.shared.state.map { .scrolling($0) } ?? (app?.micActive == true ? .listening : .muted)
         case .thinking: (phase, reply) = (.working(request: agent.asking, step: Self.also("Thinking"), done: agent.trail.count), nil)
         case .acting(let step): (phase, reply) = (.working(request: agent.asking, step: Self.also(step), done: agent.trail.count), nil)

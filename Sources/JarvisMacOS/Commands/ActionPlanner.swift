@@ -72,7 +72,7 @@ final class ActionPlanner {
         }
         let native = preparation.actions.map(RustPipeline.map)
         // "In Finder" and "on Google" say where to search, and are not what to search for.
-        let maySearch = !["blocked", "install"].contains(preparation.branch), front = await MainActor.run { FrontApp.shared.target?.bundleIdentifier }
+        let maySearch = !["blocked", "install", "negated", "deferred"].contains(preparation.branch), front = await MainActor.run { FrontApp.shared.target?.bundleIdentifier }
         if maySearch, let search = SearchPlace.plan(cleaned, front: front, isNamed: true) {
             logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: search)
             return search
@@ -86,6 +86,13 @@ final class ActionPlanner {
             return inFront
         }
         let assisted = await assistantReady()
+        // Prose and prompts are no short commands. Forms and named buttons had their turn.
+        if ["negated", "deferred"].contains(preparation.branch) {
+            // "Don't use red, make it blue" still asks for something, which only the assistant can tell.
+            if live, !assisted, preparation.branch == "negated" { return nil }
+            logPlanEvent(branch: "assistant", text: cleaned, requestID: requestID, actions: native ?? [])
+            return native ?? []
+        }
         // "The third one" after the assistant asked "which account?" is the answer to that.
         if assisted, Self.isChoice(cleaned), await LiveAgent.shared.asksBack, await ScreenMarks.shared.numbers.isEmpty {
             logPlanEvent(branch: "assistant", text: cleaned, requestID: requestID, actions: [.aiQuery(cleaned)])

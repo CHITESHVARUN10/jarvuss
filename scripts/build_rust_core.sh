@@ -176,6 +176,7 @@ FUNCS = {"commandParts": "coreCommandParts", "commandVerbCount": "coreCommandVer
          "extractWakeCommand": "coreExtractWakeCommand",
          "routeIntent": "coreRouteIntent",
          "routeFallback": "coreRouteFallback",
+         "routePromptMode": "coreRoutePromptMode",
          "cursorHint": "coreCursorHint",
          "searchPlace": "coreSearchPlace",
          "mapIntentsJson": "coreMapIntentsJson",

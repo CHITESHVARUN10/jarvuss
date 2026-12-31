@@ -13,6 +13,9 @@ use std::sync::OnceLock;
 
 /// Plan a raw (possibly wake-word-prefixed) command string.
 pub fn plan(raw: &str) -> Vec<PlannedAction> {
+    if crate::speech_policy::guard(raw).is_some() {
+        return vec![PlannedAction::AiQuery { query: raw.into() }];
+    }
     let cleaned = strip_wake_word(&strip_trailing_noise(raw));
     let lower = cleaned.to_lowercase();
 
@@ -65,29 +68,25 @@ pub fn plan_after_safety(cleaned: &str, lower: &str) -> (&'static str, Vec<Plann
 /// "what is the current brightness/contrast level" — answered from hardware,
 /// never sent to AI (port of Swift `answerLocalStateQuery`).
 pub fn answer_local_state_query(_cleaned: &str, lower: &str) -> Option<Vec<PlannedAction>> {
-    let any = |terms: &[&str]| terms.iter().any(|t| lower.contains(t));
-    let is_question = any(&["what", "current", "show", "tell"]);
-
-    if is_question
-        && any(&["brightness level", "brightness", "screen brightness"])
-        && !any(&["set", "increase", "decrease", "dimmer", "brighter"])
-    {
-        return Some(vec![PlannedAction::SystemInfo {
-            info: SystemInfoAction::DisplayBrightness,
-        }]);
+    // The whole sentence has to ask. A dictated text that mentions brightness does not.
+    let lower = lower.trim();
+    let ask = r"(?:(?:please |can you |could you )*(?:what(?:'s|’s|s| is| are)|tell me|show me|show|check|give me|get|read)(?: what(?:'s|’s| is))? )?(?:the |my )?(?:current |present )?";
+    let end = r"(?: (?:right )?now| currently| at| set to| set at| on| is| please)*[?.!]?$";
+    let screen = r"(?:the |my |this )?(?:screen|display|monitor)(?:'s|’s)?";
+    let shows = |pattern: &str| crate::text_policy::rx(pattern).captures(lower).ok().flatten().and_then(|g| g.get(1).map(|m| m.as_str().to_owned()));
+    let level = shows(&format!(r"^{ask}(?:{screen} )?(brightness|contrast)(?: level| value| percentage| setting)?(?: (?:of|on|for) {screen})?{end}"))
+        .or_else(|| shows(&format!(r"^(?:at )?(?:what|which) (?:level|percentage|percent) (?:is|of) (?:the |my )?(?:{screen} )?(brightness|contrast)(?: (?:is )?(?:it|this|set))?{end}")))
+        .or_else(|| shows(&format!(r"^how (?:much|high|low) is (?:the |my )?(?:{screen} )?(brightness|contrast){end}")))
+        .or_else(|| shows(&format!(r"^how (bright) is {screen}{end}")));
+    // The bare word asks nothing.
+    if let Some(level) = level.filter(|_| lower.contains(' ')) {
+        let info = if level == "contrast" { SystemInfoAction::DisplayContrast } else { SystemInfoAction::DisplayBrightness };
+        return Some(vec![PlannedAction::SystemInfo { info }]);
     }
     if crate::text_policy::rx(r"^(?:what(?:'s|’s| is)|tell me|show me|check) (?:the |my )?(?:current )?(?:system )?volume(?: level)?(?: (?:right )?now| set to| at)?[?.]?$")
-        .is_match(lower.trim()).unwrap_or(false)
+        .is_match(lower).unwrap_or(false)
     {
         return Some(vec![PlannedAction::SystemInfo { info: SystemInfoAction::SystemVolume }]);
-    }
-    if is_question
-        && any(&["contrast level", "contrast"])
-        && !any(&["set", "increase", "decrease"])
-    {
-        return Some(vec![PlannedAction::SystemInfo {
-            info: SystemInfoAction::DisplayContrast,
-        }]);
     }
     None
 }
@@ -298,6 +297,7 @@ fn fast_single_media(lower: &str) -> Option<PlannedAction> {
 }
 
 fn fast_single_display(lower: &str) -> Option<PlannedAction> {
+    if crate::text_policy::is_long(lower) { return None; }
     if lower.contains("brighter") || lower.contains("brightness up") {
         return Some(PlannedAction::DisplayControl {
             action: target_level(lower).map(|percent| DisplayAction::SetBrightness { percent })

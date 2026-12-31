@@ -6,9 +6,13 @@ The feature is off by default. Set `JARVIS_ROUTE_MODEL=1` at launch to try it wi
 
 The existing accessibility read starts on partial speech. The session and screenshot facility warm separately. A final request starts one background prediction alongside the existing planner. The planner checks native and screen rules first. Only a miss can consume a ready prediction. A lock miss, cancellation, changed front process, pending clarification, late worker or failed binding leaves the assistant path alone. A selected shortcut drops the prepared screen list. The first cold prediction can miss the deadline.
 
-The classifier produces a distribution over 14 labels. The front kind interacts with bare search verbs. Explicit search destinations disable that interaction. The policy requires 0.90 confidence plus an independently bound, complete request. Ambiguous or conflicting searches defer. The classifier distinguishes Spotlight and in-page searches, but the fallback skips them when there is no trusted single action for the exact query. Chat search uses only the existing supported WhatsApp route. No speculative typing, app closing, submission, credential handling or destructive operations. The model cannot override an existing rule, including a mistaken one. Existing safety checks still run.
+The classifier produces a distribution over 15 labels. The front kind interacts with bare search verbs. Explicit search destinations disable that interaction. The policy requires 0.90 confidence plus an independently bound, complete request. Ambiguous or conflicting searches defer. The classifier distinguishes Spotlight and in-page searches, but the fallback skips them when there is no trusted single action for the exact query. Chat search uses only the existing supported WhatsApp route. No speculative typing, app closing, submission, credential handling or destructive operations. The Rust planner checks negation, prose and prompt boundaries before short rules. With routing enabled, explicit public search destinations take priority over loose file matches. The forecast only supplies a bound shortcut if exact planning missed. Existing safety checks still run.
 
-The output of `route-probe` distinguishes raw classification (`label`, `confidence`, `probs`) from fallback behavior (`route`, `decision`, `actions`). A null action list delegates, an empty list ignores speech and a singleton is a proposed shortcut. The probe skips the exact planner. Combine the decision with the planner only on rule misses. This estimates an upper bound on fallback coverage because the live planner never waits.
+The `route-probe` JSON output includes the raw model decision (`model_label`, `probs`), policy label (`label`) and its probability (`confidence`). A deterministic override does not inflate confidence. Conservative binding reports `route`, `decision` and `actions`. A null action list grants no direct command, an empty list ignores speech and a singleton proposes one validated shortcut. Classifier accuracy does not measure actual shortcut coverage.
+
+A prompt request adds `prompt_mode` set to `record` or `inline`. It never authorizes a direct operation. The Rust export `route_prompt_mode` is available as `coreRoutePromptMode(raw:)` after rebuilding the Swift bridge. The caller owns the recording workflow. This classifier does not start a microphone or send a prompt.
+
+The probe skips exact planning. Apply proposed actions only to native misses. A prediction that arrives late is never awaited. Real-world coverage can be lower than offline coverage.
 
 ## Reproduction
 
@@ -26,7 +30,12 @@ echo '{"text":"search for invoices","front_kind":"finder","front_app":"Finder"}'
 
 Numerical library or platform changes may alter the last digits of the quantized coefficients. The comparison script checks all class probabilities for the reference produced by the corresponding export.
 
-The training split contains 23,556 synthetic utterance/context pairs. The 1,189 development pairs use separate patterns and slots, and were used for feature selection, comparison and temperature fitting. Multinomial naive Bayes achieved 89.07% development accuracy and 0.3833 calibrated log loss. Multinomial logistic regression achieved 94.53% and 0.1393. The latter won by log loss. Per-class weights are centered and divided by the fitted temperature before fixed-point quantization. Development results do not estimate performance on real speech.
+The training split contains 29,983 synthetic utterance/context pairs. The 1,718 development pairs use separate wording and are used for feature selection, comparison and temperature fitting. Class weights are centered and divided by the fitted temperature before fixed-point quantization. Development results reflect model selection.
+
+| Model | Development accuracy | Calibrated log loss |
+|---|---:|---:|
+| naive-bayes | 94.70% | 0.17428 |
+| logistic | 96.80% | 0.09328 |
 
 To measure the nonblocking deadline off-screen, build the release Rust bridge and pass only a synthetic JSONL fixture to the Swift test. The test alternates exact planning alone and alongside the production prediction worker. It measures the deadline at the end of Rust rule preparation. It does not capture screenshots, execute commands or call an assistant.
 

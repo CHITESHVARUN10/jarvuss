@@ -26,6 +26,7 @@ pub fn parse_settings(raw: String) -> Option<String> { settings(&raw) }
 pub fn parse_file_query(raw: String) -> Option<A> { file_query(&raw) }
 
 pub fn file_query(raw: &str) -> Option<A> {
+    if crate::text_policy::is_long(raw) { return None; }
     let text = raw.trim().to_lowercase();
     let folders = ["downloads","download","documents","docs","desktop","pictures","photos","images","movies","videos","music"];
     let has_folder = folders.iter().any(|f| text.contains(f)) || text.contains("home folder") || text.contains("home directory");
@@ -94,11 +95,6 @@ pub fn native_single(raw: &str) -> Option<A> {
     // Transport directions ("play the next song") must precede the generic
     // play-title rule, which would otherwise treat "next song" as a song name.
     if let Some(transport) = crate::planner::transport_action(raw) { return Some(transport); }
-    if has(r"(?i)^(?:(?:could|can|would) you |please )?dim (?:my |the )?(?:screen|display)(?: a bit| a little)?[.!?]*$", raw.trim()) {
-        return Some(A::DisplayControl {
-            action: crate::DisplayAction::DecreaseBrightness { by: 10 },
-        });
-    }
     if let Some(liked) = crate::planner::liked_songs_action(raw) { return Some(liked); }
     for (pattern, engine) in [
         (r"(?i)^search (?:on )?youtube for (.+)$", "YouTube"), (r"(?i)^youtube search for (.+)$", "YouTube"),
@@ -189,7 +185,7 @@ mod tests {
     #[test]
     fn bounded_brightness_paraphrase_keeps_compound_requests_for_the_planner() {
         assert!(matches!(native_command("Could you dim my screen a bit?".into()).as_deref(),
-            Some([A::DisplayControl { action: crate::DisplayAction::DecreaseBrightness { by: 10 } }])));
+            Some([A::DisplayControl { action: crate::DisplayAction::DecreaseBrightness { by: 5 } }])));
         assert!(native_command("Could you dim my screen a bit and open Notes".into()).is_none());
         assert!(native_command("Do not dim my screen".into()).is_none());
         for text in ["I do not want you to turn down the brightness", "no need to open Google Chrome", "don't install anything with homebrew today", "please avoid raising the volume right now", "you don't have to close Safari", "I don't want to search YouTube right now"] { assert!(negated_action(text), "{text}"); }
@@ -310,8 +306,32 @@ pub fn prepare_command_plan(raw: String) -> PlanPreparation {
         PlanPreparation { text, branch: branch.into(), actions: Some(actions), verb_count: 0 }
     }
 
+    // Boundary decisions run before any loose native or fallback matcher.
+    if let Some(branch) = crate::speech_policy::guard(&raw) {
+        let query = match crate::safety::request_safety(raw.clone()) {
+            SafetyVerdict::Blocked { reason } => format!("blocked: {reason}"),
+            _ => raw.clone(),
+        };
+        return ready(raw, branch, vec![A::AiQuery { query }]);
+    }
     let raw = crate::desktop::wish(&raw);
     let raw_verdict = command_safety(raw.clone());
+    // With route forecasting enabled an explicit public lookup must not be
+    // claimed by a generic "find" file rule while the worker is in flight.
+    if std::env::var("JARVIS_ROUTE_MODEL").as_deref() == Ok("1")
+        && matches!(&raw_verdict, SafetyVerdict::Allowed)
+        && crate::compact_intent::features::split(&raw).len() == 1
+    {
+        let text = crate::compact_intent::fields::clean(&raw);
+        if let Some((engine, query)) = crate::speech_policy::web(text) {
+            if engine != "Google" || has(r"(?i)^(?:find me |look up reviews |google |search google )", text) {
+                return ready(raw, "native", vec![A::SearchWeb { engine: engine.into(), query }]);
+            }
+        }
+    }
+    if crate::compact_intent::policy::enabled() && matches!(&raw_verdict, SafetyVerdict::Allowed) {
+        return crate::compact_intent::policy::prepare(&raw);
+    }
     if matches!(&raw_verdict, SafetyVerdict::Allowed) {
         if let Some(actions) = native_command(raw.clone()).filter(|actions| !actions.is_empty()) {
             return ready(raw, "native", actions);
@@ -348,6 +368,8 @@ pub fn prepare_command_plan(raw: String) -> PlanPreparation {
         SafetyVerdict::InstallPreview { .. } => return ready(text.clone(), "ai", vec![A::AiQuery { query: text }]),
         SafetyVerdict::Allowed => {}
     }
+    // The rules below look for words anywhere, which a dictated text always contains.
+    if crate::text_policy::is_long(&text) { return PlanPreparation { verb_count: planner::action_verb_count(&text), text, actions: None, branch: "learned".into() }; }
     let explicit = crate::system_volume::parse(&text)
         .or_else(|| shuffle_action(&text))
         .or_else(|| shuffle::spotify_playlist_name(text.clone())

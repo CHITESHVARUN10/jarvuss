@@ -62,8 +62,10 @@ final class JustOpened {
 
     /// The user wants to get somewhere, not only a menu or picture clicked.
     nonisolated static func leadsOn(_ request: String) -> Bool {
-        request.range(of: #"(?i)^\W*(?:(?:please|now|then|and|ok|okay|can you|could you|i want(?: you)? to|jarvis)\W+)*(?:open|go(?: back)? to|take me to|bring me to|show(?: me)?|view|switch to|get to)\b"#, options: .regularExpression) != nil
-            && request.range(of: #"(?i)\b(?:menu|picture|photo|icon|avatar|logo|image|drop ?down|panel|button|list)\b"#, options: .regularExpression) == nil
+        // "The songs behind my picture" are wanted, and the picture is only the way there.
+        let wanted = request.replacingOccurrences(of: #"(?i)\b(?:behind|under|inside|through|via) (?:(?:the|my|that|this) )?(?:\w+ )?(?:menu|picture|photo|icon|avatar|logo|image|drop ?down|panel|button|list)\b"#, with: "", options: .regularExpression)
+        return wanted.range(of: #"(?i)^\W*(?:(?:please|now|then|and|ok|okay|can you|could you|i want(?: you)? to|i(?: would|['’]d) like(?: you)? to|jarvis)\W+)*(?:open|go(?: back)? to|take me to|bring me to|show(?: me)?|see|view|switch to|get to)\b"#, options: .regularExpression) != nil
+            && wanted.range(of: #"(?i)\b(?:menu|picture|photo|icon|avatar|logo|image|drop ?down|panel|button|list)\b"#, options: .regularExpression) == nil
     }
 
     /// "Open my account in the panel" is about "account".

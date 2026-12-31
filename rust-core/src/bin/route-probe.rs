@@ -28,6 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let actions = result.actions(&row.text, &row.front_kind, &row.front_app);
         let latency_ms = start.elapsed().as_secs_f64() * 1e3;
         let (route, decision) = match actions.as_deref() {
+            None if result.prompt_mode.is_some() => ("prompt", "prompt"),
             None => ("assistant", "assistant"),
             Some([]) => ("ignore", "ignore"),
             Some(_) => ("own", result.label),
@@ -37,6 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "{}",
             json!({
                 "route":route, "decision":decision, "actions":actions, "label":result.label,
+                "model_label":result.model_label, "prompt_mode":result.prompt_mode,
                 "confidence":result.confidence, "probs":probs, "latency_ms":latency_ms,
                 "classifier_ms":classifier_ms, "load_ms":load_ms
             })

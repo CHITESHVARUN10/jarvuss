@@ -32,10 +32,10 @@ def features(row):
     for key in cues:
         out["cue:" + key] = 4
     if "search" in cues:
-        destinations = cues.intersection(("web", "here", "files", "spotlight"))
+        destinations = cues.intersection(("web", "here", "files", "spotlight", "commercial", "mine"))
         for key in destinations:
             out["place:" + key] = 5
-        if not destinations and not cues.intersection(("compound", "negative", "reported", "vague")):
+        if not destinations and not cues.intersection(("compound", "negative", "reported", "vague", "ask", "analysis", "prompt")):
             out["front:" + row["front_kind"]] = 10
     if "compound" in cues and "negative" not in cues:
         out["sequence"] = 6

@@ -263,9 +263,14 @@ before sharing. Stopping/cancelling cannot undo completed actions.
   - Speak while it works: “no, make it red” or “also add a tree” changes the running
     task, volume, music and brightness work beside it, and “stop and open YouTube”
     stops it first.
-  - “Record a prompt” keeps what you say, also while the assistant works, and
-    transcribes it on this Mac. “Done” copies it, “discard it” drops it, “scratch that”
-    removes the last part. Start with “Jarvis” to give a command in between.
+  - **Prompt mode**: “prompt mode”, “write a prompt in T3 Code telling …” or “record a
+    prompt”. From then on your words are the prompt and never commands. They are
+    transcribed on this Mac; when you say “done” or stop talking, the assistant you chose
+    fixes grammar and order without changing the meaning, and Jarvis writes the
+    result into the text box. It is never sent for you. While the assistant works, or without a text box,
+    the prompt is copied instead. “Discard it” drops it, “scratch that” removes the last
+    part, and “Jarvis, …” gives a command in between. ⌘⇧D dictation is separate.
+  - Web requests open in your default browser, unless you name another or one is in front.
   - It writes documents with real headings, lists, tables and charts in Google Docs,
     Word, Pages and Notes: “create a sales report template with tables and graphs”.
     Charts arrive as pictures.

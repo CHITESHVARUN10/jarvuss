@@ -41,6 +41,13 @@ enum CursorMotion {
         return base
     }
 
+    /// Smooth, brisk drag/window-move duration (replaces the old 350-1100 ms ease).
+    static func dragDuration(distance: CGFloat, brisk: Bool) -> Double {
+        guard distance > 2 else { return 0 }
+        let d = Double(distance)
+        return brisk ? min(0.22, 0.06 + d / 6000.0) : min(0.42, 0.14 + d / 3600.0)
+    }
+
     /// One continuous cursor flight in screen-local or Accessibility coordinates.
     struct Flight: Equatable {
         let start: CGPoint

@@ -193,6 +193,7 @@ final class LiveAgent: ObservableObject {
         turn.extend()
         tools.wanted.formUnion(ControlTools.wanted(words))
         tools.asksToPaste = tools.asksToPaste || ControlTools.asksToPaste(words)
+        if ControlTools.asksToSend(words) { tools.onlyWrites = false }
         tools.drawsInApp = tools.drawsInApp || ControlTools.drawsInApp(words, before: tools.drawsInApp)
         request = String((request + ". Then: " + words).suffix(300))
         asking = words
@@ -355,6 +356,7 @@ final class LiveAgent: ObservableObject {
         tools.bind(turn)
         tools.asksForScreenshot = request.range(of: #"(?i)\bscreen ?shot\b"#, options: .regularExpression) != nil
         tools.asksToPaste = ControlTools.asksToPaste(request)
+        tools.onlyWrites = ControlTools.onlyWrites(request)
         tools.wanted = ControlTools.wanted(request)
         tools.drawsInApp = ControlTools.drawsInApp(request, before: tools.drawsInApp)
         (said, isBlind, checks, wantsPart, wasPushed, wentOn) = ([], false, 0, nil, false, false)
@@ -551,6 +553,12 @@ final class LiveAgent: ObservableObject {
         guard self.turn === turn, !Task.isCancelled else { return nil }
         if let next { return (results + [next]).joined(separator: "\n") }
         if !said.isEmpty { return (results + ["Your steps ran."]).joined(separator: "\n") }
+        // Some models now and then try a tool of their own instead of a step.
+        if !wasPushed, results.isEmpty, offered.isEmpty, summary == nil, reader.prose.contains("<invoke") {
+            wasPushed = true
+            log("\(kind.name) tried a tool it does not have, so it is asked for steps.")
+            return "You have no tools here, so nothing happened. Write the steps as lines that begin with @."
+        }
         // "I'll write it next" is no result: after the answer nothing runs any more.
         if !isPolishing, !wasPushed, offered.isEmpty, let summary, Self.onlyAnnounces(summary) {
             wasPushed = true
@@ -599,6 +607,13 @@ final class LiveAgent: ObservableObject {
         finish(answer.isEmpty ? ControllerResult(message: "\(kind.name) stopped without an answer.", success: false)
                               : ControllerResult(message: String(answer.prefix(2000)), success: true, verification: unseen ? .unavailable : looked && results.isEmpty ? .submitted : .verified))
         return nil
+    }
+
+    /// A conversation beside the running one, with the same program, model and effort.
+    func separateSession() -> any AgentSession {
+        let agent = make(kind)
+        configure(agent)
+        return agent
     }
 
     private func session() -> any AgentSession {

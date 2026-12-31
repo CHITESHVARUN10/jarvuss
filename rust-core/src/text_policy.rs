@@ -6,6 +6,9 @@ use std::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+/// Dictated text rather than a command. One word in it, such as "volume" or "files", must not start anything.
+pub fn is_long(text: &str) -> bool { text.split_whitespace().count() > 24 }
+
 pub fn rx(pattern: &str) -> Arc<Regex> {
     static CACHE: OnceLock<Mutex<HashMap<String, Arc<Regex>>>> = OnceLock::new();
     let mut cache = CACHE

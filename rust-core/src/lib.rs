@@ -13,9 +13,11 @@ pub mod command_policy;
 pub mod alias;
 pub mod automation;
 pub mod intent_mapper;
+pub mod compact_intent;
 pub mod intent_router;
 pub mod route_model;
 mod route_policy;
+mod speech_policy;
 mod cursor_hint;
 mod search_place;
 pub mod native_intent;
@@ -120,6 +122,7 @@ pub fn check_safety(raw: String) -> SafetyVerdict {
 /// Instant informational query policy, shared by both Swift routing modes.
 #[uniffi::export]
 pub fn match_quick_info(lower: String) -> Option<SystemInfoAction> {
+    if speech_policy::guard(&lower).is_some() { return None; }
     quick_info::match_query(&lower)
 }
 
@@ -127,6 +130,7 @@ pub fn match_quick_info(lower: String) -> Option<SystemInfoAction> {
 /// Runs BEFORE the learned intent model in the Swift pipeline.
 #[uniffi::export]
 pub fn resolve_local_state(cleaned: String) -> Option<Vec<PlannedAction>> {
+    if speech_policy::guard(&cleaned).is_some() { return None; }
     let lower = cleaned.to_lowercase();
     planner::answer_local_state_query(&cleaned, &lower)
 }
@@ -142,6 +146,11 @@ pub struct PlanResult {
 /// Fast path, then strict rules. The learned intent model runs in Swift BEFORE this call.
 #[uniffi::export]
 pub fn plan_after_model(cleaned: String) -> PlanResult {
+    // A rejected compact prediction must not re-enable the loose word
+    // matchers that were deliberately passed over during preparation.
+    if compact_intent::policy::enabled() || speech_policy::guard(&cleaned).is_some() {
+        return PlanResult { branch: "ai".into(), actions: vec![PlannedAction::AiQuery { query: cleaned }] };
+    }
     let (branch, actions) = planner::plan_after_safety(&cleaned, &cleaned.to_lowercase());
     PlanResult { actions, branch: branch.to_string() }
 }

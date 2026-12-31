@@ -2,7 +2,7 @@ import Foundation
 
 /// One line an assistant wrote, such as "@click Continue".
 struct AgentStep: Equatable {
-    enum Verb: String, CaseIterable { case run, click, fill, open, select, drag, stroke, type, document, chart, key, scroll, circle, arrow, note, highlight, underline, number, outline, canvas, draw, clear, look, read, see, zoom, list, copy, next, ignore, done }
+    enum Verb: String, CaseIterable { case run, click, doubleclick, rightclick, fill, open, select, drag, stroke, shape, type, document, chart, key, scroll, circle, arrow, note, highlight, underline, number, outline, canvas, draw, clear, look, read, see, zoom, list, copy, next, ignore, done }
     let verb: Verb
     var target = ""
     var note = ""
@@ -30,26 +30,31 @@ struct AgentStep: Equatable {
             let halves = rest.split(separator: "|", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             guard halves.count == 2, halves.allSatisfy({ !$0.isEmpty }) else { return nil }
             (target, note) = (halves[0], halves[1])
-        case .click where rest.range(of: #"^\d+(\.\d+)?\s*,\s*\d+(\.\d+)?\s*(\||$)"#, options: .regularExpression) != nil:
-            let halves = rest.split(separator: "|", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            target = halves[0]
-            note = halves.count > 1 ? halves[1] : ""
-        case .click where rest.range(of: #"^#\d+\s*\|\s*[^#\s]"#, options: .regularExpression) != nil:
-            // A number and, after it, what the control is.
-            let halves = rest.split(separator: "|", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            (target, note) = (halves[0], halves[1])
+        case .click, .doubleclick, .rightclick:
+            if rest.range(of: #"^\d+(\.\d+)?\s*,\s*\d+(\.\d+)?\s*(\||$)"#, options: .regularExpression) != nil
+                || rest.range(of: #"^#\d+\s*\|\s*[^#\s]"#, options: .regularExpression) != nil {
+                let halves = rest.split(separator: "|", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                target = halves[0]
+                note = halves.count > 1 ? halves[1] : ""
+            } else {
+                target = rest
+                guard !target.isEmpty else { return nil }
+            }
         case .clear: target = rest
         case .stroke:
             target = rest
             guard let lines = strokes, !lines.isEmpty else { return nil }
+        case .shape:
+            target = rest
+            guard cursorShape != nil else { return nil }
         case .zoom:
             target = rest
             guard area != nil else { return nil }
         case .next:
             target = rest
-            guard let step = AgentStep("@" + rest), [.run, .click, .select, .open, .type, .key, .scroll].contains(step.verb) else { return nil }
+            guard let step = AgentStep("@" + rest), [.run, .click, .doubleclick, .rightclick, .select, .open, .type, .key, .scroll].contains(step.verb) else { return nil }
         case .look, .read, .see, .ignore: break
-        case .run, .click, .open, .select, .type, .document, .chart, .key, .scroll, .highlight, .underline, .number, .outline, .canvas, .draw, .list, .copy, .done:
+        case .run, .open, .select, .type, .document, .chart, .key, .scroll, .highlight, .underline, .number, .outline, .canvas, .draw, .list, .copy, .done:
             target = rest
             guard !target.isEmpty else { return nil }
         }
@@ -81,8 +86,33 @@ struct AgentStep: Equatable {
         return CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
     }
 
+    /// "@shape rect 100,120,240,160" | "ellipse x,y,w,h" | "line x1,y1 x2,y2" | "polygon x1,y1 x2,y2 x3,y3"
+    var cursorShape: CursorShape? {
+        guard verb == .shape else { return nil }
+        let parts = target.split(separator: " ", omittingEmptySubsequences: true)
+        guard let kind = parts.first?.lowercased() else { return nil }
+        let rest = parts.dropFirst()
+        switch kind {
+        case "rect", "ellipse":
+            let nums = rest.joined(separator: " ").split(whereSeparator: { ", ".contains($0) }).compactMap { Double($0) }
+            guard nums.count == 4, nums[2] > 0, nums[3] > 0 else { return nil }
+            let box = CGRect(x: nums[0], y: nums[1], width: nums[2], height: nums[3])
+            return kind == "rect" ? .rect(box) : .ellipse(box)
+        case "line":
+            let pts = rest.compactMap { Self.point(String($0)) }
+            guard pts.count == 2 else { return nil }
+            return .line(from: pts[0], to: pts[1])
+        case "polygon":
+            let pts = rest.compactMap { Self.point(String($0)) }
+            guard (3...32).contains(pts.count) else { return nil }
+            return .polygon(pts)
+        default:
+            return nil
+        }
+    }
+
     /// Steps that go by the picture alone. Only another picture shows whether they were right.
-    var isBlind: Bool { [.stroke, .document, .chart].contains(verb) || [.click, .drag].contains(verb) && Self.point(target) != nil }
+    var isBlind: Bool { [.stroke, .shape, .document, .chart].contains(verb) || [.click, .doubleclick, .rightclick, .drag].contains(verb) && Self.point(target) != nil }
 
     /// "@click 640,212 | Play" names a place in the picture instead of a control.
     var point: CGPoint? { Self.point(target) }
@@ -98,11 +128,14 @@ struct AgentStep: Equatable {
         return switch verb {
         case .run: name.prefix(1).uppercased() + name.dropFirst()
         case .click: point != nil ? "Clicking \(note.prefix(40))" : target.hasPrefix("#") ? "Clicking" : "Clicking \(name)"
+        case .doubleclick: "Double-clicking \(note.isEmpty ? String(name) : String(note.prefix(40)))"
+        case .rightclick: "Right-clicking \(note.isEmpty ? String(name) : String(note.prefix(40)))"
         case .fill: target.hasPrefix("#") ? "Filling in the form" : "Filling in \(name)"
         case .open: target.hasPrefix("#") ? "Opening" : "Opening \(name)"
         case .select: "Selecting"
         case .drag: "Dragging"
         case .stroke: "Drawing in the app"
+        case .shape: "Drawing a shape"
         case .document: "Writing the document"
         case .chart: "Adding a chart"
         case .type: "Typing"
@@ -196,14 +229,17 @@ enum AgentSteps {
     Above the list: "Caret" is the text box the user is typing in; "here", "this text" and "this box" mean that one. "Pointer of the user" is what they point at with the mouse. "Clipboard" is what @key cmd+v would paste.
 
     STEPS
-    @run <phrase>            Only a phrase of these kinds, never one you make up: open Safari · new tab · next tab · switch to the YouTube tab · close the Gmail tab · go back · reload · put this window on the left half · put this window in the top right corner · move the cursor to the top right · move the cursor a little up (your own cursor, never the user's) · move this window to the center · full screen · minimize · start scrolling · start scrolling slowly · stop scrolling · skip 10 seconds · go to 12 minutes in the video · go to the middle of the video · pause the video · set volume to 30 · open the chat with Sam in WhatsApp · open the GitHub link · open the GitHub link in Brave Browser · close the settings page · list the running apps · take a screenshot
+    @run <phrase>            Only a phrase of these kinds, never one you make up: open Notes · open the browser · search google for flights from Pune to Goa · search youtube for cat videos · search amazon for headphones · open amazon.com · new tab · next tab · switch to the YouTube tab · close the Gmail tab · go back · reload · put this window on the left half · put this window in the top right corner · move the cursor to the top right · move the cursor a little up (your own cursor, never the user's) · move this window to the center · full screen · minimize · start scrolling · start scrolling slowly · stop scrolling · skip 10 seconds · go to 12 minutes in the video · go to the middle of the video · pause the video · set volume to 30 · open the chat with Sam in WhatsApp · open the GitHub link · open the GitHub link in Brave Browser · close the settings page · list the running apps · take a screenshot
     @click <name>            Click a control, using its exact name from the screen list. If two share a name, use its number: @click #12
     @click #4 | #7 | #9      Click several controls of the same kind, such as the remove buttons of three pictures. The user is asked only once.
     @click <x>,<y> | <what it is>  Click a place in the picture that has no name in the list.
+    @doubleclick <name>      Double-click something, by name, number or place like @click: a word to select it, a shape to edit its text. Files open with @open.
+    @rightclick <name>       Open the menu for something, by name, number or place like @click. Then @look and click the entry.
     @open <file>             Open a file or folder shown in the list, by name or number: @open #14. Files say where they are, such as File: photo.jpg [1 under Images]. Use it for "open the first image" or "open the video under Movies". Never use @click to open a file.
     @select <row> | <row>    Select one or more files or rows in a list, such as Finder or a box that asks what to upload: @select #12 | #15 or @select photo.jpg | notes.pdf. This replaces the selection. Never use @click for two files, and never tell the user to Command-click. Then click Open only if the user wants to open or upload them.
     @drag <from> | <to>      Hold something and move it. Both are names, numbers or places: @drag #12 | #15 or @drag 300,200 | 640,200. For the window itself: @drag window | top right (or left, center, around).
     @stroke <x>,<y> <x>,<y> ... ; <x>,<y> ...   Draw in a paint or drawing app with the tool chosen there: hold the button and move through the points. Several lines are separated by ; and can be in one step. Positions come from the picture.
+    @shape <kind> <numbers>  Draw an exact shape with the pencil or brush chosen there: @shape rect <x>,<y>,<width>,<height> · @shape ellipse <x>,<y>,<width>,<height> · @shape line <x>,<y> <x>,<y> · @shape polygon <x>,<y> <x>,<y> <x>,<y>
     @fill <field> | <value>  Fill in one field of a form, by name or number. Jarvis opens a list and picks the real choice, ticks a box, sets a slider, date or number: @fill #12 | India · @fill Terms | on · @fill Newsletter | off · @fill Start date | 10 September 2026. One line per field, all of them at once. Always use this for forms and drop-down lists, never @type, and never click a list open yourself. If the choice is missing, the answer names what the list offers.
     @type <text>             Type into the focused field. Click the field first. One line only. Selected text is replaced.
     @document <text>         Write a formatted part of a document (Google Docs, Word, Pages, Notes, an email) at the caret, as real headings, lists and tables of that app. One line, with \\n between the lines: # Title \\n ## Part \\n text with **bold** \\n - point \\n | Month | Sales | \\n | Jan | 120 |. Use it for more than one line, and never type a table or # signs with @type.
@@ -289,6 +325,7 @@ enum AgentSteps {
     - "That", "it" and "the one you marked" mean what the last request was about.
     - “Explain my screen”, “what is all this” or “point at every element and tell me what it does”: write one @arrow line for each of the 6 to 12 things that matter, from the left to the right, with the name and its purpose in under ten words, such as @arrow #12 | Search: finds a thread by name. Never use @list for that, and skip repeated rows and window buttons.
     - When the user asks where something is or how to do it, show them with @circle, @arrow and @note instead of clicking.
+    - Anything from the web (prices, flights, products, news, comparing things) starts with one step: @run search google for <words>, or search youtube, amazon, wikipedia, github, reddit or maps for <words>, or @run open <site.com> for its front page. That opens the user's own browser, so never open Safari or Chrome unless the user names it, and never open a tab and type an address for this. Then write @look. For a comparison, look up each thing, @read what matters and give the answer with the numbers you saw. A page that asks whether you are human is for the user: say so in @done.
     - "Search X" or "type X" goes into the search field of the app or page in front. When a page has its own search field, use that and not the address bar. In an app, click the search field, type, and press return only if results do not appear by themselves.
     - Remove, clear or erase something: if you have drawings on screen, it means those, so use @clear. Otherwise, if the list says "(focused, has text)", it means that text: write @key cmd+a, then @key delete, without asking. Otherwise act on the thing the user names.
     - "Write" or "draw" on the screen, or by hand, means @draw write, never @type and never a click.
@@ -305,11 +342,16 @@ enum AgentSteps {
     - Say only what the steps did. A step reported as "sent, but nothing visibly changed" may not have worked, so never call it done without checking. If you cannot do it, say so in @done.
 
     EXAMPLE
-    Request: open Safari and make a new tab on the left side
-    @run open Safari
+    Request: open my browser and make a new tab on the left side
+    @run open the browser
     @run new tab
     @run put this window on the left half
-    @done Safari has a new tab on the left half of your screen.
+    @done Your browser has a new tab on the left half of your screen.
+
+    EXAMPLE
+    Request: compare the prices of two phones on a shop's site (no browser is in front)
+    @run search amazon for first phone
+    @look
 
     EXAMPLE
     Request: remove everything (the list has "#4 TextField: Search (300,40) (focused, has text)" and there are no drawings)

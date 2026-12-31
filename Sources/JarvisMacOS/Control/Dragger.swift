@@ -42,7 +42,6 @@ enum Dragger {
         cursor.press()
         cursor.hold(true)
         defer { cursor.hold(false); cursor.fade() }
-        try? await Task.sleep(for: .milliseconds(50))
         UndoJournal.shared.record("moving \(label)") {
             AX.set(window, size: start.size); AX.set(window, position: start.origin)
             return await UndoJournal.wait { AX.frame(window).map { $0.distance(to: start) <= 12 } ?? false }
@@ -57,13 +56,19 @@ enum Dragger {
             from = stop
         }
         if let snap { return await WindowController.perform(snap, app: name) }
-        // Chromium animates moves, so the last one may need a moment and a second try.
-        for _ in 0..<8 {
-            try? await Task.sleep(for: .milliseconds(60))
-            guard !activity.happened, !Task.isCancelled else { return stopped }
-            guard let now = AX.frame(window), hypot(now.minX - from.x, now.minY - from.y) > 2 else { break }
+        // Check immediately first, then settle with adaptive backoff instead of a fixed 60 ms wait.
+        _ = await CursorSettler.waitUntil(
+            deadline: .milliseconds(480),
+            interrupted: { activity.happened },
+            initialPoll: .milliseconds(10),
+            maxPoll: .milliseconds(45)
+        ) {
+            guard let now = AX.frame(window) else { return true }
+            if hypot(now.minX - from.x, now.minY - from.y) <= 2 { return true }
             AX.set(window, position: from)
+            return false
         }
+        if activity.happened || Task.isCancelled { return stopped }
         guard let end = AX.frame(window) else { return .unchecked("Moved \(label).") }
         if place != "around", end.origin == start.origin { return failed("\(label) doesn’t allow its window to be moved.") }
         let arrived = hypot(end.minX - from.x, end.minY - from.y) <= 12
@@ -94,15 +99,16 @@ enum Dragger {
         return [inside(end)]
     }
 
-    /// Slow at both ends, like a hand. False when the user stepped in.
+    /// Smooth, brisk drag motion. False when the user stepped in.
     private static func follow(from: CGPoint, to: CGPoint, _ activity: UserActivity, _ move: (CGPoint) -> Void) async -> Bool {
-        let length = min(1.1, 0.35 + hypot(to.x - from.x, to.y - from.y) / 1800), start = ContinuousClock.now
+        let length = CursorMotion.dragDuration(distance: hypot(to.x - from.x, to.y - from.y), brisk: false), start = ContinuousClock.now
+        guard length > 0 else { move(to); return true }
         while true {
             guard !activity.happened, !Task.isCancelled else { return false }
             let time = min(1, (ContinuousClock.now - start) / .seconds(length)), eased = time * time * (3 - 2 * time)
             move(CGPoint(x: (from.x + (to.x - from.x) * eased).rounded(), y: (from.y + (to.y - from.y) * eased).rounded()))
             if time >= 1 { return true }
-            try? await Task.sleep(for: .milliseconds(12))
+            try? await Task.sleep(for: .milliseconds(8))
         }
     }
 
@@ -167,22 +173,20 @@ enum Dragger {
             guard mouse.send(.leftMouseDown, start) else { return failed("I couldn’t draw there.") }
             var at = start, held = true
             defer { if held { _ = mouse.send(.leftMouseUp, at) } }
-            try? await Task.sleep(for: .milliseconds(30))
             for next in line.dropFirst() {
-                let steps = max(2, Int(hypot(next.x - at.x, next.y - at.y) / 14)), from = at
+                let steps = max(2, Int(hypot(next.x - at.x, next.y - at.y) / 24)), from = at
                 for step in 1...steps {
                     guard !activity.happened, !Task.isCancelled else { return stopped }
                     let share = CGFloat(step) / CGFloat(steps)
                     at = CGPoint(x: from.x + (next.x - from.x) * share, y: from.y + (next.y - from.y) * share)
                     _ = mouse.send(.leftMouseDragged, at)
                     cursor.carry(to: at)
-                    try? await Task.sleep(for: .milliseconds(7))
+                    try? await Task.sleep(for: .milliseconds(4))
                 }
             }
-            try? await Task.sleep(for: .milliseconds(25))
             held = false
             _ = mouse.send(.leftMouseUp, end)
-            try? await Task.sleep(for: .milliseconds(35))
+            if lines.count > 1 { try? await Task.sleep(for: .milliseconds(6)) }
         }
         let count = lines.count
         UndoJournal.shared.record("drawing") {
@@ -228,14 +232,19 @@ enum Dragger {
         // The button is always released, even when the request was cancelled.
         var held = true
         defer { if held { _ = mouse.send(.leftMouseUp, from) } }
-        try? await Task.sleep(for: .milliseconds(160))
+        // Wait for the app to acknowledge drag lift or a brief 20 ms deadline instead of a fixed 160 ms sleep.
+        _ = await CursorSettler.waitUntil(deadline: .milliseconds(20), interrupted: { activity.happened }) {
+            await check.hasChangedNow()
+        }
         let finished = await follow(from: from, to: to, activity) { point in
             _ = mouse.send(.leftMouseDragged, point)
             cursor.carry(to: point)
         }
         guard finished else { return stopped }
-        // Lists open a gap for the item a moment after it arrives.
-        try? await Task.sleep(for: .milliseconds(180))
+        // Wait for a list drop gap event with a 30 ms cap instead of a fixed 180 ms sleep.
+        _ = await CursorSettler.waitUntil(deadline: .milliseconds(30), interrupted: { activity.happened }) {
+            await check.hasChangedNow()
+        }
         // A sorted list or the item itself may lie there now. Something that deletes or sends may not.
         let end = await hit(to)?.name ?? ""
         guard end == goal.name || end == source.name || !risky(end), FrontApp.shared.hasKeys(app), !activity.happened, !Task.isCancelled,

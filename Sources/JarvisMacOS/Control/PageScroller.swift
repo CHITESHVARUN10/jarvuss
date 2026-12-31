@@ -119,12 +119,17 @@ enum PageScroller {
             show(point)
             guard await send(pid, window: window, at: point, in: frame, down: down, right: right, activity) else { return .stopped }
             guard !blind, !before.isEmpty else { return .unknown }
-            // The wheel turned for a while, but a browser may tell the new places a little later.
-            // Taking a late answer for the end of a list would turn it back again.
-            for _ in 0..<(x == pane.places.last ? 24 : 12) {
+            // Check immediately, then back off adaptively instead of sleeping 40 ms upfront.
+            let deadline = ContinuousClock.now + .milliseconds(x == pane.places.last ? 960 : 480)
+            var poll = Duration.milliseconds(10)
+            while !Task.isCancelled && !activity.happened {
                 if await moved(before) { return .moved }
-                try? await Task.sleep(for: .milliseconds(40))
+                let remaining = ContinuousClock.now.duration(to: deadline)
+                guard remaining > .zero else { break }
+                try? await Task.sleep(for: remaining < poll ? remaining : poll)
+                poll = min(.milliseconds(35), poll * 2)
             }
+            if activity.happened || Task.isCancelled { return .stopped }
             outcome = .still
         }
         return outcome
@@ -212,8 +217,8 @@ enum PageScroller {
     }
 
     private static func send(_ pid: pid_t, window: Int, at point: CGPoint, in frame: CGRect, down: CGFloat, right: CGFloat, _ activity: UserActivity) async -> Bool {
-        // Many small steps on an easing curve, as a finger on a trackpad would do.
-        let distance = max(abs(down), abs(right)), length = 0.3 + min(0.35, distance / 4000), start = ContinuousClock.now
+        // Many small steps on an easing curve, tuned for crisp response without fixed bloat.
+        let distance = max(abs(down), abs(right)), length = 0.16 + min(0.22, distance / 5000), start = ContinuousClock.now
         var sent = 0.0
         while sent < 1 {
             guard !Task.isCancelled, !activity.happened else { return false }
@@ -248,14 +253,38 @@ enum PageScroller {
 
     /// Clicks a place in a window for controls that have no name. The user's pointer stays put.
     static func click(_ app: NSRunningApplication, at point: CGPoint, in frame: CGRect) async -> Bool {
+        await mouseClick(app, at: point, in: frame, button: .left, clicks: 1)
+    }
+
+    /// Synthesizes left, right, or multi-click events targeted directly to `app`'s window
+    /// without warping the user's real pointer or paying unnecessary post-up sleeps.
+    static func mouseClick(
+        _ app: NSRunningApplication,
+        at point: CGPoint,
+        in frame: CGRect,
+        button: CursorButton = .left,
+        clicks: Int = 1
+    ) async -> Bool {
         guard frame.contains(point), let window = number(app.processIdentifier, frame, exact: true) else { return false }
-        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-            guard let event = CGEvent(mouseEventSource: CGEventSource(stateID: .privateState), mouseType: type, mouseCursorPosition: point, mouseButton: .left) else { return false }
-            event.setIntegerValueField(.mouseEventClickState, value: 1)
-            aim(event, at: point, window: window, in: frame)
-            event.postToPid(app.processIdentifier)
-            // The button is always released, even when the request was cancelled.
-            await Task.detached { try? await Task.sleep(for: .milliseconds(35)) }.value
+        let downType: CGEventType = button == .right ? .rightMouseDown : .leftMouseDown
+        let upType: CGEventType = button == .right ? .rightMouseUp : .leftMouseUp
+        let cgButton: CGMouseButton = button == .right ? .right : .left
+        let count = max(1, min(3, clicks))
+        let source = CGEventSource(stateID: .privateState)
+        for tap in 1...count {
+            guard let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: point, mouseButton: cgButton),
+                  let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: cgButton) else { return false }
+            down.setIntegerValueField(.mouseEventClickState, value: Int64(tap))
+            up.setIntegerValueField(.mouseEventClickState, value: Int64(tap))
+            aim(down, at: point, window: window, in: frame)
+            aim(up, at: point, window: window, in: frame)
+            down.postToPid(app.processIdentifier)
+            // Brief non-cancellable hold so mouseUp is always delivered cleanly.
+            await Task.detached { try? await Task.sleep(for: .milliseconds(6)) }.value
+            up.postToPid(app.processIdentifier)
+            if tap < count {
+                await Task.detached { try? await Task.sleep(for: .milliseconds(12)) }.value
+            }
         }
         return true
     }

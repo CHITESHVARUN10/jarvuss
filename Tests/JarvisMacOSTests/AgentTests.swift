@@ -129,6 +129,7 @@ final class AgentTests: XCTestCase {
         // Whatever app is in front while the tests run, it is not T3 Code.
         T3Code.bench = (-1, Data())
         defer { T3Code.bench = nil; turn.end(); ActionConfirmation.shared.override = previous }
+        tools.wanted = ["safari"]
         for phrase in ["Jarvis, yes", "press return", "type yes", "click Send", "copy", "paste", "undo",
                        "empty trash", "open Safari and open Mail", "take a screenshot", "search for secrets",
                        "open Safari", "open Pay", "open Safari"] {
@@ -473,5 +474,12 @@ final class AgentTests: XCTestCase {
         agent.startOver()
         await ask("hello", on: 2, turn: 1, answer: "hi")
         XCTAssertFalse(made[2].asked[0].contains("Earlier"))
+    }
+
+    @MainActor func testWritingLeavesSendingToTheUser() {
+        for text in ["look at the question it asks at the end and write yes delete those seven as the answer", "type hello in the box", "write a prompt for that"] { XCTAssertTrue(ControlTools.onlyWrites(text), text) }
+        for text in ["write yes and send it", "reply yes", "write to Sam that I am late", "type hello and press enter", "open my profile", "tell the agent to write tests", "write yes and answer it"] { XCTAssertFalse(ControlTools.onlyWrites(text), text) }
+        for label in ["Send", "Submit message", "Post"] { XCTAssertTrue(ControlTools.isSend(label), label) }
+        for label in ["Postpone", "Resend settings", "Sender", "Save"] { XCTAssertFalse(ControlTools.isSend(label), label) }
     }
 }

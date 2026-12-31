@@ -10,6 +10,7 @@ fn says(text: &str, phrase: &str) -> bool {
 }
 
 pub fn match_query(lower: &str) -> Option<SystemInfoAction> {
+    if crate::text_policy::is_long(lower) { return None; }
     if [
         "what is the time",
         "what's the time",

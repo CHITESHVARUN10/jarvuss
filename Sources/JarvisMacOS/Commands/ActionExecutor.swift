@@ -535,6 +535,12 @@ final class ActionExecutor {
         return parts.url
     }
 
+    /// The shop of the user's own country, with its prices.
+    static func amazon(_ region: String?) -> String {
+        let own = ["IN": "in", "GB": "co.uk", "DE": "de", "FR": "fr", "IT": "it", "ES": "es", "CA": "ca", "AU": "com.au", "JP": "co.jp", "NL": "nl", "BR": "com.br", "MX": "com.mx", "AE": "ae", "SG": "sg"]
+        return "amazon." + (region.flatMap { own[$0] } ?? "com")
+    }
+
     private func executeSearchWeb(engine: String, query: String, action: PlannedAction) -> ActionResult {
         // Map engine name → base search URL
         let engineURLs: [String: String] = [
@@ -545,7 +551,7 @@ final class ActionExecutor {
             "x":           "https://twitter.com/search?q=",
             "bing":        "https://www.bing.com/search?q=",
             "duckduckgo":  "https://duckduckgo.com/?q=",
-            "amazon":      "https://www.amazon.com/s?k=",
+            "amazon":      "https://www.\(Self.amazon(Locale.current.region?.identifier))/s?k=",
             "wikipedia":   "https://en.wikipedia.org/w/index.php?search=",
             "github":      "https://github.com/search?q=",
             "maps":        "https://www.google.com/maps/search/?query=",

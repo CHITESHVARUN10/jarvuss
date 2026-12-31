@@ -236,6 +236,8 @@ fn apps(text: &str) -> Option<A> {
 fn scrolling(text: &str) -> Option<A> {
     // Speech recognition often writes "scroll" as one of these.
     let text = &replace(r"(?i)^(?:school|score|screw|scrolls|scrolled|scrawl|crawl|skull|stroll|scroll it) (?=\S)", text, "scroll ");
+    // "Scroll a little down" is also heard as "slow little down".
+    let text = &replace(r"(?i)^(?:slow|slower|scroll|scrolling) (?:a )?(?=little (?:bit )?(?:down|up)$)", text, "scroll a ");
     if let Some(action) = scroll_on(text).or_else(|| scroll_here(text)) { return Some(action); }
     // "scroll the right side down", "scroll the sidebar": a part of the window.
     let part = r"(?:(left|right)(?:[- ]?hand)?[- ]?(?:side)?[- ]?(?:side ?bar|side|bar|pane|panel|part|column|list|half)|(side ?bar|(?:threads?|threats?|treads?|chats?|conversations?|projects?)(?: (?:section|list|area|panel|part|side ?bar|side|column|menu|bar))?|list of (?:threads|threats|chats|projects)))";
@@ -1043,12 +1045,61 @@ fn everyday(text: &str) -> Option<A> {
         let percent: i32 = g[0].parse().ok()?;
         return (percent <= 100).then_some(A::DisplayControl { action: DisplayAction::SetBrightness { percent } });
     }
+    if let Some(action) = display_level(text) { return Some(A::DisplayControl { action }); }
     if let Some(g) = captures(r"^search (?:on )?(amazon|wikipedia|github|reddit|twitter|bing|duckduckgo|google maps|maps)(?: for)? (.+)$", text) {
         return Some(A::SearchWeb { engine: g[0].to_lowercase(), query: g[1].clone() });
     }
-    if let Some(g) = captures(r"^(?:search|look)(?: up)?(?: for)? (.+?) (?:on|in) (youtube|amazon|wikipedia|github|reddit|twitter|google maps|maps)$", text) {
+    if let Some(g) = captures(r"^(?:(?:search|look)(?: up)?(?: for)?|(?:find|show|get)(?: me)?(?= (?!(?:the|my|this|that|these|those|it|them|where|how|what|if|out|all)\b))) (.+?) (?:on|in) (youtube|amazon|wikipedia|github|reddit|twitter|google maps|maps)$", text) {
         let engine = if g[1].eq_ignore_ascii_case("youtube") { "YouTube".into() } else { g[1].to_lowercase() };
         return Some(A::SearchWeb { engine, query: g[0].clone() });
+    }
+    None
+}
+
+/// "Increase the brightness", "make the screen a bit dimmer", "turn the contrast up by ten".
+/// The whole sentence has to say it, so a longer text about brightness changes nothing.
+fn display_level(text: &str) -> Option<DisplayAction> {
+    use DisplayAction as D;
+    const SCREEN: &str = r"(?:the |my |this )?(?:screen|display|monitor)(?:['’]s)?";
+    const SOME: &str = r"(?: (a (?:little(?: bit)?|bit|tad|touch)|slightly|a lot|much|way))?";
+    const NUMBER: &str = r"([a-z0-9-]+(?: [a-z]+)?)(?: ?%| percent)?";
+    let what = format!(r"(?:{SCREEN} |the |my )?(brightness|contrast)(?: level)?(?: (?:of|on|for) {SCREEN})?");
+    let up = r"increase|raise|boost|turn up|bring up|bump up|crank up|push up|pump up|put up|higher|up";
+    let down = r"decrease|reduce|lower|turn down|bring down|cut down|cut|drop|dial down|put down|down";
+    let step = |some: &str| match some.to_lowercase().as_str() { "" => 10, "a lot" | "much" | "way" => 25, _ => 5 };
+    let change = |contrast: bool, rises: bool, by: i32| match (contrast, rises) {
+        (false, true) => D::IncreaseBrightness { by }, (false, false) => D::DecreaseBrightness { by },
+        (true, true) => D::IncreaseContrast { by }, (true, false) => D::DecreaseContrast { by },
+    };
+    let set = |contrast: bool, percent: i32| if contrast { D::SetContrast { percent } } else { D::SetBrightness { percent } };
+    let is_contrast = |word: &str| word.eq_ignore_ascii_case("contrast");
+    let amount = |tail: &str| -> Option<(bool, i32)> {
+        let g = captures(&format!(r"^ (by|to) (?:about |around )?{NUMBER}$"), tail)?;
+        Some((g[0].eq_ignore_ascii_case("to"), crate::system_volume::number(g[1].to_lowercase().trim_end_matches(" percent"))?))
+    };
+    let finish = |contrast: bool, rises: bool, some: &str, tail: &str| -> Option<D> {
+        if tail.is_empty() { return Some(change(contrast, rises, step(some))); }
+        amount(tail).map(|(level, n)| if level { set(contrast, n) } else { change(contrast, rises, n) })
+    };
+    for (verbs, rises) in [(up, true), (down, false)] {
+        if let Some(g) = captures(&format!(r"^(?:{verbs}) {what}{SOME}(| (?:by|to) .+)$"), text) { return finish(is_contrast(&g[0]), rises, &g[1], &g[2]); }
+    }
+    if let Some(g) = captures(&format!(r"^(?:(?:turn|bring|bump|crank|push|put|make|move|get) )?{what}{SOME} (up|down|higher|lower|brighter|darker){SOME}(| (?:by|to) .+)$"), text) {
+        let some = if g[1].is_empty() { &g[3] } else { &g[1] };
+        return finish(is_contrast(&g[0]), matches!(g[2].to_lowercase().as_str(), "up" | "higher" | "brighter"), some, &g[4]);
+    }
+    if let Some(g) = captures(&format!(r"^(?:make |turn )?{SCREEN}{SOME} (brighter|lighter|dimmer|darker)(| (?:by|to) .+)$"), text) {
+        return finish(false, matches!(g[1].to_lowercase().as_str(), "brighter" | "lighter"), &g[0], &g[2]);
+    }
+    if let Some(g) = captures(&format!(r"^(brighten|dim|darken)(?: up| down)? {SCREEN}{SOME}(| (?:by|to) .+)$"), text) {
+        return finish(false, g[0].eq_ignore_ascii_case("brighten"), &g[1], &g[2]);
+    }
+    if let Some(g) = captures(&format!(r"^(?:set |turn |put |make |change |bring )?{what}(?: up| down)?(?: (?:to|at|on))?(?: the| its)? (full|max|maximum|highest|minimum|min|lowest|half)(?: level)?$"), text) {
+        // Ten is the lowest level that can still be read.
+        return Some(set(is_contrast(&g[0]), match g[1].to_lowercase().as_str() { "half" => 50, "minimum" | "min" | "lowest" => 10, _ => 100 }));
+    }
+    if let Some(g) = captures(r"^(full|max|maximum|minimum|lowest) (brightness|contrast)$", text) {
+        return Some(set(is_contrast(&g[1]), if matches!(g[0].to_lowercase().as_str(), "minimum" | "lowest") { 10 } else { 100 }));
     }
     None
 }
@@ -1248,6 +1299,15 @@ fn sounds_like(a: &str, b: &str) -> bool {
         && left.iter().zip(&right).all(|(x, y)| x == y || key(x).len() >= 2 && key(x) == key(y))
 }
 
+/// The first word of a button that ends or removes what it names.
+const ENDS: &[&str] = &["stop", "cancel", "abort", "kill", "end", "terminate", "quit", "close", "dismiss", "delete", "remove", "erase", "trash", "discard", "clear",
+    "archive", "settle", "snooze", "unpin", "hide", "mute", "leave", "block", "disconnect", "revoke", "disable", "uninstall", "reject", "decline", "unsubscribe"];
+
+/// "Neon subagent" is the row with that name, never the "Stop subagent Neon" button at its end.
+fn ends_something_else(label: &[String], wanted: &[String]) -> bool {
+    label.len() > 1 && ENDS.contains(&label[0].as_str()) && !wanted.iter().any(|w| ENDS.contains(&w.as_str()))
+}
+
 /// Indexes of the controls that best fit the spoken name. One index means a
 /// certain match; several mean the caller must not guess.
 #[uniffi::export]
@@ -1288,6 +1348,7 @@ pub fn match_screen_controls(spoken: String, noun: String, controls: Vec<ScreenC
     for (index, control) in controls.iter().enumerate() {
         let label = words(&control.label);
         if label.is_empty() { continue; }
+        if ends_something_else(&label, &wanted) { continue; }
         let text = label.join(" ");
         let mut score = if text == joined { 100 }
             else if text.replace(' ', "") == joined.replace(' ', "") { 95 }
@@ -1786,6 +1847,18 @@ mod tests {
     }
 
     #[test]
+    fn a_name_alone_never_picks_the_button_that_stops_it() {
+        let controls = |list: &[&str]| list.iter().map(|label| ScreenControl { label: label.to_string(), role: "AXButton".into() }).collect::<Vec<_>>();
+        let row = controls(&["Stop subagent Harbor: tidy the tests", "Harbor: tidy the tests 4m", "Stop subagent Harbor: tidy the tests"]);
+        assert_eq!(match_screen_controls("harbor".into(), "".into(), row.clone()), vec![1]);
+        assert_eq!(match_screen_controls("stop subagent harbor".into(), "".into(), row), vec![0, 2]);
+        assert!(match_screen_controls("harbor subagent".into(), "".into(), controls(&["Stop subagent Harbor"])).is_empty());
+        assert!(match_screen_controls("my subscription".into(), "button".into(), controls(&["Cancel my subscription"])).is_empty());
+        assert_eq!(match_screen_controls("cancel".into(), "".into(), controls(&["Cancel subscription"])), vec![0]);
+        assert_eq!(match_screen_controls("close".into(), "".into(), controls(&["Close"])), vec![0]);
+    }
+
+    #[test]
     fn the_search_bar_is_found_by_what_it_does() {
         let controls = |list: &[(&str, &str)]| list.iter().map(|(label, role)| ScreenControl { label: label.to_string(), role: role.to_string() }).collect::<Vec<_>>();
         let threads = controls(&[("Clear thread search", "AXButton"), ("Search threads", "AXComboBox"), ("Ask anything", "AXTextArea")]);
@@ -1795,5 +1868,58 @@ mod tests {
         assert_eq!(match_screen_controls("search bar".into(), "".into(), mail), vec![1]);
         let page = controls(&[("Address and search bar", "AXTextField"), ("Search", "AXButton")]);
         assert_eq!(match_screen_controls("search bar".into(), "".into(), page), vec![0]);
+    }
+}
+
+#[cfg(test)]
+mod display_level_tests {
+    use super::*;
+    use crate::command_policy::prepare_command_plan;
+
+    fn plan(raw: &str) -> Option<Vec<A>> { prepare_command_plan(raw.into()).actions }
+
+    #[test]
+    fn brightness_and_contrast_need_no_assistant() {
+        use DisplayAction as D;
+        for (raw, expected) in [
+            ("increase the brightness", D::IncreaseBrightness { by: 10 }), ("Can you increase the brightness?", D::IncreaseBrightness { by: 10 }),
+            ("raise the screen brightness a little", D::IncreaseBrightness { by: 5 }), ("turn the brightness up", D::IncreaseBrightness { by: 10 }),
+            ("turn up the brightness by twenty percent", D::IncreaseBrightness { by: 20 }), ("make the screen a bit brighter", D::IncreaseBrightness { by: 5 }),
+            ("brighten my display", D::IncreaseBrightness { by: 10 }), ("brightness up", D::IncreaseBrightness { by: 10 }),
+            ("increase the brightness of the screen", D::IncreaseBrightness { by: 10 }), ("bring the brightness down a lot", D::DecreaseBrightness { by: 25 }),
+            ("lower the brightness to 30", D::SetBrightness { percent: 30 }), ("reduce brightness", D::DecreaseBrightness { by: 10 }),
+            ("dim the screen", D::DecreaseBrightness { by: 10 }), ("make my monitor darker", D::DecreaseBrightness { by: 10 }),
+            ("set the brightness to maximum", D::SetBrightness { percent: 100 }), ("full brightness", D::SetBrightness { percent: 100 }),
+            ("brightness to the minimum", D::SetBrightness { percent: 10 }), ("increase the contrast by 5", D::IncreaseContrast { by: 5 }),
+            ("turn the contrast down", D::DecreaseContrast { by: 10 }),
+        ] { assert_eq!(plan(raw), Some(vec![A::DisplayControl { action: expected }]), "{raw}"); }
+        for raw in ["don't increase the brightness", "increase the brightness of the photo", "make the logo brighter in the picture I have open"] {
+            assert!(!matches!(crate::desktop::parse(raw), Some(A::DisplayControl { .. })), "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_long_text_is_not_a_question_about_the_screen() {
+        for raw in ["what is the brightness", "show me the current brightness level", "what's the screen brightness right now?", "how bright is my screen"] {
+            assert!(matches!(plan(raw).as_deref(), Some([A::SystemInfo { info: crate::SystemInfoAction::DisplayBrightness }])), "{raw}");
+        }
+        for word in ["brightness", "contrast", "volume", "current time", "download folder", "screenshot", "next song"] {
+            let raw = format!("Write a text for the team telling them what we have now and that the settings page should show the current {word} because people tell us that they never find it when they look at the list of options in there");
+            assert!(plan(&raw).is_none_or(|actions| matches!(&actions[..], [A::AiQuery { .. }])), "{word}");
+        }
+    }
+
+    #[test]
+    fn shopping_and_travel_are_not_files() {
+        for raw in ["could you find me a laptop under 50,000", "find me a train from Pune to Goa", "find cheap headphones", "find a phone below 20000"] {
+            assert!(!matches!(plan(raw).as_deref(), Some([A::SearchFiles { .. }])), "{raw}");
+        }
+        for raw in ["find invoices", "find my tax pdf", "find files under 10 mb"] {
+            assert!(matches!(plan(raw).as_deref(), Some([A::SearchFiles { .. }])), "{raw}");
+        }
+        for (raw, engine, query) in [("find me funny cat videos in YouTube", "YouTube", "funny cat videos"), ("show me running shoes on amazon", "amazon", "running shoes")] {
+            assert_eq!(plan(raw), Some(vec![A::SearchWeb { engine: engine.into(), query: query.into() }]), "{raw}");
+        }
+        assert_eq!(plan("slow little down"), plan("scroll down a little"));
     }
 }

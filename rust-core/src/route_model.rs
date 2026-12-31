@@ -5,7 +5,7 @@ use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-const CLASSES: usize = 14;
+const CLASSES: usize = 15;
 const MODEL: &[u8] = include_bytes!("../models/route.json");
 
 #[derive(Deserialize)]
@@ -17,7 +17,9 @@ pub struct Model {
 }
 
 pub struct Prediction<'a> {
+    pub model_label: &'a str,
     pub label: &'a str,
+    pub prompt_mode: Option<&'static str>,
     pub confidence: f64,
     pub probs: [f64; CLASSES],
 }
@@ -64,16 +66,18 @@ impl Model {
         }
         if cues.contains("search") {
             let mut explicit = false;
-            for place in ["web", "here", "files", "spotlight"] {
+            for place in ["web", "here", "files", "spotlight", "commercial", "mine"] {
                 if cues.contains(place) {
                     explicit = true;
                     features.insert(format!("place:{place}"), 5.);
                 }
             }
             if !explicit
-                && !["compound", "negative", "reported", "vague"]
-                    .iter()
-                    .any(|&key| cues.contains(key))
+                && ![
+                    "compound", "negative", "reported", "vague", "ask", "analysis", "prompt",
+                ]
+                .iter()
+                .any(|&key| cues.contains(key))
             {
                 features.insert(format!("front:{kind}"), 10.);
             }
@@ -104,9 +108,17 @@ impl Model {
         let exp = scores.map(|x| ((x - scores[best]) / 1000.).exp());
         let total = exp.iter().sum::<f64>();
         let probs = exp.map(|x| x / total);
+        let (label, prompt_mode) = route_policy::classify(&self.labels[best], raw);
+        let confidence = self
+            .labels
+            .iter()
+            .position(|s| s == label)
+            .map_or(0., |i| probs[i]);
         Prediction {
-            label: &self.labels[best],
-            confidence: probs[best],
+            model_label: &self.labels[best],
+            label,
+            prompt_mode,
+            confidence,
             probs,
         }
     }
@@ -117,6 +129,19 @@ impl Prediction<'_> {
     pub fn actions(&self, raw: &str, kind: &str, app: &str) -> Option<Vec<PlannedAction>> {
         route_policy::bind(self.label, self.confidence, raw, kind, app)
     }
+}
+
+/// Prompt capture is a separate operation. Never interpret its contents as
+/// commands, even when the caller has not enabled recording.
+#[uniffi::export]
+pub fn route_prompt_mode(raw: String) -> Option<String> {
+    if raw.len() > 8192 {
+        return None;
+    }
+    load()?
+        .classify(&raw, "unknown")
+        .prompt_mode
+        .map(str::to_owned)
 }
 
 #[uniffi::export]
@@ -224,5 +249,97 @@ mod tests {
         assert!(
             matches!(classify("search the web for invoices").as_deref(), Some([A::SearchWeb { query, .. }]) if query == "invoices")
         );
+    }
+}
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+    use crate::{DisplayAction, PlannedAction as A};
+
+    #[test]
+    fn named_destinations_and_short_controls_bind() {
+        let classify =
+            |raw: &str| route_fallback(raw.to_string(), "finder".into(), "Finder".into());
+        assert!(matches!(
+            classify("raise the brightness").as_deref(),
+            Some([A::DisplayControl {
+                action: DisplayAction::IncreaseBrightness { .. }
+            }])
+        ));
+        assert!(matches!(
+            classify("make the display dimmer").as_deref(),
+            Some([A::DisplayControl {
+                action: DisplayAction::DecreaseBrightness { .. }
+            }])
+        ));
+        assert!(
+            matches!(classify("slow a little down").as_deref(),Some([A::Desktop{command}]) if command.op=="scroll.down")
+        );
+        for (raw, engine, query) in [
+            (
+                "find me a laptop under 50,000",
+                "Google",
+                "a laptop under 50,000",
+            ),
+            ("find me a train to Pune", "Google", "a train to pune"),
+            (
+                "look up reviews of expensive shoes",
+                "Google",
+                "reviews of expensive shoes",
+            ),
+            (
+                "find me funny cat videos on YouTube",
+                "YouTube",
+                "funny cat videos",
+            ),
+        ] {
+            assert!(
+                matches!(classify(raw).as_deref(),Some([A::SearchWeb{engine:e,query:q}]) if e==engine && q.eq_ignore_ascii_case(query)),
+                "{raw}"
+            );
+        }
+        assert!(matches!(
+            classify("find my tax pdf").as_deref(),
+            Some([A::SearchFiles { .. }])
+        ));
+    }
+
+    #[test]
+    fn prompt_and_research_requests_are_never_direct() {
+        for (text, mode) in [
+            ("take down a prompt", Some("record")),
+            ("prompt mode", Some("record")),
+            ("I want to dictate a prompt", Some("record")),
+            (
+                "write a prompt for the editor saying open Safari",
+                Some("inline"),
+            ),
+            ("prompt mode: turn up the brightness", Some("inline")),
+            ("open the command prompt", None),
+            ("what is a prompt", None),
+            ("clear the prompt", None),
+            ("compare flights across tabs", None),
+            (
+                "write this down. The battery is new. We used to discuss the product volume.",
+                None,
+            ),
+        ] {
+            let prediction = load().unwrap().classify(text, "browser");
+            assert_eq!(prediction.prompt_mode, mode, "{text}");
+            assert_eq!(
+                prediction.label,
+                if mode.is_some() {
+                    "prompt"
+                } else {
+                    "assistant"
+                },
+                "{text}"
+            );
+            assert!(
+                prediction.actions(text, "browser", "Safari").is_none(),
+                "{text}"
+            );
+        }
     }
 }

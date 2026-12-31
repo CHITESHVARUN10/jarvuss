@@ -1213,7 +1213,7 @@ final class AppState: ObservableObject {
             if !rest.isEmpty { LiveAgent.shared.isNamed = named; sendToAssistant(rest) }
             return
         }
-        if let first = PromptRecorder.opening(spoken, busy: LiveAgent.shared.isBusy) {
+        if let first = PromptRecorder.opening(spoken) {
             appendLog("[Recording] Started.")
             assistantLastUsed = Date()
             return PromptRecorder.shared.start(first)

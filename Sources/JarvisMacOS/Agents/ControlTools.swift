@@ -169,6 +169,16 @@ final class ControlTools {
     var asksToPaste = false
     /// A screenshot replaces the clipboard, so only the user can ask for one.
     var asksForScreenshot = false
+    /// "Write yes as the answer" leaves sending to the user.
+    var onlyWrites = false
+    static func onlyWrites(_ text: String) -> Bool {
+        text.range(of: #"(?i)\b(?:write|type|draft|put|fill)\b"#, options: .regularExpression) != nil && !asksToSend(text)
+    }
+    static func asksToSend(_ text: String) -> Bool {
+        text.range(of: #"(?i)\b(?:send|sent|submit|post|publish|reply|respond|tell|ask|message|e-?mail|text|enter|return)\b|\bwrite (?:to|back|him|her|them|me)\b|(?:^|\b(?:and|then|please|to) )answer\b|\b(?:click|press|hit|tap)\b"#, options: .regularExpression) != nil
+    }
+    static func isSend(_ label: String) -> Bool { label.range(of: #"(?i)^\W*(?:send|submit|post|reply|publish)\b"#, options: .regularExpression) != nil }
+    private static let unsent = ToolReply.refused("Not sent: the user only asked you to write it. Leave it there and write @done, saying it is not sent yet.")
     static func asksToPaste(_ text: String) -> Bool { text.range(of: #"(?i)\b(paste|pasted|clipboard)\b|\bcopied\b"#, options: .regularExpression) != nil }
     /// The user wants the drawing in the app, made with its own tools.
     var drawsInApp = false
@@ -434,7 +444,7 @@ final class ControlTools {
     /// Finds the control now, while its number still means something.
     func prepare(_ step: AgentStep) -> Ready? {
         guard step.target.hasPrefix("#") else { return Ready(step: step, item: nil) }
-        guard [.click, .open, .select].contains(step.verb), !step.target.contains("|"), let id = Int(step.target.dropFirst()), let item = screen[id] else { return nil }
+        guard [.click, .doubleclick, .rightclick, .open, .select].contains(step.verb), !step.target.contains("|"), let id = Int(step.target.dropFirst()), let item = screen[id] else { return nil }
         return Ready(step: step, item: item)
     }
 
@@ -572,11 +582,25 @@ final class ControlTools {
             }
             var checked = true
             for (index, item) in items.enumerated() {
-                let reply = await click(item, app, turn, approved: true)
+                let nextTarget = (index + 1 < items.count) ? CGPoint(x: items[index + 1].frame.midX, y: items[index + 1].frame.midY) : nil
+                let reply = await click(item, app, turn, approved: true, nextPreAim: nextTarget)
                 guard reply.success else { return .refused("Clicked \(index) of \(items.count). \(reply.text)") }
                 checked = checked && reply.isChecked
             }
             return ToolReply("Clicked \(items.count).", isChecked: checked)
+        case .doubleclick, .rightclick:
+            listedFocus = nil
+            let button: CursorButton = step.verb == .rightclick ? .right : .left, clicks = step.verb == .doubleclick ? 2 : 1
+            let before = lastSeen?.pid == app.processIdentifier ? lastSeen?.items ?? [] : [], reply: ToolReply
+            if let units = step.point { reply = await click(at: units, named: step.note, app, turn, button: button, clicks: clicks) }
+            else {
+                let found = await find(step.target, app, turn, all: true)
+                guard found.count == 1, let item = found.first else { return missing(step.target, found.count) }
+                guard let frame = Self.window(app) else { return Self.stale }
+                reply = await click(on: CGPoint(x: item.frame.midX, y: item.frame.midY), in: frame, named: item.label, app, turn, button: button, clicks: clicks)
+            }
+            if reply.success, button == .right { JustOpened.shared.watch(app, before: before) }
+            return reply
         case .click:
             listedFocus = nil
             let found = await find(step.target, app, turn, all: false)
@@ -659,6 +683,7 @@ final class ControlTools {
             let onCanvas = !harmless && ["delete", "cmd+delete"].contains(combo) ? await Self.isPaintProgram(app) : false
             // In a document Return only starts a line.
             let inDocument = combo == "return" && !harmless ? await Self.isDocument(app) : false
+            if onlyWrites, !harmless, !inDocument, combo.hasSuffix("return") || combo.hasSuffix("enter") { return Self.unsent }
             if !harmless, !inDocument, !onCanvas {
                 guard await turn.confirm("Press \(combo)?", detail: "In \(app.localizedName ?? "this app"). This may send, delete or pay.", action: "Press")
                 else { return .refused("Key cancelled.") }
@@ -708,9 +733,9 @@ final class ControlTools {
             guard result.success, before != nil else { return ToolReply(result.message, success: result.success, isChecked: result.verification == .verified) }
             return await Self.looksDifferent(app, before, around: points) ? ToolReply("Dragged it.")
                 : .refused("Nothing changed there, so the drag missed. Look with @see, read the exact place of the handle or edge, and aim at it, or use the app's menu for this.")
-        case .stroke:
+        case .stroke, .shape:
             listedFocus = nil
-            guard let lines = step.strokes, screen.pid == app.processIdentifier, let scale = screen.scale, Self.window(app) == scale.frame else { return Self.stale }
+            guard let lines = step.strokes ?? step.cursorShape?.strokes(), screen.pid == app.processIdentifier, let scale = screen.scale, Self.window(app) == scale.frame else { return Self.stale }
             let paths = lines.map { $0.compactMap(scale.screen) }
             guard zip(paths, lines).allSatisfy({ $0.count == $1.count }) else { return .refused("A point lies outside the window.") }
             guard await trusts(app, turn), ready(turn), FrontApp.shared.hasKeys(app) else { return Self.stopped }
@@ -754,12 +779,16 @@ final class ControlTools {
     }
 
     /// Steps are written ahead of the screen, so a control gets time to appear.
+    /// Checks immediately at t=0 with adaptive backoff instead of sleeping 120 ms upfront.
     private func settled<T>(_ turn: Turn, _ read: () async -> T?) async -> T? {
         let deadline = ContinuousClock.now + .milliseconds(2500)
+        var poll = Duration.milliseconds(15)
         while ready(turn) {
             if let value = await read() { return value }
-            guard ContinuousClock.now < deadline else { return nil }
-            try? await Task.sleep(for: .milliseconds(120))
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else { return nil }
+            try? await Task.sleep(for: remaining < poll ? remaining : poll)
+            poll = min(.milliseconds(80), poll * 2)
         }
         return nil
     }
@@ -787,13 +816,20 @@ final class ControlTools {
         let plan = corePrepareCommandPlan(raw: text)
         // In T3 Code its own words come first, as they do when the user says them.
         let actions = T3Code.command(text).map { [$0] } ?? RustPipeline.map(plan.actions ?? corePlanAfterModel(cleaned: plan.text).actions)
-        guard actions.count == 1, let action = actions.first, case .allowed = SafetyGuard.validate(action: action) else { return Self.invalid }
+        guard actions.count == 1, let action = actions.first.map({ Self.usualBrowser($0, asked: wanted, usual: Self.browserInUse) }), case .allowed = SafetyGuard.validate(action: action) else { return Self.invalid }
         // Pass exactly the checked action. Re-parsing raw text can trigger routines, model
         // fallback, confirmation answers, file operations or a second set of UI actions.
         switch action {
         case .openApp(let name):
             guard !name.isEmpty, name.rangeOfCharacter(from: CharacterSet(charactersIn: "/:")) == nil else { return Self.invalid }
         case .systemInfo, .volumeControl, .displayControl, .openSettings: break
+        // The same as typing the words into the address bar, in one step.
+        case .searchWeb(_, let query):
+            // Words the user never said may come from the screen and stay on this Mac.
+            guard query.count <= 160, !wanted.isDisjoint(with: ScreenMemory.words(query)), !Self.sensitive(query), !Self.showsSecret(query) else { return Self.invalid }
+        // The front page of a site carries nothing along.
+        case .openURL(let address):
+            guard Self.isFrontPage(address) else { return Self.invalid }
         // Only steps that never need a confirmation of their own.
         case .app(let step) where step.op == "tabs.find": break
         case .desktop(let step) where [.scrollStart, .scrollStop, .openLink, .selectItems, .openItems, .spotlight, .moveCursor, .threadOpen, .threadNew, .threadNext, .threadPrevious, .threadSearch, .threadList, .t3Key, .agentOpen, .agentList, .t3Press, .t3Copy, .t3Find].contains(step.op): break
@@ -831,6 +867,29 @@ final class ControlTools {
     static func newPage(_ text: String) -> URL? {
         guard let match = text.wholeMatch(of: #/(?i)(?:open|go to)\s+(?:https://)?(docs|sheets|slides)\.new/?/#) else { return nil }
         return URL(string: "https://\(match.1.lowercased()).new")
+    }
+
+    /// The browser in front, or else the default one.
+    static var browserInUse: String? {
+        if let front = FrontApp.shared.target, DesktopController.browsers.contains(front.bundleIdentifier ?? "") { return front.localizedName }
+        return defaultBrowser
+    }
+
+    static var defaultBrowser: String? {
+        NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!).map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
+    }
+
+    /// Assistants like to open Safari. Unless the user named a browser, their own one opens.
+    static func usualBrowser(_ action: PlannedAction, asked: Set<String>, usual: String?) -> PlannedAction {
+        let names = ["safari", "chrome", "google chrome", "brave", "brave browser", "firefox", "microsoft edge", "edge", "arc", "opera", "vivaldi", "browser", "web browser"]
+        guard case .openApp(let name) = action, let usual, names.contains(name.lowercased().replacingOccurrences(of: #"^(?:the|my) "#, with: "", options: .regularExpression)), Set(ScreenMemory.words(name)).subtracting(["browser", "web"]).isDisjoint(with: asked) else { return action }
+        return .openApp(usual)
+    }
+
+    static func isFrontPage(_ address: String) -> Bool {
+        guard let parts = URLComponents(string: address), ["https", "http"].contains(parts.scheme?.lowercased()), let host = parts.host, host.count <= 40,
+              host.split(separator: ".").count <= 3, host.contains("."), parts.user == nil, parts.port == nil, parts.query == nil, parts.fragment == nil else { return false }
+        return parts.path.isEmpty || parts.path == "/"
     }
 
     /// In the browser in front, or else in the default one.
@@ -906,13 +965,18 @@ final class ControlTools {
         return await ScreenPicture.glance(app, frame)
     }
 
-    /// With points, only what lies around them counts.
+    /// With points, only what lies around them counts. Checks immediately before sleeping.
     private static func looksDifferent(_ app: NSRunningApplication, _ before: [UInt8]?, around points: [CGPoint] = []) async -> Bool {
         guard before != nil, let frame = window(app) else { return false }
         let box = points.isEmpty ? nil : points.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }.insetBy(dx: -24, dy: -24).offsetBy(dx: -frame.minX, dy: -frame.minY)
-        for _ in 0..<4 {
-            try? await Task.sleep(for: .milliseconds(120))
+        let deadline = ContinuousClock.now + .milliseconds(480)
+        var poll = Duration.milliseconds(20)
+        while !Task.isCancelled {
             if ScreenPicture.differs(before, await glance(app), width: frame.width, area: box) { return true }
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else { return false }
+            try? await Task.sleep(for: remaining < poll ? remaining : poll)
+            poll = min(.milliseconds(100), poll * 2)
         }
         return false
     }
@@ -1056,25 +1120,31 @@ final class ControlTools {
     }
 
     /// Clicks a place the assistant saw in the picture.
-    private func click(at units: CGPoint, named name: String, _ app: NSRunningApplication, _ turn: Turn) async -> ToolReply {
+    private func click(at units: CGPoint, named name: String, _ app: NSRunningApplication, _ turn: Turn, button: CursorButton = .left, clicks: Int = 1) async -> ToolReply {
         guard screen.pid == app.processIdentifier, let scale = screen.scale, Self.window(app) == scale.frame, let point = scale.screen(units) else {
             return .refused("That place is outside the window, or the window moved. Use @look.")
         }
+        return await click(on: point, in: scale.frame, named: name, app, turn, button: button, clicks: clicks)
+    }
+
+    private func click(on point: CGPoint, in frame: CGRect, named name: String, _ app: NSRunningApplication, _ turn: Turn, button: CursorButton, clicks: Int) async -> ToolReply {
+        let isPlain = button == .left && clicks == 1
         let pid = app.processIdentifier
         func under() async -> (target: AXUIElement?, label: String, risky: Bool, known: Bool) {
             let root = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(root, 0.5)
             guard let hit = await ScreenReader.hit(root, at: point) else { return (nil, "", false, false) }
             // Something as large as the page is only the background.
-            guard let target = ScreenReader.pressable(hit), let box = AX.frame(target), box.width * box.height < scale.frame.width * scale.frame.height * 0.4 else {
+            guard let target = ScreenReader.pressable(hit), let box = AX.frame(target), box.width * box.height < frame.width * frame.height * 0.4 else {
                 // The name of a whole page or drawing area says nothing about this spot.
                 let area = AX.frame(hit).map { $0.width * $0.height } ?? .infinity
-                return (nil, ScreenReader.name(hit), false, area < scale.frame.width * scale.frame.height * 0.04)
+                return (nil, ScreenReader.name(hit), false, area < frame.width * frame.height * 0.04)
             }
             let identity = ScreenReader.identity(target)
             return (target, identity.name.isEmpty ? ScreenReader.name(hit) : identity.name, identity.isRisky, true)
         }
         let first = await under(), cursor = JarvisCursor.shared
+        if onlyWrites, first.target.map(ScreenReader.isField) != true, Self.isSend(first.known && !first.label.isEmpty ? first.label : name) { return Self.unsent }
         var asked = false
         if let target = first.target, !Self.safe(target) { return Self.invalid }
         let preCheck = Task { await EffectCheck(app, first.target) }
@@ -1084,7 +1154,7 @@ final class ControlTools {
         // Where the app gives no name, the assistant says what it is, and the user allows the app or site once.
         let unknown = first.label.isEmpty || !first.known
         if unknown {
-            guard !name.isEmpty else { return .refused("Say what is there: @click \(Int(units.x)),\(Int(units.y)) | name") }
+            guard !name.isEmpty else { return .refused("Say what is there after the place: | name") }
             guard await trusts(app, turn) else { return .refused("Click cancelled.") }
             asked = true
         }
@@ -1102,15 +1172,15 @@ final class ControlTools {
         let now = await under()
         guard now.label == first.label, now.risky == first.risky, now.known == first.known,
               now.target.map({ target in first.target.map { CFEqual($0, target) } ?? false }) ?? (first.target == nil),
-              now.target.map(Self.safe) ?? true, Self.window(app) == scale.frame, !DesktopController.passwordFieldFocused(app), FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stale }
+              now.target.map(Self.safe) ?? true, Self.window(app) == frame, !DesktopController.passwordFieldFocused(app), FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stale }
         cursor.press()
         guard FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stopped }
-        if let target = now.target {
+        if isPlain, let target = now.target {
             if ScreenReader.isField(target) { return await enter(target, app, turn) }
             let state = UndoJournal.switchState(target)
             // Pages can react to the button going down, which an accessibility press never tells them. Colours in a palette do.
             let isPage = DesktopController.browsers.contains(app.bundleIdentifier ?? "") && Self.isOnPage(target)
-            let clicked = isPage ? await PageScroller.click(app, at: point, in: scale.frame) : false
+            let clicked = isPage ? await PageScroller.click(app, at: point, in: frame) : false
             if clicked || AXUIElementPerformAction(target, kAXPressAction as CFString) == .success {
                 UndoJournal.shared.pressed(target, label: now.label, before: state)
                 if asked, state == nil { UndoJournal.shared.cannotUndo("that click") }
@@ -1120,7 +1190,7 @@ final class ControlTools {
             return .refused("Click unverified. Do not retry.")
         }
         if asked { UndoJournal.shared.cannotUndo("that click") }
-        guard await PageScroller.click(app, at: point, in: scale.frame) else { return .refused("Click failed.") }
+        guard await PageScroller.mouseClick(app, at: point, in: frame, button: button, clicks: clicks) else { return .refused("Click failed.") }
         return drawsInApp ? ToolReply("Clicked.") : Self.clicked(await check.changed())
     }
 
@@ -1159,9 +1229,10 @@ final class ControlTools {
         return like.count == 1 ? like[0] : nil
     }
 
-    private func click(_ found: ScreenElement, _ app: NSRunningApplication, _ turn: Turn, approved: Bool = false) async -> ToolReply {
+    private func click(_ found: ScreenElement, _ app: NSRunningApplication, _ turn: Turn, approved: Bool = false, nextPreAim: CGPoint? = nil) async -> ToolReply {
         var item = found
         let field = ScreenReader.isField(item.role)
+        if onlyWrites, !field, Self.isSend(item.label) { return Self.unsent }
         let cursor = JarvisCursor.shared
         var asked = false
         let preCheck = Task<EffectCheck?, Never> { field ? nil : await EffectCheck(app, found.element) }
@@ -1203,6 +1274,10 @@ final class ControlTools {
         let status = row.map { AXUIElementSetAttributeValue($0, kAXSelectedAttribute as CFString, kCFBooleanTrue) } ?? AXUIElementPerformAction(item.element, kAXPressAction as CFString)
         if status == .success, state != nil { UndoJournal.shared.pressed(item.element, label: item.label, before: state) }
         else if asked { UndoJournal.shared.cannotUndo("clicking ‘\(item.label.prefix(40))’") }
+        if status == .success, let nextPreAim {
+            // Point ahead at the next queued target while this click settles (never presses).
+            cursor.preAim(to: nextPreAim, activity: UserActivity())
+        }
         return status == .success ? Self.clicked(await check.changed()) : .refused("Click unverified. Do not retry.")
     }
 

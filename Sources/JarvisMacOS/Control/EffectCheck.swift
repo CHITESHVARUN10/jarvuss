@@ -13,13 +13,23 @@ struct EffectCheck {
         before = await Self.look(pid, target)
     }
 
-    /// True as soon as something is different. An app that does not answer proves nothing.
+    /// Single immediate check without sleeping, used by event-driven waiters.
+    func hasChangedNow() async -> Bool {
+        Self.differs(before, await Self.look(pid, target))
+    }
+
+    /// True as soon as something is different. Checks immediately at t=0, then backs off
+    /// adaptively instead of paying a fixed 50 ms sleep before the first observation.
     func changed(within limit: Duration = .milliseconds(600)) async -> Bool {
         let deadline = ContinuousClock.now + limit
+        var poll = Duration.milliseconds(8)
         while !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(50))
             if Self.differs(before, await Self.look(pid, target)) { return true }
-            guard ContinuousClock.now < deadline else { return false }
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else { return false }
+            let nap = remaining < poll ? remaining : poll
+            try? await Task.sleep(for: nap)
+            poll = min(.milliseconds(32), poll * 2)
         }
         return false
     }

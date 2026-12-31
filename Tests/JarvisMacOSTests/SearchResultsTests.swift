@@ -66,8 +66,8 @@ final class SearchResultsTests: XCTestCase {
         XCTAssertEqual(JustOpened.pick(["account"], from: menu)?.label, menu[0].label)
         XCTAssertEqual(JustOpened.pick(JustOpened.goal("open settings")!, from: menu)?.label, "Settings")
         XCTAssertNil(JustOpened.pick(["keynote"], from: menu))
-        XCTAssertTrue(JustOpened.leadsOn("open my profile"))
-        for text in ["open my profile picture", "click on profile", "open the user menu"] { XCTAssertFalse(JustOpened.leadsOn(text), text) }
+        for text in ["open my profile", "I would like to see the songs I heard lately, that is behind my picture"] { XCTAssertTrue(JustOpened.leadsOn(text), text) }
+        for text in ["open my profile picture", "click on profile", "open the user menu", "I'd like to see the menu"] { XCTAssertFalse(JustOpened.leadsOn(text), text) }
     }
 
     @MainActor func testAccountIsNotKeynote() {
