@@ -11,6 +11,10 @@ enum PageEntries {
     static func visible(_ noun: String, in app: NSRunningApplication) async -> [Entry] {
         AX.wake(app.processIdentifier)
         let pid = app.processIdentifier
+        if ["", "result", "link"].contains(noun.lowercased()), let page = await WebPage.address(app), WebPage.isResults(page) {
+            let results = await SearchResults.visible(in: app, page: page)
+            if !results.isEmpty { return results.map { (SearchResults.item($0), $0.item.frame) } }
+        }
         let controls = await ControlTools.controls(pid, limit: 400)
         let wantsVideos = noun.lowercased().contains("video") || noun.lowercased().contains("thumbnail")
         return await Task.detached(priority: .userInitiated) { () -> [Entry] in

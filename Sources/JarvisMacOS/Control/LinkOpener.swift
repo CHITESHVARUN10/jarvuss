@@ -10,6 +10,10 @@ enum LinkOpener {
         /// The words that lead to the address, such as "Hugging Face".
         let name: String
         let item: ScreenElement
+        /// In the bar at the top, a menu or the foot of a page, not its content.
+        var isAround = false
+        /// A headline is or holds this link, as on every result of a search.
+        var headline: String?
     }
     /// "Open that link in Brave" means the one spoken of a moment ago.
     private static var last: (link: Link, pid: pid_t, at: Date)?
@@ -28,19 +32,22 @@ enum LinkOpener {
             else if !isBrowser(found) { return failed("\(browser) can’t open links.") }
         }
         // "The first link" of a search is its first result, whatever else the page links to.
-        if number != 0, chosen == nil, WebPage.isResults(await WebPage.address(app)) {
-            let result = await PageEntries.open(number, "result")
-            if result.success { return result }
+        let page = await WebPage.address(app)
+        if number != 0, chosen == nil, let page, WebPage.isResults(page) {
+            return ScreenMarks.shared.numbers.isEmpty ? await SearchResults.open(number, in: app, page: page) : await PageEntries.open(number, "result")
         }
         if number == 0, let link = known(name, in: app) { return await follow(link, in: chosen, from: app) }
         if AX.wake(app.processIdentifier) { try? await Task.sleep(for: .milliseconds(800)) }
         let links = await visible(in: app)
         guard !Task.isCancelled, FrontApp.shared.target == app else { return failed("Stopped.") }
-        let found: [Link]
+        var found: [Link]
         if number != 0 {
-            let index = number < 0 ? links.count - 1 : number - 1
-            found = links.indices.contains(index) ? [links[index]] : []
+            let content = Self.content(links, of: page), index = number < 0 ? content.count - 1 : number - 1
+            found = content.indices.contains(index) ? [content[index]] : []
         } else { found = name.isEmpty || name == "this" ? links : match(name, in: links) }
+        // After a search, "the Spotify link" is the first result with that name.
+        if number == 0, found.count != 1 || !name.isEmpty, name != "this", let page, WebPage.isResults(page),
+           let result = match(name, in: await SearchResults.visible(in: app, page: page)).first { found = [result] }
         guard let link = found.first else {
             // On a page of search results, the first link is the first result.
             if number > 0, chosen == nil, DesktopController.browsers.contains(app.bundleIdentifier ?? "") { return await PageEntries.open(number, "result") }
@@ -54,6 +61,14 @@ enum LinkOpener {
             return failed("Which link? Say “click 1” or another number.")
         }
         return await follow(link, in: chosen, from: app)
+    }
+
+    /// What people count as links: not the logo, which leads to the start page, and not the menus.
+    nonisolated static func content(_ links: [Link], of page: URL?) -> [Link] {
+        let own = links.filter { link in
+            !link.isAround && !(link.url.host() == page?.host() && ["", "/"].contains(link.url.path()) && link.url.query() == nil)
+        }
+        return own.isEmpty ? links : own
     }
 
     /// The links that carry numbers now, and the browser asked for.
@@ -129,7 +144,8 @@ enum LinkOpener {
     }
 
     /// Links and written addresses in the front window, from top to bottom.
-    static func visible(in app: NSRunningApplication) async -> [Link] {
+    /// `written` false is for searches: it brings the notes that mark advertisements, and leaves out addresses in plain text, which may lie inside a link and stand for it.
+    static func visible(in app: NSRunningApplication, written: Bool = true) async -> [Link] {
         let pid = app.processIdentifier
         return await Task.detached(priority: .userInitiated) { () -> [Link] in
             let root = AXUIElementCreateApplication(pid)
@@ -137,34 +153,42 @@ enum LinkOpener {
             guard let window = AX.element(root, kAXFocusedWindowAttribute) ?? AX.element(root, kAXMainWindowAttribute), let bounds = AX.frame(window) else { return [] }
             let names = [kAXRoleAttribute, kAXSubroleAttribute, "AXProtectedContent", kAXURLAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
                          kAXValueAttribute, kAXChildrenAttribute, kAXPositionAttribute, kAXSizeAttribute]
-            var queue = [window], next = 0, found: [Link] = []
+            var queue = [(item: window, isAround: false, inHeading: false)], next = 0, found: [Link] = []
             let deadline = ContinuousClock.now + .milliseconds(1800)
             while next < queue.count, next < 6000, ContinuousClock.now < deadline {
-                let element = queue[next]
+                let (element, around, inHeading) = queue[next]
                 next += 1
                 AXUIElementSetMessagingTimeout(element, 0.3)
                 var raw: CFArray?
                 guard AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &raw) == .success, let values = raw as? [AnyObject], values.count == names.count,
                       let role = values[0] as? String, values[1] as? String != "AXSecureTextField", values[2] as? Bool != true, !ScreenReader.isField(role) else { continue }
-                queue += values[7] as? [AXUIElement] ?? []
+                let isAround = around || ["AXLandmarkNavigation", "AXLandmarkBanner", "AXLandmarkContentInfo", "AXLandmarkSearch"].contains(values[1] as? String ?? "")
+                queue += (values[7] as? [AXUIElement] ?? []).map { ($0, isAround, role == "AXHeading") }
                 guard role != "AXWindow", let at = AX.point(values[8]), let size = AX.size(values[9]), size.width > 2, size.height > 2,
                       bounds.contains(CGPoint(x: at.x + size.width / 2, y: at.y + size.height / 2)) else { continue }
                 let item = ScreenElement(element: element, label: String((values[4...6].compactMap { $0 as? String }.first { !$0.isEmpty } ?? "").prefix(200)), role: role, frame: CGRect(origin: at, size: size))
                 if role == "AXLink", let url = values[3] as? URL {
-                    if isWeb(url) { found.append(Link(url: url, name: item.label.isEmpty ? ScreenReader.identity(element).name : item.label, item: item)) }
+                    let name = item.label.isEmpty ? ScreenReader.identity(element).name : item.label
+                    // Only a search asks for headlines, and it asks without written addresses.
+                    let headline = written ? nil : ScreenReader.headline(values[7] as? [AXUIElement] ?? []) ?? ScreenReader.resultTitle(name) ?? (inHeading && !name.isEmpty ? name : nil)
+                    if isWeb(url) { found.append(Link(url: url, name: name, item: item, isAround: isAround, headline: headline)) }
                     continue
                 }
-                guard role != "AXWebArea" else { continue }
+                if !written, let note = values[4...6].lazy.compactMap({ $0 as? String }).first(where: SearchResults.isNote), let url = URL(string: "about:blank") {
+                    found.append(Link(url: url, name: note, item: item))
+                }
+                guard written, role != "AXWebArea" else { continue }
                 let texts = Set(values[4...6].compactMap { $0 as? String }.filter { $0.contains(".") && $0.count < 8000 })
                 for text in texts { found += addresses(in: text).map { Link(url: $0.url, name: $0.name, item: item) } }
             }
+            guard written else { return found }
             // A message, its text and the link inside it all repeat one address. The smallest is the link itself.
             var distinct: [Link] = []
             for link in found.sorted(by: { $0.item.frame.width * $0.item.frame.height < $1.item.frame.width * $1.item.frame.height }) {
                 if let index = distinct.firstIndex(where: { $0.url == link.url && link.item.frame.insetBy(dx: -4, dy: -4).contains($0.item.frame) }) {
                     // The words around a bare address are in the larger text.
                     let own = distinct[index]
-                    if own.name.isEmpty || own.name.contains("://") { distinct[index] = Link(url: own.url, name: link.name, item: own.item) }
+                    if own.name.isEmpty || own.name.contains("://") { distinct[index] = Link(url: own.url, name: link.name, item: own.item, isAround: own.isAround) }
                 } else { distinct.append(link) }
             }
             return distinct.sorted { abs($0.item.frame.minY - $1.item.frame.minY) > 6 ? $0.item.frame.minY < $1.item.frame.minY : $0.item.frame.minX < $1.item.frame.minX }

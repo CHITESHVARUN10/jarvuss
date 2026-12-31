@@ -868,11 +868,17 @@ final class AppState: ObservableObject {
             if livePartial.isEmpty, assistantState == .listening { assistantState = .recording }
             livePartial = transcript
             AutoScroller.shared.hear(transcript)
-            if acceptsFollowUp, LiveControl.shared.isActive, !isTTSSpeaking, LiveTyping.shared.mode == nil, !PromptRecorder.shared.isOn { ScreenAhead.shared.hear(transcript) }
+            if acceptsFollowUp, LiveControl.shared.isActive, !isTTSSpeaking, LiveTyping.shared.mode == nil, !PromptRecorder.shared.isOn {
+                ScreenAhead.shared.hear(transcript)
+                if !commandQueue.isExecuting, !LiveAgent.shared.isBusy, !ActionConfirmation.shared.isWaiting {
+                    CursorPreAim.shared.hear(transcript)
+                }
+            }
             startEarly(transcript)
             return
         }
         // Whatever ends this phrase early, the next one starts fresh.
+        CursorPreAim.shared.finish()
         defer { early.reset() }
         livePartial = ""
         if assistantState == .recording { assistantState = .listening }
@@ -1313,6 +1319,10 @@ final class AppState: ObservableObject {
             guard let self, isLiveListening, !isStoppingMicrophone, !commandQueue.isExecuting else { return false }
             // "Open Safari" may be the start of a routine's name.
             guard !automations.contains(where: { $0.isDisabled != true && $0.keyword.lowercased().hasPrefix(command.lowercased()) }) else { return false }
+            // "Open Spotify" on a page about Spotify may go on: "… link".
+            if let front = FrontApp.shared.target, PageMedia.browserIsInFront, let name = JustOpened.goal(command),
+               let title = AX.element(AXUIElementCreateApplication(front.processIdentifier), kAXFocusedWindowAttribute).flatMap({ AX.string($0, kAXTitleAttribute) }),
+               Set(name).isSubset(of: JustOpened.bare(title)) { return false }
             let exits = sessionExits
             let accepted = commandQueue.enqueue(text: command, priority: .normal) { [weak self] in
                 guard let self else { return }
@@ -1340,11 +1350,19 @@ final class AppState: ObservableObject {
         let literal = request.range(of: #"(?i)^(?:(?:please|can you|could you|now) )*(?:type|dictate|(?:start|keep|continue|resume) (?:typing|writing|dictating))\b"#, options: .regularExpression) != nil
         let whole = literal || corePersonalCommand(raw: request) != nil ? request : TranscriptSanitizer.cleanVoiceSegment(request).map(repairSpokenCommand) ?? request
         assistantLastUsed = Date()
+        // A name that was only guessed by its sound gives way to something on screen that is called what was heard.
+        let heard = literal || corePersonalCommand(raw: request) != nil ? whole : TranscriptSanitizer.cleanVoiceSegment(request) ?? whole
         guard let command = early.finish(whole) else { return appendLog("[Assistant] '\(whole)' already ran.") }
         if command != whole { routineRecorder.expect(rest: command) }
         let exits = sessionExits
         _ = commandQueue.enqueue(text: command, priority: .normal) { [weak self] in
-            await self?.runLiveCommand(command, sessionExits: exits)
+            guard let self else { return }
+            var command = command
+            if command == whole, heard.lowercased() != whole.lowercased(), JustOpened.goal(heard) != nil, let front = FrontApp.shared.target, spokenApps.names.contains(where: { whole.lowercased().hasSuffix($0.lowercased()) }) {
+                let goal = JustOpened.goal(heard)!, shown = await ScreenNames.isShown(goal.joined(separator: " "))
+                if shown, FrontApp.shared.target == front { command = heard; appendLog("[Voice] '\(heard)' is on screen, so it stays as heard.") }
+            }
+            await runLiveCommand(command, sessionExits: exits)
         }
     }
 
@@ -1497,8 +1515,10 @@ final class AppState: ObservableObject {
         lastLiveResult = nil
         let runs = LiveAgent.shared.runs
         let results = commandResults.sink { [weak self] in self?.lastLiveResult = $0 }
-        await runCommand(command)
+        await runCommand(command, live: !isStartingEarly)
         results.cancel()
+        // The list read while the user spoke is from before this.
+        ScreenAhead.shared.forget()
         if !Task.isCancelled, exits == sessionExits, !LiveAgent.shared.isEnabled { extendSessionTimeout(forCommand: command) }
         // The assistant hears what was done without it, so "now the next one" makes sense. Results stay here, because they can name files.
         if runs == LiveAgent.shared.runs, let result = lastLiveResult { LiveAgent.shared.tell(command, result.outcome == CommandOutcome.success.rawValue ? "Jarvis did this directly." : "Jarvis tried this directly, and it failed.") }

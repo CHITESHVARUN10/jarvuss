@@ -226,14 +226,21 @@ before sharing. Stopping/cancelling cannot undo completed actions.
     the GitHub and YouTube tabs” closes them by name. “Close all the other tabs”
     keeps the one in front. “Go back” in a tab that a page opened closes it and
     returns to the tab before. On a page of search results, “open the first link”
-    opens the first result.
+    opens the first result, never the logo, a menu or an advertisement.
+  - After a click opened a menu, name what is in it: “open my profile picture”,
+    then “account”. Jarvis looks there first, before apps with a similar name.
+    “Open my profile” clicks through that menu by itself.
   - “Take a screenshot” copies the screen, with its marks and without the orb, so you
     can paste it anywhere. “Save a screenshot to the desktop” makes a file instead.
   - “List the Wi-Fi networks” writes the list on a card you can drag, copy or close.
   - “Point at every element and tell me what it does” puts a number on each important
     part and explains the numbers on a card. “Click 3” then clicks that one.
   - “Search …” uses the search field of the app in front; in a browser it searches
-    the web. “The first option” after that means the first result.
+    the web, in Finder your files and in Spotify its music. Naming a place always
+    wins: “search for invoices in Finder”, “search Spotlight for calculator”,
+    “search for shoes on Google”. “The first option” after that means the first result.
+  - Jarvis’s cursor sets off while you are still naming a button it can see. It only
+    clicks once the sentence is finished.
   - A pause in the middle of a request is fine, and “no, I meant …” corrects it.
     Within half a minute of a request, short remarks may be sent to the assistant
     too, which ignores what was not meant for it.

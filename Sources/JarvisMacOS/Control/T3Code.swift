@@ -296,7 +296,23 @@ enum T3Code {
                 return await element(in: now.element, where: { $0.name == (settles ? "Settle thread" : "Snooze thread") })
             }
             if let problem = await press(button, app, activity, again: again) { return problem }
-            return done(settles ? "Settled \(shown)." : "Pick how long to snooze \(shown).")
+            guard settles else { return done("Pick how long to snooze \(shown).") }
+            // The list may be drawn anew at that moment, and a press on the old button does nothing.
+            for attempt in 0..<2 {
+                for _ in 0..<10 {
+                    if let rows = await read(app)?.rows, !rows.isEmpty, await again() == nil { return done("Settled \(shown).", verified: true) }
+                    try? await Task.sleep(for: .milliseconds(80))
+                }
+                guard attempt == 0, let fresh = await again() else { continue }
+                // Chrome can accept a press and lose it. A click goes another way, if nothing lies over the button.
+                if let box = AX.frame(fresh), let frame = window(app).flatMap(AX.frame),
+                   let hit = await ScreenReader.hit(AXUIElementCreateApplication(app.processIdentifier), at: CGPoint(x: box.midX, y: box.midY)),
+                   CFEqual(hit, fresh) || AX.element(hit, kAXParentAttribute).map({ CFEqual($0, fresh) }) == true {
+                    guard !activity.happened, !Task.isCancelled, FrontApp.shared.hasKeys(app) else { return stopped }
+                    _ = await PageScroller.click(app, at: CGPoint(x: box.midX, y: box.midY), in: frame)
+                } else if let problem = await press(fresh, app, activity, again: again) { return problem }
+            }
+            return failed("I pressed Settle, but \(shown) is still open.")
         case .threadPin:
             if !row.isCurrent { let opened = await open(row, app, activity); if opened.verification != .verified { return opened } }
             return await key("thread.pin", wish: 0, app, activity, done: "Pinned or unpinned \(shown).")

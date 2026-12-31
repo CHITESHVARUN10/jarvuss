@@ -13,6 +13,11 @@ final class JarvisCursor {
     private let tag = CALayer()
     private var rings: [CALayer] = []
     private var position: CGPoint?
+    private var flight: CursorMotion.Flight?
+    private var activeScreenFrame: CGRect?
+    private var flightGeneration: UInt64 = 0
+    private var previewGeneration: UInt64?
+    private var holding = false
     private var hideTask: Task<Void, Never>?
     /// Where the person sent it by voice, while it still shows.
     private(set) var placed: CGPoint?
@@ -45,60 +50,157 @@ final class JarvisCursor {
     private static let mint = NSColor(srgbRed: 0.45, green: 0.93, blue: 0.84, alpha: 1)
     private static let blue = NSColor(srgbRed: 0.36, green: 0.52, blue: 1, alpha: 1)
 
-    /// Glides to a point in Accessibility coordinates. Returns false when the
-    /// person took over before it arrived.
+    /// Begins moving toward `target` immediately without waiting for arrival.
+    /// Used for speculative pre-aim while a sentence is still being spoken; never clicks.
+    func preAim(to target: CGPoint, activity: UserActivity) {
+        guard !holding, placed == nil, !activity.happened,
+              flight == nil || previewGeneration == flightGeneration,
+              let launched = launchFlight(to: target, isBrisk: false) else { return }
+        previewGeneration = launched.generation
+        fade(after: 1.4)
+        Task {
+            let arrived = await CursorMotion.waitForArrival(
+                remaining: { launched.flight.endsAt - CACurrentMediaTime() },
+                interrupted: { self.flightGeneration != launched.generation || activity.happened })
+            if !arrived, flightGeneration == launched.generation { stop() }
+        }
+    }
+
+    func finishPreview() {
+        if previewGeneration == flightGeneration { fade(after: 0.35) }
+    }
+
+    /// Only the latest committed flight can report arrival. A pre-aim that
+    /// reached the same point has already paid the visible travel time.
     func glide(to target: CGPoint, activity: UserActivity, isBrisk: Bool = false) async -> Bool {
-        guard let screen = prepare(for: target) else { return !activity.happened }
+        guard !Task.isCancelled, !activity.happened else { return false }
+        // Without a display to draw on, there is nothing to wait for.
+        guard let launched = launchFlight(to: target, isBrisk: isBrisk) else { return true }
+        previewGeneration = nil
+        let arrived = await CursorMotion.waitForArrival(
+            remaining: { launched.flight.endsAt - CACurrentMediaTime() },
+            interrupted: { self.flightGeneration != launched.generation || activity.happened })
+        // The render server may be a frame behind the host clock, so a press waits
+        // for the tip. A display that never draws it must not stop the work.
+        let limit = launched.flight.endsAt + 0.10
+        while arrived, flightGeneration == launched.generation, !activity.happened,
+              !Task.isCancelled, CACurrentMediaTime() < limit, !tipHasArrived {
+            try? await Task.sleep(for: .milliseconds(4))
+        }
+        guard flightGeneration == launched.generation else { return false }
+        guard arrived, !activity.happened, !Task.isCancelled else { stop(); return false }
+        flight = nil
+        return true
+    }
+
+    private var tipHasArrived: Bool {
+        guard let visible = body.presentation(), visible.opacity > 0 else { return false }
+        return hypot(visible.position.x - body.position.x, visible.position.y - body.position.y) <= 3
+    }
+
+    private func launchFlight(to target: CGPoint, isBrisk: Bool) -> (flight: CursorMotion.Flight, generation: UInt64)? {
+        guard let screen = prepare(for: target) else { return nil }
         let end = local(target, in: screen), hidden = body.opacity == 0
-        // From where it is now, even halfway through another move.
-        let start = hidden ? position.map { local($0, in: screen) } ?? CGPoint(x: end.x + 170, y: end.y - 120)
-                           : body.presentation()?.position ?? body.position
-        position = target
-        let distance = hypot(end.x - start.x, end.y - start.y)
+        let now = CACurrentMediaTime()
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let duration = still ? 0.05 : min(0.52, 0.2 + distance / 3600) * (isBrisk ? 0.45 : 1)
+
+        // Carry an active flight across display boundaries by mapping its
+        // current position into the destination display's local coordinates.
+        let activeFlight: CursorMotion.Flight?
+        if !hidden, let current = flight, current.isActive(at: now) {
+            if activeScreenFrame == screen.frame {
+                activeFlight = current
+            } else if let prevFrame = activeScreenFrame {
+                let offsetX = prevFrame.minX - screen.frame.minX
+                let offsetY = prevFrame.minY - screen.frame.minY
+                activeFlight = CursorMotion.Flight(
+                    start: CGPoint(x: current.start.x + offsetX, y: current.start.y + offsetY),
+                    end: CGPoint(x: current.end.x + offsetX, y: current.end.y + offsetY),
+                    startVelocity: current.startVelocity,
+                    startedAt: current.startedAt,
+                    duration: current.duration,
+                    bend: current.bend
+                )
+            } else {
+                activeFlight = nil
+            }
+        } else {
+            activeFlight = nil
+        }
+
+        let fallbackStart = hidden || activeScreenFrame != screen.frame
+            ? position.map { local($0, in: screen) } ?? CGPoint(x: end.x + 150, y: end.y - 100)
+            : body.presentation()?.position ?? body.position
+
+        let planned = CursorMotion.plan(
+            from: fallbackStart,
+            to: end,
+            current: activeFlight,
+            now: now,
+            isBrisk: isBrisk,
+            reduceMotion: still
+        )
+        position = target
+        activeScreenFrame = screen.frame
+        flightGeneration &+= 1
+        let generation = flightGeneration
+
+        if planned.reused {
+            flight = planned.flight
+            return (planned.flight, generation)
+        }
+
+        flight = planned.flight
         set { $0.position = end; $0.opacity = 1 }
-        if !still, distance > 2 {
+        if !still, planned.flight.duration > 0 {
             let move = CAKeyframeAnimation(keyPath: "position")
-            move.values = Self.path(from: start, to: end).map { NSValue(point: $0) }
+            move.values = planned.flight.samplePoints().map { NSValue(point: $0) }
             move.calculationMode = .linear
-            move.duration = duration
+            move.duration = planned.flight.duration
+            move.beginTime = body.convertTime(now, from: nil)
             body.add(move, forKey: "move")
             // It leans into the move and settles upright.
             let lean = CAKeyframeAnimation(keyPath: "transform.rotation.z")
-            let angle = max(-0.22, min(0.22, (start.x - end.x) / 2200))
-            lean.values = [0, angle, angle * 0.6, 0]
-            lean.keyTimes = [0, 0.3, 0.75, 1]
-            lean.duration = duration + 0.08
+            let angle = max(-0.22, min(0.22, (planned.flight.start.x - end.x) / 2200))
+            lean.values = [0, angle, angle * 0.55, 0]
+            lean.keyTimes = [0, 0.28, 0.72, 1]
+            lean.duration = planned.flight.duration + 0.04
             arrow.add(lean, forKey: "lean")
+        } else {
+            body.removeAnimation(forKey: "move")
         }
         if hidden { fadeIn() }
-        let deadline = ContinuousClock.now + .seconds(duration)
-        while ContinuousClock.now < deadline {
-            if activity.happened || Task.isCancelled { stop(); return false }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return !activity.happened && !Task.isCancelled
+        return (planned.flight, generation)
     }
 
-    /// A gentle arc, slow at both ends, like a hand moving a mouse.
-    static func path(from start: CGPoint, to end: CGPoint, steps: Int = 48) -> [CGPoint] {
-        let dx = end.x - start.x, dy = end.y - start.y, bend = min(0.12, 40 / max(hypot(dx, dy), 1))
-        let middle = CGPoint(x: (start.x + end.x) / 2 - dy * bend, y: (start.y + end.y) / 2 + dx * bend)
-        return (0...steps).map { step in
-            let time = CGFloat(step) / CGFloat(steps)
-            let t = time * time * time * (time * (time * 6 - 15) + 10), u = 1 - t
-            return CGPoint(x: u * u * start.x + 2 * u * t * middle.x + t * t * end.x, y: u * u * start.y + 2 * u * t * middle.y + t * t * end.y)
-        }
+    /// A fast-start smooth arc from rest, kept for compatibility and tests.
+    static func path(from start: CGPoint, to end: CGPoint, steps: Int = 112) -> [CGPoint] {
+        let distance = hypot(end.x - start.x, end.y - start.y)
+        let bend = min(0.10, 32 / max(distance, 1))
+        let sample = CursorMotion.Flight(
+            start: start,
+            end: end,
+            startVelocity: .zero,
+            startedAt: 0,
+            duration: max(0.06, CursorMotion.duration(distance: distance, isBrisk: false, reduceMotion: false)),
+            bend: bend
+        )
+        return sample.samplePoints(steps: steps)
     }
 
     /// The hand closes while it holds something.
-    func hold(_ holds: Bool) { set { [arrow] _ in arrow.transform = holds ? CATransform3DMakeScale(0.82, 0.82, 1) : CATransform3DIdentity } }
+    func hold(_ holds: Bool) {
+        holding = holds
+        set { [arrow] _ in arrow.transform = holds ? CATransform3DMakeScale(0.82, 0.82, 1) : CATransform3DIdentity }
+    }
 
     /// Keeps up with what it holds, without an animation of its own.
     func carry(to target: CGPoint) {
         guard let screen = prepare(for: target) else { return }
         position = target
+        flight = nil
+        activeScreenFrame = screen.frame
+        flightGeneration &+= 1
         body.removeAnimation(forKey: "move")
         let end = local(target, in: screen)
         set { $0.position = end }
@@ -184,6 +286,10 @@ final class JarvisCursor {
     func stop() {
         hideTask?.cancel()
         placed = nil
+        flight = nil
+        activeScreenFrame = nil
+        previewGeneration = nil
+        flightGeneration &+= 1
         clearRings()
         body.removeAllAnimations()
         arrow.removeAllAnimations()
@@ -201,7 +307,7 @@ final class JarvisCursor {
     private func fadeIn() {
         let show = CABasicAnimation(keyPath: "opacity")
         show.fromValue = 0
-        show.duration = 0.14
+        show.duration = 0.07
         body.add(show, forKey: "opacity")
     }
 

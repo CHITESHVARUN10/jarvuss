@@ -149,9 +149,11 @@ final class LiveControl: ObservableObject {
         var matches = ScreenReader.matchOnPage(spoken, noun: noun, in: elements)
         if matches.isEmpty {
             // A page that was only just woken needs time to appear.
-            for _ in 0..<(AX.wake(app.processIdentifier) ? 8 : pressed.duration(to: .now) < .seconds(4) ? 5 : 1) where matches.isEmpty {
+            // Retry once quickly, retaining the old time budget for slow pages.
+            let attempts = AX.wake(app.processIdentifier) ? 8 : pressed.duration(to: .now) < .seconds(4) ? 5 : 1
+            for index in 0...attempts where matches.isEmpty {
                 guard !Task.isCancelled, !activity.happened, session == started else { return Self.interrupted }
-                try? await Task.sleep(for: .milliseconds(400))
+                try? await Task.sleep(for: .milliseconds(index == 0 ? 100 : index == 1 ? 300 : 400))
                 matches = ScreenReader.matchOnPage(spoken, noun: noun, in: await ScreenReader.elements(pid: app.processIdentifier))
             }
         }
@@ -160,7 +162,12 @@ final class LiveControl: ObservableObject {
         guard let item = matches.first else {
             return ControllerResult(message: "I can’t find ‘\(spoken)’ in \(name).", success: false)
         }
-        guard matches.count == 1 else {
+        // Of several with that name, the one in the menu that just opened is meant.
+        if matches.count > 1 {
+            let new = await JustOpened.shared.current(in: app), here = matches.filter { match in new.contains { CFEqual($0.element, match.element) || $0.frame == match.frame } }
+            if here.count == 1 { matches = here }
+        }
+        guard matches.count == 1, let item = matches.first else {
             PageEntries.show(matches.map { ($0, $0.frame) }, numbered: true, small: true, in: app)
             return ControllerResult(message: "\(name) has \(matches.count) controls named ‘\(item.label.prefix(60))’. Say “click 1” or another number.", success: false)
         }
@@ -185,9 +192,14 @@ final class LiveControl: ObservableObject {
         guard let target = row ?? button else {
             return ControllerResult(message: "‘\(label)’ can’t be clicked this way yet.", success: false)
         }
+        // Snapshot the window fingerprint while the cursor travels instead of waiting after arrival.
+        let preCheck = Task { await EffectCheck(app, target) }
+        defer { preCheck.cancel() }
         let identity = ScreenReader.identity(target), inner = ScreenReader.name(item.element)
+        async let seen = JustOpened.before(app)
         guard await cursor.glide(to: CGPoint(x: item.frame.midX, y: item.frame.midY), activity: activity) else { return Self.interrupted }
         defer { cursor.fade() }
+        let before = await seen
         // An unlabelled control gives no way to know what it does.
         if label.isEmpty || identity.isRisky || coreIsRiskyControl(label: item.label) || coreIsRiskyControl(label: inner) {
             confirmed = true
@@ -200,7 +212,7 @@ final class LiveControl: ObservableObject {
             // Answering the question used the mouse, so watching starts again.
             activity = UserActivity()
         }
-        let check = await EffectCheck(app, target)
+        let check = confirmed ? await EffectCheck(app, target) : await preCheck.value
         let state = UndoJournal.switchState(target)
         // The screen may have changed while the cursor moved or the question was open.
         guard let now = AX.frame(item.element), now.distance(to: item.frame) < 6,
@@ -223,6 +235,8 @@ final class LiveControl: ObservableObject {
             return ControllerResult(message: "\(app.localizedName ?? "The app") didn’t accept the click on ‘\(label)’.", success: false)
         }
         pressed = .now
+        ScreenAhead.shared.forget()
+        JustOpened.shared.watch(app, before: before)
         if state != nil { UndoJournal.shared.pressed(target, label: label, before: state) }
         else if confirmed { UndoJournal.shared.cannotUndo(label.isEmpty ? "that click" : "clicking ‘\(label)’") }
         return await check.changed(within: .milliseconds(700)) ? ControllerResult(message: "Clicked ‘\(label)’.", success: true, verification: .verified)

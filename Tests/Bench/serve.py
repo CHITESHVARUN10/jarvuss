@@ -8,6 +8,8 @@ class Sites(http.server.BaseHTTPRequestHandler):
         host = self.headers.get("Host", "").split(":")[0]
         if host == "www.google.com" and self.path.startswith("/search"): name = "results.html"
         elif host in ("docs.new", "doc.new") or host == "docs.google.com" and self.path.startswith("/document/"): name = "document.html"
+        elif host == "search.brave.com": name = "results2.html"
+        elif host == "music.test": name = "menu.html"
         elif host == "paint.test": name = "paint.html"
         else: name = None
         body = (HERE / name).read_bytes() if name else f"<title>Site {host}{self.path}</title><h1>{host}</h1><p><a href='https://opened.test/' target='_blank'>Switch accounts</a>".encode()

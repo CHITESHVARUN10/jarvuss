@@ -23,6 +23,7 @@ enum ScreenNames {
     /// True when a button, link or box in front is called exactly this.
     static func isShown(_ text: String) async -> Bool {
         guard let phrase = bare(text) else { return false }
+        if await JustOpened.shared.match(text) != nil { return true }
         return await controls().contains { LiveEndpoint.words($0.label).joined(separator: " ") == phrase }
     }
 
@@ -30,6 +31,8 @@ enum ScreenNames {
     static func meant(_ text: String, instead: [PlannedAction]?) async -> PlannedAction? {
         guard LiveControl.shared.isActive, let app = FrontApp.shared.target, !DesktopController.isTerminal(app) else { return nil }
         let open = instead ?? []
+        // What a click just opened comes before apps and pages with that name.
+        if let item = await JustOpened.shared.match(text) { return .desktop(DesktopCommand(op: .click, target: item.label)) }
         // "Skip" and "next" are for the player only while no such button is in front.
         let transport = open.count == 1 && isTransport(open[0])
         if open.isEmpty || transport || open.allSatisfy(\.isQuestion), let phrase = bare(unpressed(text)), await isShown(phrase) {

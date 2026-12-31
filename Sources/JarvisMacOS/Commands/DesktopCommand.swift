@@ -286,6 +286,8 @@ struct DesktopCommand: Equatable, CustomStringConvertible {
         if op == .openEntry, target.isEmpty { return "Click number \(value)" }
         if op == .openEntry { return "Open \(target) \(value < 0 ? "at the end" : "\(value)")" }
         if [.markNumber, .markOutline].contains(op) { return "\(op.title) \(target.isEmpty ? "things on the page" : target)" }
+        if op == .spotlight, !target.isEmpty { return "Search Spotlight for ‘\(target)’" }
+        if op == .searchChats, place == "Spotify" { return "Search Spotify for ‘\(target)’" }
         return target.isEmpty ? op.title : "\(op.title) ‘\(target)’"
     }
 }

@@ -120,7 +120,8 @@ enum PageScroller {
             guard await send(pid, window: window, at: point, in: frame, down: down, right: right, activity) else { return .stopped }
             guard !blind, !before.isEmpty else { return .unknown }
             // The wheel turned for a while, but a browser may tell the new places a little later.
-            for _ in 0..<12 {
+            // Taking a late answer for the end of a list would turn it back again.
+            for _ in 0..<(x == pane.places.last ? 24 : 12) {
                 if await moved(before) { return .moved }
                 try? await Task.sleep(for: .milliseconds(40))
             }

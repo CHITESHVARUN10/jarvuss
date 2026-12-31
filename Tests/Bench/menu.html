@@ -1,0 +1,10 @@
+<!doctype html><title>Music start</title>
+<style>body{font:15px system-ui;margin:20px}#m{position:absolute;right:20px;top:60px;width:240px;background:#eee;padding:8px}#m a{display:block;padding:8px}#p{position:absolute;right:20px;top:14px}</style>
+<a href="https://music.test/">Music home</a><button id="p" aria-label="Open user navigation menu" aria-haspopup="menu">C</button>
+<h2><a href="https://music.test/help">Account help and profile questions</a></h2>
+<div id="songs"></div><div id="root"></div>
+<script>
+songs.innerHTML=Array.from({length:40},(_,i)=>`<p><button>Play song ${i+1}</button> <a href="https://music.test/song${i}">Song ${i+1}</a></p>`).join('')
+p.onclick=()=>{root.innerHTML=root.innerHTML?'':`<div id="m" role="menu">${['Account','Profile','Recents','Settings','Log out'].map(n=>`<a role="menuitem" href="#" data-n="${n}">${n}${n=='Account'?'<svg role="img" aria-label="opens in a new tab" width="12" height="12"><rect width="12" height="12"/></svg>':''}</a>`).join('')}</div>`
+document.querySelectorAll('#m a').forEach(a=>a.onclick=e=>{e.preventDefault();root.innerHTML='';document.title=a.dataset.n+' page'})}
+</script>

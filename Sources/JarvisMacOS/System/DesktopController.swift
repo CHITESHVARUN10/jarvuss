@@ -35,7 +35,7 @@ final class DesktopController {
         case .openItems: return await ListPicker.open(command.target.split(separator: "|").map(String.init), kind: command.place)
         case .selectItems: return await ListPicker.select(command.target.split(separator: "|").map(String.init), kind: command.place, .init(rawValue: command.value) ?? .replace)
         case .panelAccept, .panelCancel, .panelFolder: return await FilePanel.perform(command)
-        case .spotlight: return await openSpotlight()
+        case .spotlight: return command.target.isEmpty ? await openSpotlight() : await searchSpotlight(command.target)
         case .scrollTop, .scrollBottom: return await scrollToEnd(op)
         case .closeNamedTab: return await BrowserTabs.close(command.target.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) })
         case .closeOtherTabs: return await BrowserTabs.closeOthers(command.target.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) })
@@ -69,6 +69,11 @@ final class DesktopController {
         case .mediaSeek, .mediaJump, .mediaSpeed, .mediaPlay, .mediaPause, .mediaMute, .mediaUnmute, .mediaRestart, .skipAd, .mediaNext, .mediaPrevious, .mediaFullscreen, .captions:
             return await player(command)
         case _ where op.isThread: return await T3Code.perform(command)
+        case .searchChats where command.place == "Spotify":
+            guard let words = command.target.addingPercentEncoding(withAllowedCharacters: .alphanumerics), let url = URL(string: "spotify:search:\(words)"),
+                  NSWorkspace.shared.open(url) else { return failed("Spotify isn’t installed.") }
+            for _ in 0..<50 where FrontApp.shared.target?.bundleIdentifier != "com.spotify.client" { try? await Task.sleep(for: .milliseconds(60)) }
+            return FrontApp.shared.target?.bundleIdentifier == "com.spotify.client" ? done("Searched Spotify for ‘\(command.target)’.") : .unchecked("Sent the search to Spotify.")
         case .openChat, .searchChats:
             let front = FrontApp.shared.target?.localizedName?.filter { $0.isLetter } ?? ""
             let app = !command.place.isEmpty ? command.place : ChatOpener.supports(front) ? front : "WhatsApp"
@@ -77,7 +82,10 @@ final class DesktopController {
         case .pressKey: return await press(command.target)
         case .fillForm: return await FormFiller.perform(command)
         case .typeText: return await type(command.target, into: command.place, submits: command.value == 1)
-        case .click: return await LiveControl.shared.click(command.target, noun: command.place)
+        case .click:
+            let result = await LiveControl.shared.click(command.target, noun: command.place)
+            guard result.success, let app = FrontApp.shared.target, let item = await JustOpened.shared.next(for: ActionExecutor.spoken, after: command.target) else { return result }
+            return await LiveControl.shared.press(item, in: app)
         case .point: return await LiveControl.shared.point(command.target, noun: command.place)
         case .moveCursor:
             // "A little down" means the page unless the cursor was moved just before.
@@ -447,6 +455,22 @@ final class DesktopController {
             try? await Task.sleep(for: .milliseconds(40))
         }
         return failed("Spotlight didn’t open. Its shortcut may be turned off in System Settings.")
+    }
+
+    /// Spotlight never tells other apps what its field holds, so the words are typed once and not checked.
+    private func searchSpotlight(_ query: String) async -> ControllerResult {
+        let wasOpen = FrontApp.shared.overlay != nil, activity = UserActivity(), opened = await openSpotlight()
+        guard opened.success, let app = FrontApp.shared.overlay else { return opened }
+        for _ in 0..<10 {
+            if await ScreenReader.elements(pid: app.processIdentifier).contains(where: { ScreenReader.isField($0.role) }) { break }
+            try? await Task.sleep(for: .milliseconds(60))
+        }
+        // Words from an earlier search are replaced.
+        if wasOpen { _ = await KeySender.press("cmd+a") }
+        guard !activity.happened, !Task.isCancelled, FrontApp.shared.overlay == app else { return failed("Stopped, because you took over.") }
+        guard KeySender.write(query) else { return failed("Spotlight didn’t take the words.") }
+        try? await Task.sleep(for: .milliseconds(150))
+        return FrontApp.shared.overlay == app ? .unchecked("Searched Spotlight for ‘\(query)’.") : failed("Spotlight closed before the search. Try again.")
     }
 
     private func closeOverlay() async -> ControllerResult {

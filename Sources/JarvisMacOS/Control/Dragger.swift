@@ -42,7 +42,7 @@ enum Dragger {
         cursor.press()
         cursor.hold(true)
         defer { cursor.hold(false); cursor.fade() }
-        try? await Task.sleep(for: .milliseconds(140))
+        try? await Task.sleep(for: .milliseconds(50))
         UndoJournal.shared.record("moving \(label)") {
             AX.set(window, size: start.size); AX.set(window, position: start.origin)
             return await UndoJournal.wait { AX.frame(window).map { $0.distance(to: start) <= 12 } ?? false }
@@ -215,9 +215,11 @@ enum Dragger {
             guard await ActionConfirmation.shared.ask("Drag ‘\(names.item.prefix(40))’ to \(destination)?", detail: "In \(app.localizedName ?? "this app")", action: "Drag") else { return failed("Didn’t drag it.") }
             activity = UserActivity()
         }
+        let preCheck = Task { await EffectCheck(app, source.element) }
+        defer { preCheck.cancel() }
         guard await cursor.glide(to: from, activity: activity) else { return stopped }
         defer { cursor.hold(false); cursor.fade() }
-        let check = await EffectCheck(app, source.element)
+        let check = await preCheck.value
         guard await hit(from) == source, await hit(to) == goal, FrontApp.shared.hasKeys(app), !activity.happened, !Task.isCancelled,
               let mouse = PageScroller.Mouse(app, in: frame) else { return stopped }
         cursor.press()

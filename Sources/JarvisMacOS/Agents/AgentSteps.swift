@@ -268,6 +268,9 @@ enum AgentSteps {
     - Use only names from the latest list. After opening an app or page you have not seen, write @look and stop.
     - Write every step you are sure of in one go. Use @look only when the next step depends on what appears.
     - Do every part of the request. After "click X and then Y", clicking X alone is not done: if Y is not in the list yet, write @look after clicking X, then click Y.
+    - "Open my profile", "go to my account" or "open the settings of this site" name a place, and getting there can take several clicks. A click on a profile picture or ⋮ only opens a menu: write @look after it, then click the right entry. Say it is open only when the page itself is.
+    - "The first link" on a page means the first one of its content or results, never the logo, the menu or the search engine’s own links at the top.
+    - After a click opened a menu, a short request such as "account" or "open settings" means the entry in that menu.
     - If a step fails, Jarvis skips the rest and tells you why. Choose another way. Do not repeat the same step.
     - "The first option", "the second one" and similar words mean the first, second and so on of the things the user is looking at, counted from the top. After a search these are the results below the search field, never the search field, its clear button or a filter.
     - "Outline", "mark", "point at" or "show me" things on screen means drawing on them, not a list. For "all the videos" write @outline videos; for "every button", @outline #12 #15 #18.

@@ -33,6 +33,16 @@ final class ScreenAhead {
         })
     }
 
+    /// A speculative pointer can borrow a pending read. It never consumes the
+    /// list or makes the final command wait on its own work.
+    func preview(_ pid: pid_t) async -> [ScreenElement]? {
+        guard let last = reading, last.pid == pid else { return nil }
+        let items = await last.items.value
+        guard !Task.isCancelled, reading?.at == last.at,
+              last.at.duration(to: .now) < .seconds(3) else { return nil }
+        return items
+    }
+
     /// The list, if it still belongs to what is in front. Each one is used once, unless it was only looked at.
     func take(_ kind: Kind, _ pid: pid_t, keeps: Bool = false) async -> [ScreenElement]? {
         guard let last = reading else { return nil }

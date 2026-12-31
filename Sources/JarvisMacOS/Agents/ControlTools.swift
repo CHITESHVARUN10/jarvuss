@@ -193,6 +193,8 @@ final class ControlTools {
     }
     /// Every control of the app when it was last read, to tell what is new.
     private var lastSeen: (pid: pid_t, items: Set<CFHashCode>)?
+    /// What the last step clicked, when it was a click.
+    private(set) var clicked: String?
     /// Where the caret was in the last list, until a step of the assistant moves it.
     private var listedFocus: AXUIElement?
     private var turn: Turn?
@@ -260,7 +262,10 @@ final class ControlTools {
         let filled = focus.map { ScreenReader.isField($0.element) && !(AX.string($0.element, kAXValueAttribute) ?? "").isEmpty } ?? false
         shown = elements.count
         let list = screen.replace(pid: app.processIdentifier, elements: elements, scale: scale, focus: focus, focusHasText: filled)
-        return "Front app: \(app.spokenName ?? "unknown")\(scale.map { ", window \(Int($0.size.width)) by \(Int($0.size.height))" } ?? "")\n" + context(app, scale) + "\n" + list
+        let new = await JustOpened.shared.current(in: app).filter { item in all.contains { CFEqual($0.element, item.element) } }.map { "‘\($0.label.prefix(40))’" }
+        let opened = new.isEmpty ? "" : "The last click opened this, and the user most likely means something in it: \(new.prefix(25).joined(separator: ", "))\n"
+        guard ready(turn) else { return nil }
+        return "Front app: \(app.spokenName ?? "unknown")\(scale.map { ", window \(Int($0.size.width)) by \(Int($0.size.height))" } ?? "")\n" + context(app, scale) + "\n" + opened + list
     }
 
     /// False when the user went to another text box while the assistant was thinking.
@@ -453,6 +458,7 @@ final class ControlTools {
 
     func perform(_ step: AgentStep) async -> ToolReply {
         ScreenAhead.shared.forget()
+        clicked = nil
         guard let turn, ready(turn), turn.allowCall(drawing: [.draw, .canvas, .circle, .arrow, .note, .highlight, .underline, .number, .outline].contains(step.verb)) else { return Self.stopped }
         // The line under a table's heading is no key.
         let words = step.verb == .document ? step.target.replacingOccurrences(of: "-{3,}", with: "-", options: .regularExpression) : step.verb == .stroke ? "" : step.target
@@ -550,7 +556,10 @@ final class ControlTools {
         switch step.verb {
         case .click where step.point != nil:
             listedFocus = nil
-            return await click(at: step.point!, named: step.note, app, turn)
+            let before = lastSeen?.pid == app.processIdentifier ? lastSeen?.items ?? [] : []
+            let reply = await click(at: step.point!, named: step.note, app, turn)
+            if reply.success, !drawsInApp { clicked = step.note; JustOpened.shared.watch(app, before: before) }
+            return reply
         case .click where step.several != nil:
             listedFocus = nil
             let items = step.several!.compactMap { Int($0.target.dropFirst()).flatMap { screen[$0] } }
@@ -573,7 +582,10 @@ final class ControlTools {
             let found = await find(step.target, app, turn, all: false)
             guard found.count == 1, let item = found.first else { return missing(step.target, found.count) }
             ScreenMemory.shared.remember(item, in: app, request: ScreenMarks.shared.request)
-            return await click(item, app, turn, approved: approved)
+            let before = lastSeen?.pid == app.processIdentifier ? lastSeen?.items ?? [] : []
+            let reply = await click(item, app, turn, approved: approved)
+            if reply.success { clicked = item.label; JustOpened.shared.watch(app, before: before) }
+            return reply
         case .select, .open:
             listedFocus = nil
             let parts = step.target.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -968,10 +980,10 @@ final class ControlTools {
                 }
                 let labels = values[5...7].compactMap { ($0 as? String).map(plain) }.filter { !$0.isEmpty }
                 // A result carries its whole address in its name; its headline is enough.
-                let own = role == "AXLink" ? ScreenReader.headline(children) : nil
+                let own = role == "AXLink" ? ScreenReader.headline(children) ?? labels.first.flatMap(ScreenReader.resultTitle) : nil
                 guard !(own.map { [$0] } ?? labels).contains(where: { ControlTools.sensitive($0) || ControlTools.showsSecret($0) }), let label = own ?? labels.first ?? (role == "AXSearchField" ? "Search" : ScreenReader.isField(role) ? unnamed : nil) ?? (nameless || role == "AXRow" ? inner(children) : nil), nameless || !label.isEmpty, label.count <= 160,
                       !label.contains("://") else { continue }
-                let isEntry = role == "AXLink" && (inHeading || children.prefix(3).contains { AX.string($0, kAXRoleAttribute) == "AXHeading" })
+                let isEntry = role == "AXLink" && (inHeading || labels.first.flatMap(ScreenReader.resultTitle) != nil || children.prefix(3).contains { AX.string($0, kAXRoleAttribute) == "AXHeading" })
                 found.append(ScreenElement(element: item, label: label, role: role, frame: CGRect(origin: origin, size: size), isEntry: isEntry))
             }
             if let page { found.removeAll { $0.isEntry && isCovered($0, app, page) } }
@@ -1065,6 +1077,8 @@ final class ControlTools {
         let first = await under(), cursor = JarvisCursor.shared
         var asked = false
         if let target = first.target, !Self.safe(target) { return Self.invalid }
+        let preCheck = Task { await EffectCheck(app, first.target) }
+        defer { preCheck.cancel() }
         guard await cursor.glide(to: point, activity: UserActivity(), isBrisk: drawsInApp), FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stopped }
         defer { cursor.fade() }
         // Where the app gives no name, the assistant says what it is, and the user allows the app or site once.
@@ -1084,12 +1098,12 @@ final class ControlTools {
             else { return .refused("Click cancelled.") }
             asked = true
         }
+        let check = asked ? await EffectCheck(app, first.target) : await preCheck.value
         let now = await under()
         guard now.label == first.label, now.risky == first.risky, now.known == first.known,
               now.target.map({ target in first.target.map { CFEqual($0, target) } ?? false }) ?? (first.target == nil),
               now.target.map(Self.safe) ?? true, Self.window(app) == scale.frame, !DesktopController.passwordFieldFocused(app), FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stale }
         cursor.press()
-        let check = await EffectCheck(app, now.target)
         guard FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stopped }
         if let target = now.target {
             if ScreenReader.isField(target) { return await enter(target, app, turn) }
@@ -1150,6 +1164,8 @@ final class ControlTools {
         let field = ScreenReader.isField(item.role)
         let cursor = JarvisCursor.shared
         var asked = false
+        let preCheck = Task<EffectCheck?, Never> { field ? nil : await EffectCheck(app, found.element) }
+        defer { preCheck.cancel() }
         guard await cursor.glide(to: CGPoint(x: item.frame.midX, y: item.frame.midY), activity: UserActivity()),
               FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stopped }
         defer { cursor.fade() }
@@ -1165,6 +1181,7 @@ final class ControlTools {
             else { return .refused("Click cancelled.") }
             asked = true
         }
+        let prepared = asked || field ? nil : await preCheck.value
         guard let now = await Self.current(item, app) else { return Self.stale }
         // What it does must still be what it was, such as where a link goes.
         if let identity, CFEqual(now.element, item.element) {
@@ -1178,7 +1195,8 @@ final class ControlTools {
               FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stale }
         cursor.press()
         if field { return await enter(item.element, app, turn) }
-        let check = await EffectCheck(app, item.element)
+        let reusedCheck = CFEqual(item.element, found.element) ? prepared : nil
+        let check = if let reusedCheck { reusedCheck } else { await EffectCheck(app, item.element) }
         guard FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stopped }
         let state = UndoJournal.switchState(item.element)
         let row = ScreenReader.pressable(item.element) == nil ? ScreenReader.row(item.element) : nil

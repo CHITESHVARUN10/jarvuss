@@ -96,7 +96,7 @@ extension AppState {
         assistantState = micActive ? .listening : .idle
     }
 
-    func runCommand(_ command: String, testTrace: CommandTestTrace? = nil, routine: VoiceAutomation? = nil) async {
+    func runCommand(_ command: String, testTrace: CommandTestTrace? = nil, routine: VoiceAutomation? = nil, live: Bool = false) async {
         guard !Task.isCancelled, !command.isEmpty else { return }
         let token = UUID()
         activeCommandRunToken = token
@@ -105,11 +105,11 @@ extension AppState {
         }
         let trace = PipelineTrace.current ?? PipelineTrace(id: testTrace?.requestID ?? UUID(), source: "command")
         await PipelineTrace.$current.withValue(trace) {
-            await runCommandBody(command, runToken: token, testTrace: testTrace, routine: routine)
+            await runCommandBody(command, runToken: token, testTrace: testTrace, routine: routine, live: live)
         }
     }
 
-    func runCommandBody(_ command: String, runToken: UUID, testTrace: CommandTestTrace? = nil, routine: VoiceAutomation? = nil) async {
+    func runCommandBody(_ command: String, runToken: UUID, testTrace: CommandTestTrace? = nil, routine: VoiceAutomation? = nil, live: Bool = false) async {
         // Refused before any history, database or log can keep the words.
         if Logger.givesSecret(command) {
             appendLog("[Safety] Refused a request to enter a password.")
@@ -126,6 +126,7 @@ extension AppState {
         UndoJournal.shared.begin()
         ScreenMemory.shared.begin()
         var outcome = CommandOutcome.failure
+        var ignored = false
         let startedAt = ContinuousClock.now
         var resultMessage = "No actions completed."
         var resultSteps: [DesktopCommandResult.Step] = []
@@ -137,7 +138,7 @@ extension AppState {
             testTrace?.outcome = outcome.rawValue
             testTrace?.record("finished", outcome.rawValue)
             PipelineTrace.current?.event("command_finished", fields: ["outcome": outcome.rawValue])
-            if testTrace == nil {
+            if testTrace == nil, !ignored {
                 statsRecorder.recordCommand(success: outcome == .success)
                 let elapsed = startedAt.duration(to: .now).components
                 commandResults.send(DesktopCommandResult(id: requestID, command: historyText, outcome: outcome.rawValue,
@@ -225,7 +226,11 @@ extension AppState {
         currentCommand = command
         lastRecognizedSpeech = command
         appendLog("[Plan] Planning: '\(command)'")
-        let plan = await actionPlanner.plan(from: command, requestID: requestID)
+        guard let plan = await actionPlanner.planForExecution(from: command, requestID: requestID, live: live && LiveAgent.shared.isEnabled) else {
+            ignored = true
+            outcome = .cancelled
+            return
+        }
         PipelineTrace.current?.event("plan_ready", fields: ["steps": String(plan.count)])
         resultSteps = plan.map { .init(title: $0.description) }
         testTrace?.plan = plan.map(\.description)

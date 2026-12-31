@@ -5,15 +5,15 @@ import Foundation
 /// misheard name ("open groom" → "open Google Chrome").
 struct SpokenAppMatcher {
     let names: [String]
-    private let keys: [(name: String, key: String)]
+    private let keys: [(name: String, key: String, isOpen: Bool)]
 
     init(names: [String]) {
         self.names = names
-        keys = names.flatMap { name -> [(name: String, key: String)] in
+        keys = names.flatMap { name -> [(name: String, key: String, isOpen: Bool)] in
             let words = name.split(separator: " ").map(String.init)
             // People say "Chrome", not "Google Chrome".
             let spoken = words.count > 1 ? [name, words[words.count - 1]] : [name]
-            return spoken.map { (name, Self.key($0)) }.filter { $0.1.count >= 3 }
+            return spoken.map { (name, Self.key($0), Self.startsOpen($0)) }.filter { $0.1.count >= 3 }
         }
     }
 
@@ -33,6 +33,8 @@ struct SpokenAppMatcher {
     func match(_ spoken: String) -> String? {
         let key = Self.key(spoken)
         guard key.count >= 3 else { return nil }
+        // Vowels are left out of the keys, but nobody hears "account" for "Keynote".
+        let keys = keys.filter { $0.isOpen == Self.startsOpen(spoken) }
         let exact = Set(keys.filter { $0.key == key }.map(\.name))
         if !exact.isEmpty { return exact.count == 1 ? exact.first : nil }
         guard key.count >= 4 else { return nil }
@@ -54,6 +56,8 @@ struct SpokenAppMatcher {
         }
         return key
     }
+
+    private static func startsOpen(_ text: String) -> Bool { text.lowercased().first { $0.isLetter }.map("aeiou".contains) ?? false }
 
     private static func oneEditApart(_ a: String, _ b: String) -> Bool {
         let (short, long) = a.count <= b.count ? (Array(a), Array(b)) : (Array(b), Array(a))

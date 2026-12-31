@@ -1,3 +1,4 @@
+import Vision
 import XCTest
 @testable import JarvisMacOS
 
@@ -6,7 +7,7 @@ import XCTest
 final class PagesBenchTests: XCTestCase {
     @MainActor private final class Browser {
         let app: NSRunningApplication, chrome = Process(), server = Process(), dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        init(_ addresses: [String], isLocal: Bool = true) async throws {
+        init(_ addresses: [String], isLocal: Bool = true, name: String = "Google Chrome") async throws {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             var rules: [String] = []
             if isLocal {
@@ -25,7 +26,7 @@ final class PagesBenchTests: XCTestCase {
                 // Every address leads to this Mac, so nothing reaches a real website.
                 rules = ["--host-resolver-rules=MAP * 127.0.0.1:\(port)", "--ignore-certificate-errors"]
             }
-            chrome.executableURL = URL(fileURLWithPath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+            chrome.executableURL = URL(fileURLWithPath: "/Applications/\(name).app/Contents/MacOS/\(name)")
             chrome.arguments = ["--user-data-dir=\(dir.path)/profile", "--no-first-run", "--no-default-browser-check", "--window-size=1300,900", "--force-renderer-accessibility", "--disable-search-engine-choice-screen"] + rules + addresses
             chrome.standardError = FileHandle.nullDevice
             try chrome.run()
@@ -59,12 +60,12 @@ final class PagesBenchTests: XCTestCase {
         return said
     }
 
-    @MainActor private func check(_ text: String, in browser: Browser, asks: Int = 0, _ good: () async -> Bool) async throws {
+    @MainActor private func check(_ text: String, in browser: Browser, asks: Int = 0, waits: Int = 15, _ good: () async -> Bool) async throws {
         if let only = ProcessInfo.processInfo.environment["JARVIS_BENCH_SAY"], !text.contains(only) { return }
         guard FrontApp.shared.target == browser.app else { throw XCTSkip("Another app came to the front") }
         let start = ContinuousClock.now, said = await say(text), took = Int((ContinuousClock.now - start) / .milliseconds(1))
         var passed = false
-        for _ in 0..<15 where !passed { passed = await good(); if !passed { try await Task.sleep(for: .milliseconds(100)) } }
+        for _ in 0..<waits where !passed { passed = await good(); if !passed { try await Task.sleep(for: .milliseconds(100)) } }
         let fine = passed && questions.count <= asks
         print("BENCH \(fine ? "ok  " : "FAIL") \(took) ms \(text): \(browser.title.prefix(170)), \(await browser.tabs()) tabs, asked \(questions)\(fine && took < 9000 ? "" : "\n        " + said)")
         XCTAssertTrue(fine, text)
@@ -107,6 +108,33 @@ final class PagesBenchTests: XCTestCase {
         try await check("close all the other tabs", in: browser) { let count = await browser.tabs(); return browser.title.contains("Search") && count == 1 }
     }
 
+    /// "The first link" of a page like Brave's, and what a click just opened.
+    @MainActor func testTheFirstLinkAndTheMenuThatJustOpened() async throws {
+        let mode = try prepared()
+        do {
+            let browser = try await Browser(["https://search.brave.com/search?q=keynote+music"])
+            defer { browser.close() }
+            try await check("open first link", in: browser) { browser.title.contains("first.test") }
+            try await check("go back", in: browser) { browser.title.contains("Brave Search") }
+            try await check("open the second result", in: browser) { browser.title.contains("second.test") }
+            try await check("go back", in: browser) { browser.title.contains("Brave Search") }
+            try await check("open the tunes link", in: browser) { browser.title.contains("first.test") }
+        }
+        let browser = try await Browser(["https://music.test/"])
+        defer { browser.close() }
+        try await check("open my profile", in: browser) { browser.title.contains("Profile page") }
+        try await check("click on my profile picture", in: browser) { await JustOpened.shared.match("account") != nil }
+        try await check("open account", in: browser) { browser.title.contains("Account page") }
+        try await check("click on my profile picture", in: browser) { await JustOpened.shared.match("settings") != nil }
+        try await check("open settings", in: browser) { browser.title.contains("Settings page") }
+        try await check("click on my profile picture", in: browser) { await JustOpened.shared.match("accounts") != nil }
+        try await check("account", in: browser) { browser.title.contains("Account page") }
+        guard mode == "assistant" else { return }
+        useAssistant()
+        try await check("I would like to see the songs I heard lately, that is behind my picture", in: browser, asks: 1) { browser.title.contains("Recents page") }
+        try await check("take me to the page where I can see my own profile", in: browser) { browser.title.contains("Profile page") }
+    }
+
     private func XCTUnwrapAsync<T>(_ value: T?) async throws -> T { try XCTUnwrap(value) }
 
     @MainActor private func useAssistant() {
@@ -139,6 +167,56 @@ final class PagesBenchTests: XCTestCase {
         let tables = browser.number("tables")
         try await check("now add a table with the top three customers at the end", in: browser, asks: 1) { browser.number("tables") == tables + 1 && browser.number("twice") == 0 }
         try await check("clear the whole document", in: browser) { browser.number("heads") == 0 && browser.number("tables") == 0 }
+    }
+
+    /// JARVIS_BENCH_SEARCH=1 opens real search pages, in new profiles, and asks for the first link.
+    @MainActor func testTheFirstLinkOfARealSearch() async throws {
+        guard ProcessInfo.processInfo.environment["JARVIS_BENCH_SEARCH"] != nil else { throw XCTSkip("Opens real websites") }
+        _ = try prepared()
+        for (name, address) in [("Brave Browser", "https://search.brave.com/search?q=Spotify&source=desktop"), ("Google Chrome", "https://www.google.com/search?q=Spotify"), ("Google Chrome", "https://duckduckgo.com/?q=Spotify"), ("Google Chrome", "https://www.bing.com/search?q=Spotify")] {
+            if let only = ProcessInfo.processInfo.environment["JARVIS_BENCH_ENGINE"], !address.contains(only) { continue }
+            let browser = try await Browser([address], isLocal: false, name: name)
+            defer { browser.close() }
+            print("BENCH   address \(await WebPage.address(browser.app)?.absoluteString ?? "none")")
+            // Google may ask new profiles for a consent or a check first. That page has no results.
+            guard WebPage.isResults(await WebPage.address(browser.app)) else { print("BENCH   no results page for \(address)"); continue }
+            // A search engine may ask whether a new profile is a person. That is not for Jarvis to answer.
+            if await LinkOpener.visible(in: browser.app).contains(where: { $0.url.path().contains("captcha") }) { print("BENCH   \(address) asks for a check first, not tested"); continue }
+            for entry in await PageEntries.visible("result", in: browser.app).prefix(4) { print("BENCH   result \(entry.item.role) \(entry.item.label.prefix(70)) \(entry.frame)") }
+            for note in await LinkOpener.visible(in: browser.app, written: false) where note.item.role != "AXLink" { print("BENCH   note \(note.name) \(note.item.frame)") }
+            for link in await LinkOpener.visible(in: browser.app).prefix(20) { print("BENCH   link \(link.name.prefix(50)) \(link.url.absoluteString.prefix(70)) \(link.item.frame)") }
+            // Bing may put other pages first, but never its own.
+            try await check("open first link", in: browser, waits: 80) { let host = await WebPage.address(browser.app)?.host() ?? ""; return address.contains("bing") ? !host.isEmpty && !host.contains("bing.com") : host.contains("spotify.com") }
+            print("BENCH \(await WebPage.address(browser.app)?.query()?.contains("utm_") == true ? "FAIL an advertisement" : "ok no advertisement")")
+            for link in await LinkOpener.visible(in: browser.app, written: false).prefix(25) { print("BENCH   after \(link.headline?.prefix(50) ?? "-") | \(link.name.prefix(40)) \(link.url.absoluteString.prefix(60)) \(link.item.frame)") }
+        }
+    }
+
+    /// Spotlight keeps its words to itself, so this reads them from a picture of where it opens.
+    @MainActor func testASearchInSpotlight() async throws {
+        _ = try prepared()
+        for (word, isOpen) in [("calculator", false), ("weather", true)] {
+            let said = await say("search for \(word) in spotlight")
+            var seen = ""
+            // It can take a moment to appear.
+            for _ in 0..<4 where !seen.contains(word.dropLast()) {
+                try await Task.sleep(for: .milliseconds(500))
+                if FrontApp.shared.overlay != nil, let screen = NSScreen.screens.first?.frame {
+                    let file = FileManager.default.temporaryDirectory.appending(path: "spotlight-bench.png")
+                    defer { try? FileManager.default.removeItem(at: file) }
+                    let shot = try Process.run(URL(fileURLWithPath: "/usr/sbin/screencapture"), arguments: ["-x", "-R", "\(Int(screen.width / 2) - 240),\(Int(screen.height * 0.22)),480,110", file.path()])
+                    shot.waitUntilExit()
+                    let request = VNRecognizeTextRequest()
+                    try VNImageRequestHandler(url: file).perform([request])
+                    seen = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ").lowercased()
+                }
+            }
+            // The caret can change how the last letter reads.
+            let fine = seen.components(separatedBy: word.dropLast()).count == 2 && !(isOpen && seen.contains("calculator"))
+            print("BENCH \(fine ? "ok  " : "FAIL") spotlight shows ‘\(seen.prefix(60))’\n        \(said)")
+            XCTAssertTrue(fine)
+        }
+        _ = await DesktopController.shared.perform(DesktopCommand(op: .closePanel, target: "spotlight"))
     }
 
     /// JARVIS_BENCH_PAINT holds the address of a public paint program.
@@ -206,6 +284,7 @@ final class PagesBenchTests: XCTestCase {
 
     func testWhichPageThisIs() {
         for text in ["https://www.google.com/search?q=a", "https://google.co.in/search?q=a", "https://duckduckgo.com/?q=a", "https://www.bing.com/search?q=a"] { XCTAssertTrue(WebPage.isResults(URL(string: text)), text) }
+        for text in ["https://search.brave.com/search?q=a&source=desktop"] { XCTAssertTrue(WebPage.isResults(URL(string: text)), text) }
         for text in ["https://www.google.com/", "https://docs.google.com/search", "https://google.com.evil.example/search?q=a", "https://example.com/search?q=a"] { XCTAssertFalse(WebPage.isResults(URL(string: text)), text) }
         XCTAssertTrue(WebPage.isDocument(URL(string: "https://docs.google.com/document/d/x/edit")))
         for text in ["https://docs.google.com/forms/d/x", "https://mail.google.com/document/"] { XCTAssertFalse(WebPage.isDocument(URL(string: text)), text) }

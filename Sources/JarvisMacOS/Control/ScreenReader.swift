@@ -55,7 +55,7 @@ enum ScreenReader {
                 let own = [values[1] as? String, values[2] as? String, text, values[9] as? String, values[4] as? String]
                 var label = own.compactMap { $0 }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? ""
                 // A search result is one large link; people call it by its headline.
-                let headline = role == "AXLink" ? headline(children) : nil
+                let headline = role == "AXLink" ? headline(children) ?? resultTitle(label) : nil
                 if let headline { label = headline }
                 if label.isEmpty, interactive.contains(role), !isField(role) { label = childText(children) }
                 label = label.filter { !$0.unicodeScalars.allSatisfy(\.properties.isDefaultIgnorableCodePoint) }
@@ -66,6 +66,13 @@ enum ScreenReader {
             }
             return found
         }.value
+    }
+
+    /// Some engines name a result "Site https://site.com › page Headline". Nil when the name has no address in it.
+    static func resultTitle(_ label: String) -> String? {
+        guard let start = label.range(of: #"^.{0,90}?https?://\S+(?: › \S+)* "#, options: .regularExpression) else { return nil }
+        let title = label[start.upperBound...].trimmingCharacters(in: .whitespaces)
+        return title.contains(where: \.isLetter) && !title.contains("://") && !title.hasPrefix("›") ? String(title.prefix(160)) : nil
     }
 
     /// The heading inside a link.

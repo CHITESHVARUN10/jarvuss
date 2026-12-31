@@ -47,9 +47,14 @@ final class ActionPlanner {
     // ── Public entry point ──────────────────────────────────────────
 
     func plan(from raw: String, requestID: UUID = UUID()) async -> [PlannedAction] {
+        await planForExecution(from: raw, requestID: requestID, live: false) ?? []
+    }
+
+    /// nil means the speech was explicitly ignored. Saved routines never speculate.
+    func planForExecution(from raw: String, requestID: UUID, live: Bool) async -> [PlannedAction]? {
         guard !Task.isCancelled else { return [] }
         // "Go to the first app" is a tab while a browser is in front.
-        let raw = await PageMedia.browserIsInFront ? Self.tabWords(raw) : raw
+        let (raw, forecast) = await RouteForecast.start(raw, live: live)
         let preparation = corePrepareCommandPlan(raw: raw)
         let cleaned = preparation.text
         // The words as spoken come first, because cleaning drops "please" from a message.
@@ -66,6 +71,12 @@ final class ActionPlanner {
             return inPanel
         }
         let native = preparation.actions.map(RustPipeline.map)
+        // "In Finder" and "on Google" say where to search, and are not what to search for.
+        let maySearch = !["blocked", "install"].contains(preparation.branch), front = await MainActor.run { FrontApp.shared.target?.bundleIdentifier }
+        if maySearch, let search = SearchPlace.plan(cleaned, front: front, isNamed: true) {
+            logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: search)
+            return search
+        }
         // Fields, boxes and buttons in front come before what the words mean elsewhere.
         var inFront = await FormFiller.plan(raw, instead: native)
         // Cleaning turns "not now" into "not".
@@ -75,18 +86,34 @@ final class ActionPlanner {
             return inFront
         }
         let assisted = await assistantReady()
+        // "The third one" after the assistant asked "which account?" is the answer to that.
+        if assisted, Self.isChoice(cleaned), await LiveAgent.shared.asksBack, await ScreenMarks.shared.numbers.isEmpty {
+            logPlanEvent(branch: "assistant", text: cleaned, requestID: requestID, actions: [.aiQuery(cleaned)])
+            return [.aiQuery(cleaned)]
+        }
         if assisted, let search = await Self.searchHere(cleaned) {
             logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: [search])
             return [search]
+        }
+        if maySearch, let search = SearchPlace.plan(cleaned, front: front, isNamed: false) {
+            logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: search)
+            return search
         }
         // "Not those" changes what was asked before, which no rule can read.
         if assisted, cleaned.contains(". Correction: ") {
             logPlanEvent(branch: "assistant", text: cleaned, requestID: requestID, actions: [.aiQuery(cleaned)])
             return [.aiQuery(cleaned)]
         }
-        if let here = await Self.onScreen(cleaned, preparation.actions.map(RustPipeline.map) ?? []) {
-            logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: [here])
-            return [here]
+        // Share the existing main-actor hop. A late prediction is never awaited.
+        let match = await MainActor.run { () -> (String, [PlannedAction])? in
+            if let here = Self.onScreen(cleaned, native ?? []) { return ("native", [here]) }
+            guard assisted, native == nil, let actions = forecast?.take() else { return nil }
+            return ("fallback", actions)
+        }
+        if let (branch, actions) = match {
+            if actions.isEmpty { return nil }
+            logPlanEvent(branch: branch, text: cleaned, requestID: requestID, actions: actions)
+            return actions
         }
         // The word filter stops "remove" anywhere. The assistant's own check looks at what would be lost.
         var stopped = false
@@ -164,6 +191,10 @@ final class ActionPlanner {
         let actions = RustPipeline.map(decision.actions)
         logPlanEvent(branch: decision.branch, text: cleaned, requestID: requestID, actions: actions)
         return actions
+    }
+
+    nonisolated static func isChoice(_ text: String) -> Bool {
+        text.range(of: #"(?i)^\W*(?:(?:ok|okay|yes|please|open|select|choose|pick|take|use|the|number|option|go with|switch to) )*(?:first|second|third|fourth|fifth|sixth|last|one|two|three|four|five|six|\d)(?: (?:one|option|account|item))?\W*$"#, options: .regularExpression) != nil
     }
 
     nonisolated static func tabWords(_ text: String) -> String {

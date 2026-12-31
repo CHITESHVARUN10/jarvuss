@@ -100,6 +100,8 @@ final class LiveAgent: ObservableObject {
     private var checks = 0
     /// The assistant was told once to do what it only announced.
     private var wasPushed = false
+    /// What a click opened was already looked at for this request.
+    private var wentOn = false
     /// What the user said while the assistant was working.
     private var said: [String] = []
     private var isPolishing = false
@@ -355,7 +357,7 @@ final class LiveAgent: ObservableObject {
         tools.asksToPaste = ControlTools.asksToPaste(request)
         tools.wanted = ControlTools.wanted(request)
         tools.drawsInApp = ControlTools.drawsInApp(request, before: tools.drawsInApp)
-        (said, isBlind, checks, wantsPart, wasPushed) = ([], false, 0, nil, false)
+        (said, isBlind, checks, wantsPart, wasPushed, wentOn) = ([], false, 0, nil, false, false)
         ScreenMarks.shared.begin(request)
         runs += 1
         offered = []
@@ -554,6 +556,27 @@ final class LiveAgent: ObservableObject {
             wasPushed = true
             log("\(kind.name) only announced the next step, so it is asked to do it.")
             return (results + ["You wrote @done but only announced work. Nothing happens after @done. Write the steps for that work now, and @done when it is finished. If it cannot be done, say why in @done."]).joined(separator: "\n")
+        }
+        // "Open my profile" is not done when only the menu with Profile in it is open.
+        if !isPolishing, !wentOn, !unseen, let clicked = tools.clicked, JustOpened.leadsOn(request) {
+            wentOn = true
+            if let item = await JustOpened.shared.next(for: request, after: clicked), let step = AgentStep("@click \(item.label)") {
+                guard self.turn === turn, !Task.isCancelled else { return nil }
+                activity = .acting(step.title)
+                let reply = await tools.perform(ControlTools.Ready(step: step, item: item), approved: false)
+                guard self.turn === turn, !Task.isCancelled else { return nil }
+                log("\(reply.success ? "✓" : "✗") The click opened a menu with ‘\(item.label.prefix(40))’, so Jarvis clicked it.")
+                if reply.success {
+                    finish(ControllerResult(message: "Opened ‘\(item.label.prefix(60))’.", success: true, verification: reply.isChecked ? .verified : .unavailable))
+                    return nil
+                }
+            }
+            let new = await JustOpened.shared.current(in: FrontApp.shared.target)
+            guard self.turn === turn, !Task.isCancelled else { return nil }
+            if !new.isEmpty {
+                log("The last click opened something, so \(kind.name) checks whether that was all.")
+                return (results + ["Your last click opened a menu or panel. That is often only the first step. If what the user asked for is in there, click it now. If the request is really finished, write only @done."]).joined(separator: "\n")
+            }
         }
         // Clicks and strokes by place say nothing about whether they were right. The next picture does.
         if sees, isBlind, checks < 3 {
