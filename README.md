@@ -114,7 +114,9 @@ Turn on **Assistant mode** at the top of the window to speak without saying
 “Jarvis”. Speech that sounds like a request can reach the provider even if
 you’re talking to someone else. Say **“Exit assistant mode”** when you’re done.
 
-The provider receives requests and visible button names. When it needs more
+The provider receives requests and visible button names. Text you dictate with
+“type …” or “write …” (eight words or more) also goes to it, so it can correct
+the grammar before Jarvis types it. When it needs more
 context, Jarvis asks before sharing screen text or a picture of the app in
 front. Approval lasts until you turn off Assistant mode. **See the app in
 front** in Assistant behavior skips that prompt.

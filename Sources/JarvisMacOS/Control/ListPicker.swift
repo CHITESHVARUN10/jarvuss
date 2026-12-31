@@ -29,8 +29,24 @@ enum ListPicker {
         guard !rows.isEmpty else { return failed("I can’t find a list of files in \(title).") }
         switch match(spoken, kind, rows) {
         case .failure(let problem): return failed(problem.text)
-        case .success(let wanted): return await set(wanted, change, in: app)
+        case .success(let wanted):
+            let result = await set(wanted, change, in: app)
+            // The next step is nearly always Open, so the cursor already waits there.
+            if result.success, change != .remove, FilePanel.current() != nil {
+                Task { await FilePanel.getReady() }
+                return ControllerResult(message: "\(result.message) Say “yes” to open \(wanted.count == 1 ? "it" : "them").", success: true, verification: .verified)
+            }
+            return result
         }
+    }
+
+    /// Goes into a folder of the list in a file window.
+    static func enter(_ name: String, in app: NSRunningApplication) async -> Bool {
+        let rows = await rows(in: app).filter(\.isFile)
+        guard case .success(let found) = match([name], "folder", rows), found.count == 1, let folder = found.first, let item = opener(folder.element) else { return false }
+        // It can report an error although the folder opens, so the caller looks at what is shown.
+        AXUIElementPerformAction(item, "AXOpen" as CFString)
+        return true
     }
 
     /// Opens files or folders that can be seen, the way a double-click does.

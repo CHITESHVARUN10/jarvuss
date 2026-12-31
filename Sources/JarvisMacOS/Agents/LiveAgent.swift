@@ -126,7 +126,30 @@ final class LiveAgent: ObservableObject {
 
     var isReady: Bool { isEnabled }
     /// The last reply asked something, so the next words are the answer.
-    private(set) var asksBack = false
+    var asksBack: Bool { askedBack.map { Date().timeIntervalSince($0) < 60 } ?? false }
+    private var askedBack: Date?
+    /// "Tell me if you want them uploaded" is a question too.
+    nonisolated static func asks(_ message: String) -> Bool {
+        message.range(of: #"(?i)\?|\b(?:tell me|let me know|say (?:yes|the word|so|“|")|just say|want me to|if you(?:’d|'d| would)? (?:like|want))"#, options: .regularExpression) != nil
+    }
+
+    /// The next step the assistant got ready, for a "yes" without another thought.
+    private struct Offer { let steps: [ControlTools.Ready], pid: pid_t, at = Date() }
+    private var offer: Offer?
+    private var offered: [ControlTools.Ready] = []
+    /// The words began with "Jarvis". Room speech alone never approves sending or deleting.
+    var isNamed = false
+
+    /// Whether the words only agree to the step that is ready: "yes", "yes these two", "upload them".
+    nonisolated static func agrees(_ text: String, to steps: [String]) -> Bool {
+        let own = Set(steps.flatMap(LiveEndpoint.words)), words = LiveEndpoint.words(text).filter { !["jarvis", "hey"].contains($0) }
+        let yes: Set<String> = ["yes", "yeah", "yep", "yup", "sure", "okay", "ok", "confirm", "go", "do", "please", "correct"]
+        let small: Set<String> = ["ahead", "it", "that", "this", "these", "those", "them", "two", "three", "both", "all", "of", "the", "one", "ones", "are", "is", "right", "now", "fine", "click", "press", "on", "button", "images", "image", "files", "file", "pictures"]
+        guard let first = words.first, words.count <= 8, yes.contains(first) || own.contains(first) || ["click", "press"].contains(first) else { return false }
+        guard words.allSatisfy({ yes.contains($0) || small.contains($0) || own.contains($0) }) else { return false }
+        // "Click that" says nothing about agreeing.
+        return yes.contains(first) && words != ["go"] && words != ["do"] && words != ["please"] || words.contains { own.contains($0) && !small.contains($0) }
+    }
 
     var isBusy: Bool { pending != nil }
 
@@ -259,6 +282,18 @@ final class LiveAgent: ObservableObject {
     func run(_ request: String) async -> ControllerResult {
         guard pending == nil else { return ControllerResult(message: "\(kind.name) is still working on the last request.", success: false) }
         guard !Task.isCancelled else { return Self.stopped }
+        let named = isNamed
+        isNamed = false
+        if let offer {
+            self.offer = nil
+            let fresh = Date().timeIntervalSince(offer.at) < 120 && FrontApp.shared.target?.processIdentifier == offer.pid
+            if fresh, Self.agrees(request, to: offer.steps.map { $0.item?.label ?? $0.step.target }), let result = await take(offer, approved: named) { return result }
+            if fresh, ActionConfirmation.reply(request) == false {
+                askedBack = nil
+                JarvisCursor.shared.fade(after: 0.2)
+                return ControllerResult(message: "Okay, I left it.", success: true, verification: .verified)
+            }
+        }
         guard !ControlTools.sensitive(request) else { return ControllerResult(message: "Please enter passwords and codes yourself.", success: false) }
         let turn = ControlTools.Turn(takeover: takeover, enabled: tools.enabled) { [weak self] in
             self?.finish(ControllerResult(message: $0, success: false))
@@ -275,6 +310,8 @@ final class LiveAgent: ObservableObject {
         tools.asksToPaste = ControlTools.asksToPaste(request)
         tools.wanted = ControlTools.wanted(request)
         ScreenMarks.shared.begin(request)
+        runs += 1
+        offered = []
         trail = []
         looked = false
         asking = request.components(separatedBy: "\n").first ?? request
@@ -287,6 +324,47 @@ final class LiveAgent: ObservableObject {
         } onCancel: {
             Task { @MainActor in if self.turn === turn { self.finish(Self.stopped) } }
         }
+    }
+
+    /// Requests that reached the assistant.
+    private(set) var runs = 0
+
+    /// Runs the prepared step. Nil when the screen changed, so the assistant has to look.
+    private func take(_ offer: Offer, approved: Bool) async -> ControllerResult? {
+        var problem: String?
+        let turn = ControlTools.Turn(takeover: takeover, enabled: tools.enabled) { problem = $0 }
+        tools.bind(turn)
+        defer { turn.end(); tools.bind(nil); activity = .idle }
+        began = .now
+        askedBack = nil
+        for ready in offer.steps {
+            activity = .acting(ready.step.title)
+            let reply = await tools.perform(ready, approved: approved)
+            if let problem { return ControllerResult(message: problem, success: false) }
+            guard !Task.isCancelled else { return Self.stopped }
+            log("\(reply.success ? "✓" : "✗") Ready step @\(ready.step.verb.rawValue) (\(milliseconds(began)) ms)\(reply.success ? "" : ": " + reply.text)")
+            guard reply.success else { return nil }
+        }
+        let names = offer.steps.compactMap(\.item?.label).map { "‘\($0.prefix(40))’" }
+        tell("yes", "Jarvis did the step you had ready.")
+        return ControllerResult(message: names.isEmpty ? "Done." : "Clicked \(names.joined(separator: ", ")).", success: true, verification: .verified)
+    }
+
+    /// Cleans up dictated words before they are typed. The words come back unchanged when that fails.
+    func polish(_ text: String) async -> String {
+        guard isReady, !isBusy, LiveEndpoint.words(text).count >= 8, !ControlTools.sensitive(text), !ControlTools.showsSecret(text) else { return text }
+        let result = await run("Correct this dictated text and do nothing else. Jarvis types it.\nDictated: “\(text)”\nAnswer with one line: @done and the corrected text, without quotes. Use no other step.")
+        // This was no request of the user.
+        if history.last?.request.hasPrefix("Correct this dictated text") == true { history.removeLast() }
+        askedBack = nil
+        return Self.keeps(text, in: result.message) && result.success && trail.isEmpty ? result.message : text
+    }
+
+    /// A correction has about the same words. An answer or a refusal does not.
+    nonisolated static func keeps(_ text: String, in fixed: String) -> Bool {
+        let old = LiveEndpoint.words(text), new = Set(LiveEndpoint.words(fixed)), count = LiveEndpoint.words(fixed).count
+        guard !fixed.contains(where: \.isNewline), count * 2 >= old.count, count * 2 <= old.count * 3 + 6 else { return false }
+        return old.count { new.contains($0) } * 2 >= old.count
     }
 
     func stop() { finish(Self.stopped) }
@@ -361,6 +439,10 @@ final class LiveAgent: ObservableObject {
             if step.verb == .look { next = "Here is the screen now. Continue."; continue }
             if step.verb == .see { wantsPicture = true; next = "Here is the screen with a picture. Continue."; continue }
             if step.verb == .read { wantsText = true; next = "Here is the screen with its text. Continue."; continue }
+            if let ahead = step.offered {
+                if let ready = tools.prepare(ahead), offered.count < 3 { offered.append(ready) }
+                continue
+            }
             activity = .acting(step.title)
             let started = ContinuousClock.now
             let reply = await tools.perform(step)
@@ -384,7 +466,9 @@ final class LiveAgent: ObservableObject {
         }
         if !reader.prose.isEmpty { log("Said outside a step: \(reader.prose)") }
         let prose = reader.prose
-        let answer = summary ?? (prose.isEmpty && !results.isEmpty ? "Done." : prose)
+        var answer = summary ?? (prose.isEmpty && !results.isEmpty ? "Done." : prose)
+        // "Done." alone does not say what was done.
+        if ["done", "done."].contains(answer.lowercased()), let last = trail.last { answer = "Done: \(last.prefix(1).lowercased() + last.dropFirst())." }
         finish(answer.isEmpty ? ControllerResult(message: "\(kind.name) stopped without an answer.", success: false)
                               : ControllerResult(message: String(answer.prefix(2000)), success: true, verification: unseen ? .unavailable : looked && results.isEmpty ? .submitted : .verified))
         return nil
@@ -438,11 +522,20 @@ final class LiveAgent: ObservableObject {
         work = nil
         if writing { agent?.cancel() }
         activity = .idle
-        asksBack = result.success && result.message.contains("?")
+        askedBack = result.success && (Self.asks(result.message) || !offered.isEmpty) ? Date() : nil
+        offer = nil
+        if result.success, !offered.isEmpty, let app = FrontApp.shared.target {
+            offer = Offer(steps: offered, pid: app.processIdentifier)
+            // The cursor waits on the button, so a "yes" only has to press it.
+            if let frame = offered[0].item.flatMap({ AX.frame($0.element) }) {
+                Task { if await JarvisCursor.shared.glide(to: CGPoint(x: frame.midX, y: frame.midY), activity: UserActivity()) { JarvisCursor.shared.stay() } }
+            }
+        }
         if !ControlTools.sensitive(result.message) {
             history = history.suffix(5) + [(String(request.prefix(300)), String(result.message.prefix(300)))]
         }
         var reply = result
+        if offer != nil, let question = ControlTools.question(offered) { reply = ControllerResult(message: "\(result.message) \(question)", success: true, verification: result.verification) }
         reply.assistantActed = acted
         waiting.resume(returning: reply)
         tidy()

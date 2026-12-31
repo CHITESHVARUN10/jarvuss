@@ -70,7 +70,7 @@ enum T3Code {
                     if let opened, opened.verification != .verified { return opened }
                 }
             }
-            return await write(name, sends: command.value == 1, app, activity)
+            return await write(await LiveAgent.shared.polish(name), sends: command.value == 1, app, activity)
         case .agentOpen: return await openAgent(command, app, activity)
         case .agentList:
             await showDetails(app, activity)

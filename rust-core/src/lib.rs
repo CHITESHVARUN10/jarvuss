@@ -30,6 +30,7 @@ pub mod shuffle;
 pub mod local_search;
 pub mod app_commands;
 pub mod desktop;
+mod file_panel;
 mod t3code;
 pub mod transcript;
 pub mod routine_policy;

@@ -57,6 +57,12 @@ final class ActionPlanner {
             logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: [own])
             return [own]
         }
+        var inPanel = await FilePanel.plan(raw)
+        if inPanel == nil { inPanel = await FilePanel.plan(cleaned) }
+        if let inPanel {
+            logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: inPanel)
+            return inPanel
+        }
         let assisted = await assistantReady()
         if assisted, let search = await Self.searchHere(cleaned) {
             logPlanEvent(branch: "native", text: cleaned, requestID: requestID, actions: [search])

@@ -868,6 +868,7 @@ final class AppState: ObservableObject {
             if livePartial.isEmpty, assistantState == .listening { assistantState = .recording }
             livePartial = transcript
             AutoScroller.shared.hear(transcript)
+            if acceptsFollowUp, LiveControl.shared.isActive, !isTTSSpeaking, LiveTyping.shared.mode == nil { ScreenAhead.shared.hear(transcript) }
             startEarly(transcript)
             return
         }
@@ -1196,6 +1197,8 @@ final class AppState: ObservableObject {
            ["stop", "cancel", "stop it", "stop that", "never mind", "nevermind", "wait"].contains(words.joined(separator: " ")) {
             return LiveAgent.shared.stop()
         }
+        // "Yes these two", "no, the fourth and fifth" and "go to Downloads" are about the file window.
+        if FilePanel.plan(spoken) != nil { return sendToAssistant(spoken) }
         // "Scroll" said alone is often heard as one of these.
         if words.count == 1, ["school", "screw", "scroll", "skull", "scrawl", "stroll"].contains(words[0]) { return sendToAssistant("scroll") }
         // Undo takes back what the running request did so far.
@@ -1227,6 +1230,7 @@ final class AppState: ObservableObject {
             lastIgnored = spoken
             return
         }
+        LiveAgent.shared.isNamed = named
         sendToAssistant(request)
     }
 
@@ -1375,6 +1379,7 @@ final class AppState: ObservableObject {
         "send", "reply", "draft", "email", "message", "call", "remind", "add", "book", "delete", "remove", "move", "rename", "save", "download",
         "minimize", "minimise", "maximize", "maximise", "put", "bring", "use", "read", "summarize", "summarise", "explain", "tell", "give",
         "mention", "include", "insert", "replace", "keep", "let", "ask", "repeat", "rewrite", "correct", "add", "toggle", "settle", "snooze", "pin",
+        "upload", "attach", "accept", "approve", "submit", "discard", "place", "position", "snap", "rotate", "crop", "share", "reopen",
         "help", "check", "look", "list", "name", "count", "describe", "watch", "erase", "wipe", "rub", "sketch", "paint", "zoom", "drag", "tick", "enter", "hide",
         "arrange", "sort", "filter", "order", "pick", "choose", "subscribe", "join", "answer", "outline", "mark", "underline", "locate", "expand", "collapse", "drop", "speak", "say", "test", "try", "translate", "compare", "change", "fix", "fill", "log", "refresh", "reload", "rewind", "continue", "again",
     ]
@@ -1414,10 +1419,13 @@ final class AppState: ObservableObject {
     /// since Jarvis itself is usually behind other windows.
     private func runLiveCommand(_ command: String, sessionExits exits: Int) async {
         lastLiveResult = nil
+        let runs = LiveAgent.shared.runs
         let results = commandResults.sink { [weak self] in self?.lastLiveResult = $0 }
         await runCommand(command)
         results.cancel()
         if !Task.isCancelled, exits == sessionExits, !LiveAgent.shared.isEnabled { extendSessionTimeout(forCommand: command) }
+        // The assistant hears what was done without it, so "now the next one" makes sense. Results stay here, because they can name files.
+        if runs == LiveAgent.shared.runs, let result = lastLiveResult { LiveAgent.shared.tell(command, result.outcome == CommandOutcome.success.rawValue ? "Jarvis did this directly." : "Jarvis tried this directly, and it failed.") }
         guard let result = lastLiveResult, result.outcome != CommandOutcome.cancelled.rawValue,
               QuickInfoMatcher.match(command.lowercased()) == nil else { return }
         showLiveFeedback(result.message, icon: result.outcome != CommandOutcome.success.rawValue ? "exclamationmark.triangle" : result.isChecked ? "checkmark" : Self.sentIcon)

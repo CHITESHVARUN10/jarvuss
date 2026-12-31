@@ -31,7 +31,9 @@ enum Dragger {
             stops = [WindowController.layout(.nextDisplay, window: start, from: area, to: WindowController.flipped(home.visibleFrame)).origin]
         } else { stops = Self.stops(place, window: start, area: area, little: little, pointer: pointer) }
         if place == "around" { stops.append(start.origin) }
-        guard stops.contains(where: { hypot($0.x - start.minX, $0.y - start.minY) > 4 }) else { return ControllerResult(message: "\(label) is already there.", success: true, verification: .verified) }
+        // Like letting go at the edge of the screen: the window takes that half or corner.
+        let snap: DesktopOp? = little ? nil : DesktopOp(rawValue: "window.\(place.replacingOccurrences(of: " ", with: "_"))").flatMap { [.left, .right, .top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight].contains($0) ? $0 : nil }
+        guard snap != nil || stops.contains(where: { hypot($0.x - start.minX, $0.y - start.minY) > 4 }) else { return ControllerResult(message: "\(label) is already there.", success: true, verification: .verified) }
 
         let activity = UserActivity(), cursor = JarvisCursor.shared
         // The free part of the title bar, beside the window's own buttons.
@@ -42,7 +44,7 @@ enum Dragger {
         defer { cursor.hold(false); cursor.fade() }
         try? await Task.sleep(for: .milliseconds(140))
         UndoJournal.shared.record("moving \(label)") {
-            AX.set(window, position: start.origin)
+            AX.set(window, size: start.size); AX.set(window, position: start.origin)
             return await UndoJournal.wait { AX.frame(window).map { $0.distance(to: start) <= 12 } ?? false }
         }
         var from = start.origin
@@ -54,6 +56,7 @@ enum Dragger {
             guard finished else { return stopped }
             from = stop
         }
+        if let snap { return await WindowController.perform(snap, app: name) }
         // Chromium animates moves, so the last one may need a moment and a second try.
         for _ in 0..<8 {
             try? await Task.sleep(for: .milliseconds(60))

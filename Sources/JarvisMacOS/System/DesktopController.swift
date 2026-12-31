@@ -34,6 +34,7 @@ final class DesktopController {
         case .closePanel: return await PanelCloser.close(command.target)
         case .openItems: return await ListPicker.open(command.target.split(separator: "|").map(String.init), kind: command.place)
         case .selectItems: return await ListPicker.select(command.target.split(separator: "|").map(String.init), kind: command.place, .init(rawValue: command.value) ?? .replace)
+        case .panelAccept, .panelCancel, .panelFolder: return await FilePanel.perform(command)
         case .spotlight: return await openSpotlight()
         case .scrollTop, .scrollBottom: return await scrollToEnd(op)
         case .closeNamedTab: return await BrowserTabs.close(command.target.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) })
@@ -338,6 +339,7 @@ final class DesktopController {
     private func type(_ text: String, into place: String, submits: Bool) async -> ControllerResult {
         guard AXIsProcessTrusted() else { return .needsAccessibility }
         guard let app = await FrontApp.shared.activateTarget() else { return failed("Click where you want the text first.") }
+        let text = place.isEmpty && !Self.isTerminal(app) && !Self.passwordFieldFocused(app) ? await LiveAgent.shared.polish(text) : text
         if !place.isEmpty {
             guard !place.hasPrefix("password") else { return failed(Self.noPasswords) }
             let activity = UserActivity()

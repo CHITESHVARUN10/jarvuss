@@ -50,12 +50,27 @@ final class SpeechAudioInput: @unchecked Sendable {
     private let format: AVAudioFormat
     private let failure: @Sendable (String) -> Void
     private var converter: AVAudioConverter?
+    private var resampler: AVAudioConverter?
+    private static let mono = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false)!
+    private var audio: LivePhraseAudio
     let stream: AsyncStream<AnalyzerInput>
 
     init(format: AVAudioFormat, failure: @escaping @Sendable (String) -> Void) {
         let pair = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingOldest(2048))
         stream = pair.stream; continuation = pair.continuation
         self.format = format; self.failure = failure
+        audio = LivePhraseAudio(queue: queue)
+    }
+
+    func beginPhrase(using helper: LiveTranscriber? = nil) {
+        lock.withLock { audio.begin(using: helper) }
+    }
+
+    func endPhrase() -> LivePhraseAudio {
+        lock.withLock {
+            defer { audio = LivePhraseAudio(queue: queue) }
+            return audio
+        }
     }
 
     func ingest(_ source: AVAudioPCMBuffer) {
@@ -84,37 +99,46 @@ final class SpeechAudioInput: @unchecked Sendable {
             slots.signal()
             return
         }
-        queue.async { [self] in
+        queue.async { [self, audio] in
             defer { slots.signal() }
             lock.lock(); let failed = failed; lock.unlock()
             guard !failed else { return }
             do {
-                let output: AVAudioPCMBuffer
-                if copy.format == format { output = copy }
-                else {
-                    if converter?.inputFormat != copy.format { converter = AVAudioConverter(from: copy.format, to: format) }
-                    converter?.primeMethod = .none
-                    guard let converter,
-                          let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(ceil(Double(copy.frameLength) * format.sampleRate / copy.format.sampleRate)) + 32)
-                    else { throw MicManagerError.inputFailure("Unsupported speech audio format.") }
-                    var supplied = false
-                    var error: NSError?
-                    let status = converter.convert(to: converted, error: &error) { _, inputStatus in
-                        if supplied { inputStatus.pointee = .noDataNow; return nil }
-                        supplied = true; inputStatus.pointee = .haveData; return copy
-                    }
-                    if let error { throw error }
-                    guard status != .error else { throw MicManagerError.inputFailure("Speech audio conversion failed.") }
-                    output = converted
-                }
+                let output = try Self.convert(copy, to: format, using: &converter)
                 guard output.frameLength > 0 else { return }
-                meter.observe(output)
+                let voice = meter.observe(output)
+                if format.sampleRate == 16_000 {
+                    audio.observe(output, voice: voice)
+                } else if let mono = try? Self.convert(output, to: Self.mono, using: &resampler) {
+                    audio.observe(mono, voice: voice)
+                }
                 if case .dropped = continuation.yield(AnalyzerInput(buffer: output)) {
                     fail("Speech recognition could not keep up with microphone audio. Please try again.")
                 }
             } catch { fail(error.localizedDescription) }
         }
         lock.unlock()
+    }
+
+    private static func convert(_ copy: AVAudioPCMBuffer, to format: AVAudioFormat,
+                                using converter: inout AVAudioConverter?) throws -> AVAudioPCMBuffer {
+        if copy.format == format { return copy }
+        if converter?.inputFormat != copy.format {
+            converter = AVAudioConverter(from: copy.format, to: format)
+            converter?.primeMethod = .none
+        }
+        guard let converter,
+              let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(ceil(Double(copy.frameLength) * format.sampleRate / copy.format.sampleRate)) + 32)
+        else { throw MicManagerError.inputFailure("Unsupported speech audio format.") }
+        var supplied = false
+        var error: NSError?
+        let status = converter.convert(to: converted, error: &error) { _, inputStatus in
+            if supplied { inputStatus.pointee = .noDataNow; return nil }
+            supplied = true; inputStatus.pointee = .haveData; return copy
+        }
+        if let error { throw error }
+        guard status != .error else { throw MicManagerError.inputFailure("Speech audio conversion failed.") }
+        return converted
     }
 
     private func fail(_ message: String) {
@@ -126,6 +150,7 @@ final class SpeechAudioInput: @unchecked Sendable {
         // Stop accepting immediately, but drain previously accepted audio.
         lock.lock()
         active = false
+        audio = LivePhraseAudio(queue: queue)
         queue.async { [continuation] in
             continuation.finish()
             afterDraining?()
@@ -182,8 +207,8 @@ final class LiveVoiceMeter: @unchecked Sendable {
     var voiced: TimeInterval { lock.lock(); defer { lock.unlock() }; return voicedSeconds }
     func resetVoiced() { lock.lock(); voicedSeconds = 0; lock.unlock() }
 
-    func observe(_ buffer: AVAudioPCMBuffer) {
-        guard let samples = buffer.int16ChannelData?[0], buffer.frameLength > 0 else { return }
+    @discardableResult func observe(_ buffer: AVAudioPCMBuffer) -> Bool {
+        guard let samples = buffer.int16ChannelData?[0], buffer.frameLength > 0 else { return false }
         lock.lock(); defer { lock.unlock() }
         if buffer.format.sampleRate != filterRate {
             filterRate = buffer.format.sampleRate
@@ -204,6 +229,7 @@ final class LiveVoiceMeter: @unchecked Sendable {
         gate.observe(smoothed, inVoice: inVoice, elapsed: elapsed)
         inVoice = gate.isVoice(smoothed, wasVoice: inVoice)
         if inVoice { lastVoice = ProcessInfo.processInfo.systemUptime; voicedSeconds += elapsed }
+        return inVoice
     }
 }
 
@@ -224,8 +250,10 @@ enum LiveEndpoint {
     /// "Can you …" is only the start of a request.
     private static let unfinishedPhrases = ["can you", "could you", "would you", "will you"]
     static func isUnfinished(_ text: String) -> Bool {
-        let words = words(text)
-        return unfinishedEndings.contains(words.last ?? "") || unfinishedPhrases.contains(words.suffix(2).joined(separator: " "))
+        isUnfinished(words(text))
+    }
+    private static func isUnfinished(_ words: [String]) -> Bool {
+        unfinishedEndings.contains(words.last ?? "") || unfinishedPhrases.contains(words.suffix(2).joined(separator: " "))
     }
 
     /// The verb of a phrase that names no target ("open"), else nil.
@@ -255,12 +283,18 @@ enum LiveEndpoint {
 
     /// Why the phrase is over, or nil to keep listening.
     static func reason(text: String, inSession: Bool, quietFor: TimeInterval,
-                       stableFor: TimeInterval, lasting: TimeInterval) -> String? {
+                       stableFor: TimeInterval, lasting: TimeInterval, heardVoice: Bool = true) -> String? {
         let words = words(text)
-        guard let last = words.last else { return nil }
+        guard !words.isEmpty else { return nil }
+        let unfinished = isUnfinished(words)
+        if let writing = LiveWriting(words), writing.isLong || unfinished || writing.trailsOff {
+            let silence = unfinished || writing.trailsOff ? 2.5 : 1.8
+            if (heardVoice ? quietFor : stableFor) >= silence, stableFor >= 0.2 { return "silence" }
+            if lasting >= 120 { return "phrase limit" }
+            return nil
+        }
         if let command = addressedCommand(text, inSession: inSession), instantCommands.contains(command),
            stableFor >= 0.2, quietFor >= 0.25 || stableFor >= 0.6 { return "complete command" }
-        let unfinished = isUnfinished(text)
         if quietFor >= (unfinished ? unfinishedSilenceSeconds : silenceSeconds), stableFor >= 0.2 { return "silence" }
         if stableFor >= settledSeconds + (unfinished ? 0.8 : 0) { return "speech finished" }
         if lasting >= maximumSeconds { return "phrase limit" }
@@ -293,6 +327,8 @@ final class LiveCommandListener {
         let trace: PipelineTrace
         var text = ""
         var changedAt: TimeInterval
+        var prepared = false
+        var helper: LiveTranscriber?
     }
 
     private(set) var isRunning = false
@@ -304,6 +340,7 @@ final class LiveCommandListener {
     private var deliveredThrough = 0.0
     private var phrase: Phrase?
     private var finishing = false
+    private let finals = LiveFinals()
     private var mutes: Set<MuteReason> = []
     private var recentFailures: [TimeInterval] = []
     private var preparation = UUID()
@@ -412,6 +449,8 @@ final class LiveCommandListener {
         closing.input.finish()
         closing.tasks.forEach { $0.cancel() }
         Task { await closing.analyzer.cancelAndFinishNow() }
+        phrase?.helper?.cancel()
+        finals.cancel()
         phrase?.trace.event("capture_cancelled")
         phrase = nil
         finishing = false
@@ -433,10 +472,16 @@ final class LiveCommandListener {
             let trace = PipelineTrace(source: "live")
             trace.event("first_partial", fields: ["engine": "apple"])
             phrase = Phrase(startedAt: now, trace: trace, changedAt: now)
+            session?.input.beginPhrase()
         }
         guard phrase?.text != text else { return }
         phrase?.text = text
         phrase?.changedAt = now
+        if phrase?.prepared == false, LiveWriting(LiveEndpoint.words(text)) != nil {
+            phrase?.prepared = true
+            phrase?.helper = LiveParakeet.installed()
+            session?.input.beginPhrase(using: phrase?.helper)
+        }
         onPartial?(text)
     }
 
@@ -453,7 +498,7 @@ final class LiveCommandListener {
                        in: session, reason: "silence before words")
                 return
             }
-            if now - session.startedAt > Self.sessionLifetime, now - meter.lastVoiceAt > 2 {
+            if finals.isEmpty, now - session.startedAt > Self.sessionLifetime, now - meter.lastVoiceAt > 2 {
                 closeSession(); openSession()
             }
             return
@@ -462,12 +507,14 @@ final class LiveCommandListener {
         let heard = meter.lastVoiceAt >= phrase.startedAt - 3
         guard let reason = LiveEndpoint.reason(
             text: phrase.text, inSession: inSession(), quietFor: heard ? now - meter.lastVoiceAt : 0,
-            stableFor: now - phrase.changedAt, lasting: now - phrase.startedAt) else { return }
+            stableFor: now - phrase.changedAt, lasting: now - phrase.startedAt, heardVoice: heard) else { return }
         finish(phrase, in: session, reason: reason)
     }
 
     private func finish(_ phrase: Phrase, in session: Session, reason: String) {
         finishing = true
+        let stopped = Self.now
+        let audio = session.input.endPhrase()
         let phraseEnd = segments.segments.last?.end
         session.input.meter.resetVoiced()
         phrase.trace.event("capture_stopped", fields: ["reason": reason])
@@ -493,8 +540,19 @@ final class LiveCommandListener {
             self.phrase = nil
             self.finishing = false
             guard self.isRunning, self.session?.id == session.id else { return }
-            phrase.trace.event("transcript_final", fields: ["characters": String(settled.text.count), "reason": reason], text: settled.text)
-            if !settled.text.isEmpty { self.onFinal?(settled.text, phrase.trace) }
+            let writing = LiveWriting(LiveEndpoint.words(settled.text))?.isLong == true
+            if !writing { phrase.helper?.cancel() }
+            let helper = writing ? (phrase.prepared ? phrase.helper : LiveParakeet.installed()) : nil
+            self.finals.submit(settled.text, audio: audio, helper: helper, timeout: 2.5 - (Self.now - stopped)) {
+                [weak self, trace = phrase.trace, id = session.id] text, replaced in
+                guard let self, self.session?.id == id else { return }
+                if writing {
+                    let engine = replaced ? "Parakeet" : "Apple"
+                    self.onLog?("[Speech] Writing used \(engine) in \(Int((Self.now - stopped) * 1000)) ms.")
+                }
+                trace.event("transcript_final", fields: ["characters": String(text.count), "reason": reason], text: text)
+                if !text.isEmpty { self.onFinal?(text, trace) }
+            }
             self.refreshPhrase() // Words spoken while this phrase was settling.
         }
     }

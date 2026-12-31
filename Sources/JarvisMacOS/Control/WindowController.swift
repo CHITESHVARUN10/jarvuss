@@ -79,9 +79,25 @@ enum WindowController {
             home = screens[(index + 1) % screens.count]
         }
         let frame = layout(op, window: current, from: flipped(screen.visibleFrame), to: flipped(home.visibleFrame))
-        await put(window, at: frame)
+        if name.isEmpty, !app.isActive { app.activate() }
+        // The user's own window tool first, and only then Jarvis itself.
+        var placed = false
+        if op != .nextDisplay, frame.distance(to: current) > 4, await WindowSnapper.place(op, app) {
+            for _ in 0..<12 where AX.frame(window) == current { try? await Task.sleep(for: .milliseconds(30)) }
+            placed = await stopped(window).map { $0.distance(to: frame) <= 24 } ?? false
+        }
+        if !placed { await put(window, at: frame) }
+        // An app that refuses to be this small would hang over the edge of the screen.
+        if let now = AX.frame(window), op != .nextDisplay {
+            let area = flipped(home.visibleFrame)
+            let inside = CGPoint(x: max(area.minX, min(now.minX, area.maxX - now.width)), y: max(area.minY, min(now.minY, area.maxY - now.height)))
+            if hypot(inside.x - now.minX, inside.y - now.minY) > 2 { AX.set(window, position: inside); _ = await stopped(window) }
+        }
         guard let result = AX.frame(window) else { return ControllerResult(message: "Moved \(label).", success: true) }
-        if result == current, frame.distance(to: current) > 4 {
+        // The place this window can reach, when it refuses to be that small.
+        let area = flipped(home.visibleFrame)
+        let reach = CGPoint(x: max(area.minX, min(frame.minX, area.maxX - result.width)), y: max(area.minY, min(frame.minY, area.maxY - result.height)))
+        if result == current, hypot(result.minX - reach.x, result.minY - reach.y) > 4 {
             return ControllerResult(message: "\(label) doesn’t allow its window to be moved.", success: false)
         }
         if result != current {
@@ -91,8 +107,24 @@ enum WindowController {
             }
         }
         let fits = frame.distance(to: result) <= 12
-        return ControllerResult(message: fits ? "\(op.title): \(label)." : "Moved \(label), but it wouldn’t take that exact size.",
+        return ControllerResult(message: fits || result.distance(to: frame) <= 24 ? "\(label) is \(spot(op))." : "\(label) is \(spot(op)), at the smallest size it allows.",
                                 success: true, verification: fits ? .verified : .submitted)
+    }
+
+    private static func spot(_ op: DesktopOp) -> String {
+        switch op {
+        case .left: "on the left half"
+        case .right: "on the right half"
+        case .top: "on the top half"
+        case .bottom: "on the bottom half"
+        case .topLeft: "at the top left"
+        case .topRight: "at the top right"
+        case .bottomLeft: "at the bottom left"
+        case .bottomRight: "at the bottom right"
+        case .maximize: "filling the screen"
+        case .nextDisplay: "on the other display"
+        default: "in the center"
+        }
     }
 
     /// Chromium animates moves while it describes its page, and a second change

@@ -27,7 +27,7 @@ fn alias_map() -> Vec<(&'static str, Vec<&'static str>)> {
         ("Google Chrome", vec!["chrome", "google chrome", "googlechrom"]),
         ("Spotify", vec!["spotify"]),
         ("WhatsApp", vec!["whatsapp"]),
-        ("T3 Code", vec!["t3 code", "t3", "t3code", "t 3 code", "d3 code", "tea three code", "tee three code", "t three code", "t3 cold", "t3 chat"]),
+        ("T3 Code", vec!["t3 code", "t3", "t3code", "t 3 code", "d3 code", "tea three code", "tee three code", "t three code", "t3 cold", "t3 chat", "t3 four", "t3 4", "t3 for", "t3 fore", "t3 ford"]),
         ("Safari", vec!["safari", "apple safari"]),
         ("Photos", vec!["photos", "apple photos", "photo", "fotos"]),
         (

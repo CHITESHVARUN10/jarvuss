@@ -170,7 +170,7 @@ extension AppState {
         }
 
         let lower = command.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        if ["stop", "cancel", "abort", "cancel that", "stop that"].contains(lower) {
+        if ["stop", "cancel", "abort", "cancel that", "stop that"].contains(lower), lower != "cancel" || FilePanel.current() == nil {
             ResponseEngine.shared.stopSpeaking()
             resultMessage = "Stopped speaking."
             outcome = .success

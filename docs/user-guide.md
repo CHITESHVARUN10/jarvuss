@@ -144,6 +144,16 @@ before sharing. Stopping/cancelling cannot undo completed actions.
   show a card first. Click it or say “Jarvis, yes”. No answer within 20 seconds
   means no. During live listening, a bare “yes” from the room is ignored. Jarvis
   never types into password fields.
+- **File windows** (the box that asks what to open, upload or save): “go to
+  Downloads”, “select the fourth and fifth image”, “no, the first two”, “upload
+  notes.pdf”, then “yes”, “upload them” or “open”. “Cancel” closes it. While the
+  window is in front, these words work without a model and never open Finder.
+- **Placing windows**: “put WhatsApp in the bottom left”, “drag this window to the
+  right”. Jarvis uses [Perch](https://github.com/CHITESHVARUN10/Perch) or
+  Rectangle when one is running, and places the window itself otherwise.
+- **Yes**: when the assistant stops before a step such as Send or Upload, its
+  cursor waits on that button and “yes” presses it at once. Buttons that send,
+  pay or delete need “Jarvis, yes”, so talk in the room can’t approve them.
 - **Assistant mode**: a separate mode beside live listening. Turn it on at the
   top of the Jarvis window, or say “Jarvis, assistant mode”. The microphone,
   Jarvis’s own cursor and your AI assistant start together, and you just talk
@@ -159,6 +169,11 @@ before sharing. Stopping/cancelling cannot undo completed actions.
     quiet minutes. Set **Turn off when quiet** to 1–30 minutes under Assistant
     behavior → Assistant. Live listening resumes if it was on before and needs
     “Jarvis” again.
+  - “Write …” and “type …” may be long: Jarvis waits through your pauses, hears
+    the words again with the local Parakeet model when it is installed, and the
+    assistant corrects the grammar before they are typed.
+  - Jarvis reads the names of the controls in front while you are still
+    speaking. That list stays on this Mac until a request needs the assistant.
   - It remembers recent requests. “New conversation” starts again.
   - It works in steps. Each step runs while the next is still being written. If
     one fails, the rest are skipped and the assistant tries another way.

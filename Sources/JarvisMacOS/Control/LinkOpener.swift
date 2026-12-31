@@ -37,6 +37,8 @@ enum LinkOpener {
             found = links.indices.contains(index) ? [links[index]] : []
         } else { found = name.isEmpty || name == "this" ? links : match(name, in: links) }
         guard let link = found.first else {
+            // On a page of search results, the first link is the first result.
+            if number > 0, chosen == nil, DesktopController.browsers.contains(app.bundleIdentifier ?? "") { return await PageEntries.open(number, "result") }
             // A page may call something a link that has no address, such as a button.
             if !name.isEmpty, name != "this", chosen == nil { return await LiveControl.shared.click(name, noun: "link", in: app) }
             return failed(links.isEmpty ? "I can’t find a link in \(app.localizedName ?? "this app")." : "I can’t find that link. I see \(links.count).")

@@ -110,6 +110,14 @@ final class ControlTools {
         }
 
         subscript(id: Int) -> ScreenElement? { entries[id] }
+
+        /// Gives a control found earlier a number again.
+        mutating func keep(_ item: ScreenElement, pid: pid_t) -> Int {
+            if self.pid != pid { clear(); self.pid = pid }
+            defer { next += 1 }
+            entries[next] = item
+            return next
+        }
         var all: [ScreenElement] { Array(entries.values) }
 
         /// Which part of the window something is in, as a person would say it.
@@ -201,7 +209,8 @@ final class ControlTools {
     func readScreen() async -> String? {
         guard let turn, ready(turn), AXIsProcessTrusted(), let app = FrontApp.shared.target, usable(app) else { return nil }
         AX.wake(app.processIdentifier)
-        let all = await Self.controls(app.processIdentifier, limit: 600)
+        let ahead = await ScreenAhead.shared.take(.controls, app.processIdentifier)
+        let all = if let ahead { ahead } else { await Self.controls(app.processIdentifier, limit: 600) }
         var elements = Self.chosen(all, wanted: wanted, before: lastSeen?.pid == app.processIdentifier ? lastSeen?.items : nil)
         lastSeen = (app.processIdentifier, Set(all.map { CFHash($0.element) }))
         guard ready(turn), FrontApp.shared.target == app, !DesktopController.passwordFieldFocused(app) else { return nil }
@@ -245,6 +254,7 @@ final class ControlTools {
             lines.append("Pointer of the user: \(number.map { "on #\($0)" } ?? "at") (\(Int(at.x)),\(Int(at.y)))")
         }
         lines.append("Clipboard: \(Self.clipboard(.general))")
+        if let panel = FilePanel.summary() { lines.append(panel) }
         return lines.joined(separator: "\n")
     }
 
@@ -347,7 +357,37 @@ final class ControlTools {
         !DesktopController.passwordFieldFocused(app) && !Self.sensitive(app.localizedName ?? "") && !DesktopController.isTerminal(app)
     }
 
+    /// A step found in advance, for the moment the user says yes.
+    private var approved = false
+    struct Ready { let step: AgentStep, item: ScreenElement? }
+
+    /// Finds the control now, while its number still means something.
+    func prepare(_ step: AgentStep) -> Ready? {
+        guard step.target.hasPrefix("#") else { return Ready(step: step, item: nil) }
+        guard [.click, .open, .select].contains(step.verb), !step.target.contains("|"), let id = Int(step.target.dropFirst()), let item = screen[id] else { return nil }
+        return Ready(step: step, item: item)
+    }
+
+    /// A control that needs a clear yes, by the name Jarvis showed for it.
+    static func question(_ ready: [Ready]) -> String? {
+        let names = ready.filter { $0.step.verb == .click }.compactMap(\.item).filter { risky($0) && !$0.label.isEmpty }.map { "‘\($0.label.prefix(50))’" }
+        return names.isEmpty ? nil : "Say “Jarvis, yes” to click \(names.joined(separator: " and "))."
+    }
+
+    /// `approved` only when the user answered that question.
+    func perform(_ ready: Ready, approved: Bool) async -> ToolReply {
+        self.approved = approved && ready.item?.label.isEmpty == false
+        defer { self.approved = false }
+        guard let item = ready.item else { return await perform(ready.step) }
+        guard let app = FrontApp.shared.target else { return Self.stale }
+        let frame = AX.frame(item.element) ?? item.frame
+        let id = screen.keep(ScreenElement(element: item.element, label: item.label, role: item.role, frame: frame, isEntry: item.isEntry, isFile: item.isFile, place: item.place), pid: app.processIdentifier)
+        guard let step = AgentStep("@\(ready.step.verb.rawValue) #\(id)") else { return Self.invalid }
+        return await perform(step)
+    }
+
     func perform(_ step: AgentStep) async -> ToolReply {
+        ScreenAhead.shared.forget()
         guard let turn, ready(turn), turn.allowCall(drawing: [.draw, .canvas, .circle, .arrow, .note, .highlight, .underline, .number, .outline].contains(step.verb)) else { return Self.stopped }
         guard !Self.sensitive(step.target), !Self.sensitive(step.note) else { return Self.invalid }
         switch step.verb {
@@ -386,7 +426,7 @@ final class ControlTools {
         case .copy:
             NSPasteboard.general.clearContents()
             return NSPasteboard.general.setString(step.target.replacingOccurrences(of: "\\n", with: "\n"), forType: .string) ? ToolReply("Copied.") : .refused("Copying failed.")
-        case .look, .read, .see, .ignore, .done: return ToolReply(step.target)
+        case .look, .read, .see, .next, .ignore, .done: return ToolReply(step.target)
         default: break
         }
         guard AXIsProcessTrusted() else { return .refused(ControllerResult.needsAccessibility.message) }
@@ -439,12 +479,29 @@ final class ControlTools {
         case .click where step.point != nil:
             listedFocus = nil
             return await click(at: step.point!, named: step.note, app, turn)
+        case .click where step.several != nil:
+            listedFocus = nil
+            let items = step.several!.compactMap { Int($0.target.dropFirst()).flatMap { screen[$0] } }
+            guard screen.pid == app.processIdentifier, items.count == step.several!.count else { return Self.stale }
+            let risky = items.filter { Self.risky($0) }
+            if !risky.isEmpty {
+                JarvisCursor.shared.highlight(items.map(\.frame), seconds: ActionConfirmation.seconds)
+                let names = risky.map { $0.label.isEmpty ? "a control without a name" : "‘\($0.label.prefix(50))’" }.joined(separator: ", ")
+                guard await turn.confirm("Click these \(items.count) controls?", detail: "In \(app.localizedName ?? "this app"): \(names)", action: "Click all") else { return .refused("Click cancelled.") }
+            }
+            var checked = true
+            for (index, item) in items.enumerated() {
+                let reply = await click(item, app, turn, approved: true)
+                guard reply.success else { return .refused("Clicked \(index) of \(items.count). \(reply.text)") }
+                checked = checked && reply.isChecked
+            }
+            return ToolReply("Clicked \(items.count).", isChecked: checked)
         case .click:
             listedFocus = nil
             let found = await find(step.target, app, turn, all: false)
             guard found.count == 1, let item = found.first else { return missing(step.target, found.count) }
             ScreenMemory.shared.remember(item, in: app, request: ScreenMarks.shared.request)
-            return await click(item, app, turn)
+            return await click(item, app, turn, approved: approved)
         case .select, .open:
             listedFocus = nil
             let parts = step.target.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -840,7 +897,32 @@ final class ControlTools {
         return Self.clicked(await check.changed())
     }
 
-    private func click(_ item: ScreenElement, _ app: NSRunningApplication, _ turn: Turn) async -> ToolReply {
+    private static func risky(_ item: ScreenElement) -> Bool {
+        !ScreenReader.isField(item.role) && (item.label.isEmpty || coreIsRiskyControl(label: item.label) || ScreenReader.identity(item.element).isRisky)
+    }
+
+    /// The same control as it is now, without reading the whole window again.
+    private static func same(_ item: ScreenElement) -> ScreenElement? {
+        guard let frame = AX.frame(item.element), frame.width > 2, frame.height > 2, AX.bool(item.element, kAXEnabledAttribute) != false,
+              AX.string(item.element, kAXRoleAttribute) == item.role || item.role == "AXSearchField" else { return nil }
+        let names = [kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue"].compactMap { AX.string(item.element, $0) }
+            .map { $0.filter { !$0.unicodeScalars.allSatisfy(\.properties.isDefaultIgnorableCodePoint) } }.filter { !$0.isEmpty }
+        guard !item.label.isEmpty, names.first == item.label else { return nil }
+        return ScreenElement(element: item.element, label: item.label, role: item.role, frame: frame, isEntry: item.isEntry, isFile: item.isFile, place: item.place)
+    }
+
+    /// A page may draw a control anew while the question is open. Only one with exactly
+    /// the approved name and kind counts as the same.
+    private static func current(_ item: ScreenElement, _ app: NSRunningApplication) async -> ScreenElement? {
+        if let same = same(item) { return same }
+        let now = await controls(app.processIdentifier, limit: 400)
+        if let same = now.first(where: { CFEqual($0.element, item.element) && $0.role == item.role && $0.label == item.label }) { return same }
+        let like = item.label.isEmpty || item.label == unnamed ? [] : now.filter { $0.role == item.role && $0.label == item.label }
+        return like.count == 1 ? like[0] : nil
+    }
+
+    private func click(_ found: ScreenElement, _ app: NSRunningApplication, _ turn: Turn, approved: Bool = false) async -> ToolReply {
+        var item = found
         let field = ScreenReader.isField(item.role)
         let cursor = JarvisCursor.shared
         var asked = false
@@ -848,15 +930,24 @@ final class ControlTools {
               FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stopped }
         defer { cursor.fade() }
         // The same rule as a spoken click: anything that sends, pays, deletes or can't be identified asks first.
-        if !field, item.label.isEmpty || coreIsRiskyControl(label: item.label) || ScreenReader.identity(item.element).isRisky {
+        let identity = field ? nil : ScreenReader.identity(item.element)
+        if approved { asked = true }
+        else if Self.risky(item) {
             cursor.highlight([item.frame], seconds: ActionConfirmation.seconds)
             guard await turn.confirm("Click this control?", detail: "In \(app.localizedName ?? "this app"): \(item.label.prefix(80))", action: "Click")
             else { return .refused("Click cancelled.") }
             asked = true
         }
-        let current = await Self.controls(app.processIdentifier, limit: 400)
-        guard current.contains(where: { CFEqual($0.element, item.element) && $0.frame == item.frame && $0.role == item.role && $0.label == item.label }),
-              Self.safe(item.element), !DesktopController.passwordFieldFocused(app),
+        guard let now = await Self.current(item, app) else { return Self.stale }
+        // What it does must still be what it was, such as where a link goes.
+        if let identity, CFEqual(now.element, item.element) {
+            let after = ScreenReader.identity(now.element)
+            guard after.name == identity.name, after.url == identity.url, after.isRisky == identity.isRisky else { return Self.stale }
+        }
+        if now.frame.distance(to: item.frame) > 6 { guard await cursor.glide(to: CGPoint(x: now.frame.midX, y: now.frame.midY), activity: UserActivity()) else { return Self.stopped } }
+        item = now
+        if !asked, Self.risky(item) { return Self.stale }
+        guard Self.safe(item.element), !DesktopController.passwordFieldFocused(app),
               FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stale }
         cursor.press()
         if field { return await enter(item.element, app, turn) }

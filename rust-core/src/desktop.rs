@@ -141,9 +141,11 @@ fn window_target(raw: &str) -> String {
 fn dragging(text: &str) -> Option<A> {
     let name = r"([\w .'&+-]{1,60}?)";
     let little = r"(a (?:little|bit|little bit)|slightly)";
-    let spot = r"(?:(?:to|towards?|into|in|at|onto|over) )*(?:the |my )?((?:top|bottom|upper|lower)[ -](?:left|right)|left|right|top|bottom|up|down|cent(?:er|re)|middle|around|here|(?:other|next|second) (?:screen|display|monitor))(?:[- ]hand)?(?: (?:side|edge|corner))?(?: of (?:the |my )?(?:screen|display))?";
+    let spot = r"(?:(?:to|towards?|into|in|at|on|onto|over) )*(?:the |my |your )?(?:very )?((?:top|bottom|upper|lower)[ -](?:left|right)|left|right|top|bottom|up|down|cent(?:er|re)|middle|around|here|(?:other|next|second) (?:screen|display|monitor))(?:[- ]hand)?(?: (?:side|edge|corner))?(?: of (?:the |my )?(?:screen|display))?";
     let end = format!(r"(?: {little})? {spot}(?: {little})?$");
-    let g = captures(&format!(r"^(?:drag|slide|pull|shift|nudge)(?: and (?:drag|move))? {name}{end}"), text)
+    // "Just drag it and try to place it at the bottom left", "drag WhatsApp move it to the right".
+    let and = r"(?:,? (?:and |then |and then )?(?:try to |please )?(?:drag|move|pull|slide|place|put|drop|bring|take|keep|snap)(?: (?:it|that|this))?)?";
+    let g = captures(&format!(r"^(?:(?:just|now|please|and|okay|so|try to|can you|could you) )*(?:drag|slide|pull|shift|nudge)(?: and (?:drag|move))? {name}{and}{end}"), text)
         .or_else(|| captures(&format!(r"^(?:hold|grab|take|pick up) (?:on to |onto )?{name} and (?:drag|move|pull|slide)(?: (?:it|that|this))?{end}"), text))
         .or_else(|| captures(&format!(r"^move {name} {little} {spot}()$"), text))
         .or_else(|| captures(&format!(r"^move {name}() {spot} {little}$"), text))
@@ -161,6 +163,9 @@ fn drag_item(text: &str) -> Option<A> {
     let g = captures(r"^drag (?:and drop )?(?:the |this |that )?(.{1,60}?) (?:to|onto|into|on|over to|next to|and drop it (?:on|onto|in|into)) (?:the )?(.{1,60})$", text)?;
     full("ui.drag", &g[0], &g[1], 0)
 }
+
+/// Things people place on a page or drawing, which are no apps.
+const NOT_A_WINDOW: &str = r"(?i)\b(?:text|image|picture|photo|logo|button|note|number|title|drawing|circle|arrow|box|file|cursor|pointer|mouse)\b";
 
 fn windows(text: &str) -> Option<A> {
     // Two windows in one request are two steps, never one window with a long name.
@@ -188,11 +193,12 @@ fn windows(text: &str) -> Option<A> {
     if let Some(g) = captures(&format!(r"^(?:move|put|bring|place|keep) {name} (?:to|in|into|at|on) (?:the |my )?(?:very |exact )?(?:cent(?:er|re)|middle)(?: of (?:the |my )?(?:screen|display))?$"), text) {
         return on("window.center", &window_target(&g[0]));
     }
-    if let Some(g) = captures(&format!(r"^(?:move|put|snap|tile|send|dock) {name} (?:to|on|onto|in|at) (?:the )?(top|bottom|upper|lower)[ -](left|right)(?: (?:corner|quarter|side))?(?: of (?:the |my )?(?:screen|display))?$"), text) {
+    if let Some(g) = captures(&format!(r"^(?:move|put|place|position|keep|take|bring|snap|tile|send|dock) {name} (?:to|on|onto|in|into|at) (?:the |my |your )?(?:very )?(top|bottom|upper|lower)[ -](left|right)(?: (?:corner|quarter|side))?(?: of (?:the |my )?(?:screen|display))?$"), text) {
+        if has(NOT_A_WINDOW, &g[0]) { return None; }
         let row = if g[1].eq_ignore_ascii_case("top") || g[1].eq_ignore_ascii_case("upper") { "top" } else { "bottom" };
         return on(&format!("window.{row}_{}", g[2].to_lowercase()), &window_target(&g[0]));
     }
-    if let Some(g) = captures(&format!(r"^(?:move|put|snap|tile|send|dock) {name} (?:to|on|onto|in|at)? ?(?:the )?(left|right|top|bottom)(?: (?:half|side|edge))?(?: of (?:the |my )?(?:screen|display))?$"), text) {
+    if let Some(g) = captures(&format!(r"^(?:move|put|place|position|snap|tile|send|dock) {name} (?:to|on|onto|in|at)? ?(?:the |my |your )?(left|right|top|bottom)(?:[- ]hand)?(?: (?:half|side|edge))?(?: of (?:the |my )?(?:screen|display))?$"), text) {
         return on(&format!("window.{}", g[1].to_lowercase()), &window_target(&g[0]));
     }
     if let Some(g) = captures(&format!(r"^(?:move|put|send) {name} (?:to|on|onto) (?:the |my )?(?:other|next|second|external) (?:display|screen|monitor)$"), text) {
@@ -444,11 +450,11 @@ fn clearing(text: &str) -> Option<A> {
 const ENTRY: &str = r"videos|(?:search )?results|posts|articles|stories|thumbnails";
 /// "that are currently visible on my screen" adds nothing to "the videos".
 const SEEN: &str = r"(?: (?:that|which|what|is|are|i|you|we|can|could|see|have|visible|currently|right|now|here|there|shown|showing|displayed|on|in|at|the|my|this|your|screen|page|window|with|as|from|numbers?|one|two|three|1|2|3|123|only|just))*";
-const ORDINAL: &str = r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d{1,2}(?:st|nd|rd|th)";
-const CARDINAL: &str = r"one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|\d{1,2}";
+pub(crate) const ORDINAL: &str = r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d{1,2}(?:st|nd|rd|th)";
+pub(crate) const CARDINAL: &str = r"one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|\d{1,2}";
 
 /// One means the first; minus one is the last.
-fn place_number(word: &str) -> i32 {
+pub(crate) fn place_number(word: &str) -> i32 {
     let word = word.to_lowercase();
     let names = [("first", "one"), ("second", "two"), ("third", "three"), ("fourth", "four"), ("fifth", "five"), ("sixth", "six"),
         ("seventh", "seven"), ("eighth", "eight"), ("ninth", "nine"), ("tenth", "ten")];
@@ -1369,6 +1375,8 @@ mod tests {
         for (raw, expected) in [
             ("drag this window to the right", "window.drag 0@right"), ("Drag the window to the top left corner.", "window.drag 0@top left"), ("drag chrome a little to the left", "window.drag 1Google Chrome@left"),
             ("hold this window and move it to the bottom right", "window.drag 0@bottom right"), ("grab the window and drag it down a bit", "window.drag 1@bottom"), ("move this window a little to the right", "window.drag 1@right"),
+            ("just drag It and try to place it at the bottom left", "window.drag 0@bottom left"), ("drag WhatsApp and move it to your right", "window.drag 0WhatsApp@right"), ("drag WhatsApp Move It to right", "window.drag 0WhatsApp@right"),
+            ("place WhatsApp in the bottom left", "window.bottom_left 0WhatsApp@"), ("place this window on the right hand side", "window.right 0@"),
             ("move this window around", "window.drag 0@around"), ("drag this window here", "window.drag 0@here"), ("drag it to the other screen", "window.drag 0@next"), ("move this window to the right", "window.right 0@"),
             ("drag the first card to the Done column", "ui.drag 0first card@Done column"), ("drag the slider to the right", "ui.drag 0slider@right"),
             ("take a screenshot", "screenshot.full 0@"), ("take a screenshot and copy it", "screenshot.full 0@"), ("take a screenshot to my clipboard", "screenshot.full 0@"), ("copy a screenshot of this window", "screenshot.window 0@"),

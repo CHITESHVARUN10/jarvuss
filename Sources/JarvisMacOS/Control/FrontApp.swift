@@ -22,6 +22,8 @@ final class FrontApp {
     private func remember(_ app: NSRunningApplication?) {
         guard let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               app.activationPolicy == .regular else { return }
+        // A browser needs a moment before it describes its page, so it starts as soon as it is in front.
+        if last != app, LiveAgent.shared.isEnabled { let pid = app.processIdentifier; Task.detached { AX.wake(pid) } }
         last = app
     }
 

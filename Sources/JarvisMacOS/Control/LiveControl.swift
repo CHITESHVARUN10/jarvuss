@@ -107,6 +107,25 @@ final class LiveControl: ObservableObject {
     private static let disabled = ControllerResult(
         message: "Live control is off. Say “turn on Live control”, or turn it on in Settings.", success: false)
 
+    /// "The button in the top right" is a kind of control and a corner.
+    nonisolated static func corner(_ spoken: String) -> (name: String, corner: String)? {
+        guard let match = spoken.lowercased().firstMatch(of: #/^(?:the )?(.*?) ?(?:(?:that|which) is |there )?(?:in|at|on) (?:the |my )?(top|bottom|upper|lower)[ -]?(left|right)(?:[ -]hand)?(?: (?:side|corner|edge))?(?: of (?:the |my |this )?(?:screen|page|window|app|site|website))?$/#) else { return nil }
+        let row = match.2 == "top" || match.2 == "upper" ? "top" : "bottom"
+        return (String(match.1), "\(row) \(match.3)")
+    }
+
+    /// Controls of that name near the corner, or the ones that lie there when no name was given.
+    nonisolated static func near(_ corner: String, of window: CGRect, _ name: String, in elements: [ScreenElement]) -> [ScreenElement] {
+        let tip = CGPoint(x: corner.hasSuffix("left") ? window.minX : window.maxX, y: corner.hasPrefix("top") ? window.minY : window.maxY)
+        func reach(_ item: ScreenElement) -> CGFloat { max(abs(item.frame.midX - tip.x) / max(1, window.width), abs(item.frame.midY - tip.y) / max(1, window.height)) }
+        let pool = elements.filter { ScreenReader.interactive.contains($0.role) && $0.role != "AXMenuBarItem" && window.intersects($0.frame) }
+        let bare = name.replacingOccurrences(of: #"^(?:(?:the|a|an|my|that|this) )+"#, with: "", options: .regularExpression)
+        if !bare.isEmpty, bare.range(of: #"^(?:button|icon|control|thing|one|option|corner|small button|little button)$"#, options: .regularExpression) == nil {
+            return ScreenReader.match(bare, noun: "", in: pool.filter { reach($0) < 0.5 })
+        }
+        return pool.filter { reach($0) < 0.16 }.sorted { reach($0) < reach($1) }
+    }
+
     private func withTarget(_ spoken: String, noun: String, app chosen: NSRunningApplication?,
                             _ body: (NSRunningApplication, ScreenElement, UserActivity) async -> ControllerResult) async -> ControllerResult {
         guard isActive else { return Self.disabled }
@@ -115,7 +134,19 @@ final class LiveControl: ObservableObject {
         guard !DesktopController.isTerminal(app) else { return Self.terminal }
         let activity = UserActivity(), started = session
         if let known = ScreenMemory.shared.recall(spoken, noun: noun, in: app) { return await body(app, known, activity) }
-        var matches = ScreenReader.match(spoken, noun: noun, in: await ScreenReader.elements(pid: app.processIdentifier))
+        let ahead = await ScreenAhead.shared.take(.everything, app.processIdentifier)
+        let elements = if let ahead { ahead } else { await ScreenReader.elements(pid: app.processIdentifier) }
+        if let (name, corner) = Self.corner(spoken + (noun.isEmpty ? "" : " " + noun)),
+           let window = AX.element(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute).flatMap(AX.frame) {
+            let found = Self.near(corner, of: window, name, in: elements)
+            guard !Task.isCancelled, !activity.happened, session == started else { return Self.interrupted }
+            if found.count == 1 { return await body(app, found[0], activity) }
+            if found.count > 1 {
+                PageEntries.show(found.prefix(9).map { ($0, $0.frame) }, numbered: true, small: true, in: app)
+                return ControllerResult(message: "There are \(found.count) at the \(corner). Say “click 1” or another number.", success: false)
+            }
+        }
+        var matches = ScreenReader.match(spoken, noun: noun, in: elements)
         if matches.isEmpty {
             // A page that was only just woken needs time to appear.
             for _ in 0..<(AX.wake(app.processIdentifier) ? 8 : pressed.duration(to: .now) < .seconds(4) ? 5 : 1) where matches.isEmpty {
