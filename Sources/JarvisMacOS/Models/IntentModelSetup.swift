@@ -23,6 +23,7 @@ final class IntentModelSetup: ObservableObject {
     private var operationID: UUID?
     private var bootstrapped = false
     private var localReceipt: IntentModelReceipt?
+    private var bundledVersion: String?
     private var pending: RemoteIntentRelease?
 
     init(storage: IntentModelStorage? = nil, remote: any IntentModelRemote = HuggingFaceIntentRemote(),
@@ -86,6 +87,7 @@ final class IntentModelSetup: ObservableObject {
         let local = await storage.inspect()
         localReceipt = local.receipt
         isInstalled = local.installed
+        bundledVersion = local.receipt == nil && local.bundled ? await storage.bundledVersion : nil
         installedVersion = local.receipt?.version ?? (local.bundled ? "Bundled" : nil)
     }
     private func check() async throws {
@@ -97,7 +99,7 @@ final class IntentModelSetup: ObservableObject {
         latestVersion = release.manifest.version
         lastChecked = Date()
         updateAvailable = !isInstalled || localReceipt == nil || localReceipt?.manifestSHA256 != intentSHA256(release.manifestData)
-        if let localReceipt, versionIsOlder(release.manifest.version, than: localReceipt.version) {
+        if let own = localReceipt?.version ?? bundledVersion, versionIsOlder(release.manifest.version, than: own) {
             updateAvailable = false
             message = "You have a newer model installed than the current server release. It will be kept."
         } else if updateAvailable {

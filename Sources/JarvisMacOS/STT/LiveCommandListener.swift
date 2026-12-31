@@ -477,7 +477,7 @@ final class LiveCommandListener {
         guard phrase?.text != text else { return }
         phrase?.text = text
         phrase?.changedAt = now
-        if phrase?.prepared == false, LiveWriting(LiveEndpoint.words(text)) != nil {
+        if phrase?.prepared == false, PromptRecorder.shared.isOn || LiveWriting(LiveEndpoint.words(text)) != nil {
             phrase?.prepared = true
             phrase?.helper = LiveParakeet.installed()
             session?.input.beginPhrase(using: phrase?.helper)
@@ -540,10 +540,11 @@ final class LiveCommandListener {
             self.phrase = nil
             self.finishing = false
             guard self.isRunning, self.session?.id == session.id else { return }
-            let writing = LiveWriting(LiveEndpoint.words(settled.text))?.isLong == true
+            let recorded = PromptRecorder.shared.isOn
+            let writing = recorded ? LiveEndpoint.words(settled.text).count >= 4 : LiveWriting(LiveEndpoint.words(settled.text))?.isLong == true
             if !writing { phrase.helper?.cancel() }
             let helper = writing ? (phrase.prepared ? phrase.helper : LiveParakeet.installed()) : nil
-            self.finals.submit(settled.text, audio: audio, helper: helper, timeout: 2.5 - (Self.now - stopped)) {
+            self.finals.submit(settled.text, audio: audio, helper: helper, timeout: 2.5 - (Self.now - stopped), isRecorded: recorded) {
                 [weak self, trace = phrase.trace, id = session.id] text, replaced in
                 guard let self, self.session?.id == id else { return }
                 if writing {

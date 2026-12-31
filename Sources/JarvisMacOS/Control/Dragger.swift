@@ -157,7 +157,7 @@ enum Dragger {
         for point in lines.flatMap({ [$0.first, $0.last].compactMap { $0 } }) {
             if let hit = await ScreenReader.hit(root, at: point), risky(ScreenReader.name(hit)) { return failed("That line touches ‘\(ScreenReader.name(hit).prefix(40))’.") }
         }
-        guard let mouse = PageScroller.Mouse(app, in: frame), let first = lines.first?.first, await cursor.glide(to: first, activity: activity) else { return stopped }
+        guard let mouse = PageScroller.Mouse(app, in: frame), let first = lines.first?.first, await cursor.glide(to: first, activity: activity, isBrisk: true) else { return stopped }
         defer { cursor.hold(false); cursor.fade() }
         cursor.hold(true)
         for line in lines {

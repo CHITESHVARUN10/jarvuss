@@ -92,6 +92,17 @@ final class LiveAgent: ObservableObject {
     /// The assistant has been asked and has not finished writing.
     private var writing = false
     private var wantsText = false, wantsPicture = false
+    private var wantsPart: CGRect?
+    /// Pictures go along with every request, once the user allowed that.
+    private let sees: Bool
+    /// Steps ran that only a picture can confirm.
+    private var isBlind = false
+    private var checks = 0
+    /// The assistant was told once to do what it only announced.
+    private var wasPushed = false
+    /// What the user said while the assistant was working.
+    private var said: [String] = []
+    private var isPolishing = false
     /// Finished steps of this request, for the badge.
     @Published private(set) var trail: [String] = []
     @Published private(set) var asking = ""
@@ -112,6 +123,7 @@ final class LiveAgent: ObservableObject {
          make: (@MainActor (AgentKind) -> any AgentSession)? = nil) {
         self.defaults = defaults
         self.takeover = takeover
+        sees = make == nil
         kind = AgentKind(rawValue: defaults.string(forKey: Self.kindKey) ?? "") ?? .codex
         self.make = make ?? { $0.session() }
         self.tools = tools ?? ControlTools { action in
@@ -131,6 +143,11 @@ final class LiveAgent: ObservableObject {
     /// "Tell me if you want them uploaded" is a question too.
     nonisolated static func asks(_ message: String) -> Bool {
         message.range(of: #"(?i)\?|\b(?:tell me|let me know|say (?:yes|the word|so|“|")|just say|want me to|if you(?:’d|'d| would)? (?:like|want))"#, options: .regularExpression) != nil
+    }
+
+    /// The answer promises work that has not been done.
+    nonisolated static func onlyAnnounces(_ message: String) -> Bool {
+        !asks(message) && message.range(of: #"(?i)(?:^|[.!;,:]\s+|\b(?:and|so|then|now|next)\s+)(?:(?:next|now|then),?\s+)?(?:I(?:’|')ll|I will|I(?:’|')m going to|I am going to|let me)\s+(?!not\b|be\b|stop\b|wait\b|leave\b|keep\b|remember\b)"#, options: .regularExpression) != nil
     }
 
     /// The next step the assistant got ready, for a "yes" without another thought.
@@ -161,7 +178,32 @@ final class LiveAgent: ObservableObject {
         return await run("\(spoken)\n(\(before)\(hint))")
     }
 
+    /// "Also add a tree" changes nothing about the steps already written.
+    nonisolated static func isExtra(_ words: String) -> Bool {
+        words.range(of: #"(?i)^(?:okay |ok )?(?:and |also |then |after (?:that|this) |when you(?:'|’)?(?:re| are) (?:done|finished) |next )"#, options: .regularExpression) != nil
+    }
+
+    /// Words for the request that is running. It goes on from where it is. False when nothing runs that could take them.
+    @discardableResult
+    func add(_ words: String) -> Bool {
+        guard pending != nil, !isPolishing, let turn, turn.check(), !ControlTools.sensitive(words) else { return false }
+        said.append(words)
+        turn.extend()
+        tools.wanted.formUnion(ControlTools.wanted(words))
+        tools.asksToPaste = tools.asksToPaste || ControlTools.asksToPaste(words)
+        tools.drawsInApp = tools.drawsInApp || ControlTools.drawsInApp(words, before: tools.drawsInApp)
+        request = String((request + ". Then: " + words).suffix(300))
+        asking = words
+        checks = 0
+        log("The user adds: '\(words)'")
+        return true
+    }
+
+    /// Lets the live tests print the steps.
+    var trace: ((String) -> Void)?
+
     private func log(_ text: String) {
+        trace?(text)
         AppState.shared?.appendLog("[Assistant] " + (ControlTools.sensitive(text) ? "(private text left out)" : String(text.prefix(500))))
     }
 
@@ -254,6 +296,9 @@ final class LiveAgent: ObservableObject {
         news = news.suffix(3) + [(request, outcome)]
     }
 
+    /// The user turned pictures off in Settings.
+    func stopSharing() { tools.mayRead = false }
+
     /// Forgets earlier requests.
     func startOver() {
         (history, news) = ([], [])
@@ -310,6 +355,7 @@ final class LiveAgent: ObservableObject {
         tools.asksToPaste = ControlTools.asksToPaste(request)
         tools.wanted = ControlTools.wanted(request)
         tools.drawsInApp = ControlTools.drawsInApp(request, before: tools.drawsInApp)
+        (said, isBlind, checks, wantsPart, wasPushed) = ([], false, 0, nil, false)
         ScreenMarks.shared.begin(request)
         runs += 1
         offered = []
@@ -343,7 +389,7 @@ final class LiveAgent: ObservableObject {
             let reply = await tools.perform(ready, approved: approved)
             if let problem { return ControllerResult(message: problem, success: false) }
             guard !Task.isCancelled else { return Self.stopped }
-            log("\(reply.success ? "✓" : "✗") Ready step @\(ready.step.verb.rawValue) (\(milliseconds(began)) ms)\(reply.success ? "" : ": " + reply.text)")
+            log("\(reply.success ? "✓" : "✗") Ready step @\(ready.step.verb.rawValue) (\(milliseconds(began)) ms)\(reply.success ? reply.text.hasPrefix("Clicked ‘") ? ": " + reply.text : "" : ": " + reply.text)")
             guard reply.success else { return nil }
         }
         let names = offer.steps.compactMap(\.item?.label).map { "‘\($0.prefix(40))’" }
@@ -354,6 +400,8 @@ final class LiveAgent: ObservableObject {
     /// Cleans up dictated words before they are typed. The words come back unchanged when that fails.
     func polish(_ text: String) async -> String {
         guard isReady, !isBusy, LiveEndpoint.words(text).count >= 8, !ControlTools.sensitive(text), !ControlTools.showsSecret(text) else { return text }
+        isPolishing = true
+        defer { isPolishing = false }
         let result = await run("Correct this dictated text and do nothing else. Jarvis types it.\nDictated: “\(text)”\nAnswer with one line: @done and the corrected text, without quotes. Use no other step.")
         // This was no request of the user.
         if history.last?.request.hasPrefix("Correct this dictated text") == true { history.removeLast() }
@@ -382,13 +430,19 @@ final class LiveAgent: ObservableObject {
         func preferences() -> [String] {
             AppState.shared?.appNotes.preferences(front: FrontApp.shared.target?.localizedName, request: request) ?? []
         }
-        var message = AgentSteps.message(request, screen: await tools.readScreen(), drawings: ScreenMarks.shared.drawings, earlier: asked == 0 ? history : news, preferences: preferences())
-        news = []
-        var image: Data?
-        for _ in 0..<12 {
+        let screen = await tools.readScreen()
+        var image: Data?, note = ""
+        if sees, !isPolishing, screen != nil {
+            if !tools.drawsInApp, await ControlTools.isPaintProgram(FrontApp.shared.target) { tools.drawsInApp = true }
+            (image, note) = await look()
             guard self.turn === turn else { return }
-            let report = await exchange(message, image, agent, turn)
-            guard self.turn === turn, let report else { return }
+        }
+        var message = AgentSteps.message(request, screen: screen.map { $0 + note }, drawings: ScreenMarks.shared.drawings, earlier: asked == 0 ? history : news, preferences: preferences())
+        news = []
+        for _ in 0..<30 {
+            guard self.turn === turn else { return }
+            let outcome = await exchange(message, image, agent, turn)
+            guard self.turn === turn, var report = outcome else { return }
             activity = .thinking
             image = nil
             var screen = await tools.readScreen() ?? "Jarvis cannot read this app."
@@ -399,17 +453,48 @@ final class LiveAgent: ObservableObject {
                 log("Read the screen: \(text.map { "\($0.count) characters" } ?? "not possible here")")
                 screen += "\n\n" + (text ?? "Jarvis cannot read the text here.")
             }
+            if let part = wantsPart {
+                wantsPart = nil
+                let picture = await tools.zoom(part, for: kind.name, sentTo: kind.recipient)
+                guard self.turn === turn else { return }
+                image = picture.image
+                log(image.map { "Enlarged a part of the app: \($0.count / 1024) KB" } ?? "No enlarged picture: \(picture.problem)")
+                screen += "\n\n" + (image == nil ? picture.problem : "The attached picture is the part you asked for, enlarged. The numbers on its ruler are the real positions, so use those for @click, @drag and @stroke.")
+            } else if sees, !wantsPicture {
+                let (picture, note) = await look()
+                guard self.turn === turn else { return }
+                image = picture
+                screen += note
+            }
             if wantsPicture {
                 wantsPicture = false
                 let picture = await tools.picture(for: kind.name, sentTo: kind.recipient)
                 guard self.turn === turn else { return }
                 image = picture.image
+                if image != nil { isBlind = false }
                 log(image.map { "Took a picture of the app: \($0.count / 1024) KB" } ?? "No picture: \(picture.problem)")
                 screen += "\n\n" + (image == nil ? picture.problem : "The attached picture shows the same window. Positions in it match the list.")
+            }
+            if !said.isEmpty {
+                report += "\nThe user says now, while you work: " + said.map { "“\($0)”" }.joined(separator: " and then ") + "\nDo that together with whatever is still open of the request."
+                said = []
             }
             message = AgentSteps.message(report, screen: screen, drawings: ScreenMarks.shared.drawings, preferences: preferences())
         }
         if self.turn === turn { finish(ControllerResult(message: "I couldn’t finish that. Try asking for one part of it.", success: false)) }
+    }
+
+    /// A picture of the window when it looks different from the last one.
+    private func look() async -> (image: Data?, note: String) {
+        guard await tools.looksNew() else {
+            isBlind = false
+            return (nil, "\n\nThe window still looks like the last picture you got.")
+        }
+        let picture = await tools.picture(for: kind.name, sentTo: kind.recipient)
+        guard let image = picture.image else { return (nil, "\n\nNo picture this time: \(picture.problem)") }
+        isBlind = false
+        log("Took a picture of the app: \(image.count / 1024) KB")
+        return (image, "\n\nThe attached picture shows the window as it is now. Positions in it match the list.")
     }
 
     /// Runs steps while the assistant writes. Returns what to tell it next, or nil when the request is over.
@@ -425,6 +510,8 @@ final class LiveAgent: ObservableObject {
         var results: [String] = [], next: String?, summary: String?, unseen = false
         for await item in stream {
             guard self.turn === turn, !Task.isCancelled else { return nil }
+            // What the user just said may change the steps that are still to come.
+            if said.contains(where: { !Self.isExtra($0) }), next == nil, summary == nil { next = "The user spoke, so the steps after these were not run." }
             // Whatever follows was written before the assistant knew the outcome.
             guard next == nil, summary == nil else { continue }
             if first { first = false; log("First step after \(milliseconds(sent)) ms.") }
@@ -439,6 +526,7 @@ final class LiveAgent: ObservableObject {
             if step.verb == .ignore { summary = Self.notMeant; continue }
             if step.verb == .look { next = "Here is the screen now. Continue."; continue }
             if step.verb == .see { wantsPicture = true; next = "Here is the screen with a picture. Continue."; continue }
+            if let part = step.area { wantsPart = part; next = "Continue."; continue }
             if step.verb == .read { wantsText = true; next = "Here is the screen with its text. Continue."; continue }
             if let ahead = step.offered {
                 if let ready = tools.prepare(ahead), offered.count < 3 { offered.append(ready) }
@@ -449,16 +537,31 @@ final class LiveAgent: ObservableObject {
             let reply = await tools.perform(step)
             guard self.turn === turn, !Task.isCancelled else { return nil }
             if reply.success, step.verb != .list { acted = true }
+            if reply.success, step.isBlind { isBlind = true }
             if reply.success, trail.last != step.title { trail.append(step.title) }
             activity = .thinking
-            log("\(reply.success ? "✓" : "✗") @\(step.verb.rawValue) \(step.target.prefix(120)) (\(milliseconds(started)) ms)\(reply.success ? "" : ": " + reply.text)")
-            results.append("@\(step.verb.rawValue) \(step.target.prefix(80)): \(!reply.success ? "failed. " + reply.text : reply.isChecked ? "done" : "sent, but nothing visibly changed")")
+            log("\(reply.success ? "✓" : "✗") @\(step.verb.rawValue) \(step.target.prefix(120)) (\(milliseconds(started)) ms)\(reply.success ? reply.text.hasPrefix("Clicked ‘") ? ": " + reply.text : "" : ": " + reply.text)")
+            results.append("@\(step.verb.rawValue) \(step.target.prefix(80)): \(!reply.success ? "failed. " + reply.text : reply.isChecked ? (reply.text.hasPrefix("Clicked ‘") ? reply.text : "done") : "sent, but nothing visibly changed")")
             // A later step that worked shows that this one did too.
             unseen = reply.success && !reply.isChecked
             if !reply.success { next = "The last step failed and later steps were skipped. Continue another way." }
         }
         guard self.turn === turn, !Task.isCancelled else { return nil }
         if let next { return (results + [next]).joined(separator: "\n") }
+        if !said.isEmpty { return (results + ["Your steps ran."]).joined(separator: "\n") }
+        // "I'll write it next" is no result: after the answer nothing runs any more.
+        if !isPolishing, !wasPushed, offered.isEmpty, let summary, Self.onlyAnnounces(summary) {
+            wasPushed = true
+            log("\(kind.name) only announced the next step, so it is asked to do it.")
+            return (results + ["You wrote @done but only announced work. Nothing happens after @done. Write the steps for that work now, and @done when it is finished. If it cannot be done, say why in @done."]).joined(separator: "\n")
+        }
+        // Clicks and strokes by place say nothing about whether they were right. The next picture does.
+        if sees, isBlind, checks < 3 {
+            checks += 1
+            isBlind = false
+            log("\(kind.name) checks the result in a picture.")
+            return (results + ["Your steps ran. This is the window now. Compare it with everything the user asked for: is each part there, in the right place, shape and colour? Fix what is wrong or missing, with @zoom where you need the exact place. If it is right, write only @done and say what the picture shows."]).joined(separator: "\n")
+        }
         // The summary was written before the last step ran, so it gets one look at the outcome.
         if unseen, !looked {
             looked = true
@@ -513,6 +616,7 @@ final class LiveAgent: ObservableObject {
         pending = nil
         wantsText = false
         wantsPicture = false
+        (wantsPart, said) = (nil, [])
         log("\(result.success ? "Finished" : "Stopped") after \(milliseconds(began)) ms: \(result.message)")
         turn?.end()
         turn = nil
@@ -556,6 +660,7 @@ final class LiveAgent: ObservableObject {
     private func drop() {
         agent?.shutdown()
         agent = nil
+        tools.forgetPicture()
         listener?.cancel()
         writing = false
         asked = 0

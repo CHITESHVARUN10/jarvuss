@@ -249,6 +249,16 @@ before sharing. Stopping/cancelling cannot undo completed actions.
     the tab, window or app. Before that, say “remove the cat” or “clear the
     drawing”. Mention the tools to draw in the app itself instead: “draw a house
     using the tools of the canvas”, “make the canvas wider”.
+  - It works by computer use: with each request your provider gets a picture of the
+    app in front, and a new one when the screen looks different. It can enlarge a
+    small part, and checks the result in a picture before it says “done”. Jarvis asks
+    once before it shares pictures; **Settings → Assistant behavior** turns that off.
+  - Speak while it works: “no, make it red” or “also add a tree” changes the running
+    task, volume, music and brightness work beside it, and “stop and open YouTube”
+    stops it first.
+  - “Record a prompt” keeps what you say, also while the assistant works, and
+    transcribes it on this Mac. “Done” copies it, “discard it” drops it, “scratch that”
+    removes the last part. Start with “Jarvis” to give a command in between.
   - It writes documents with real headings, lists, tables and charts in Google Docs,
     Word, Pages and Notes: “create a sales report template with tables and graphs”.
     Charts arrive as pictures.

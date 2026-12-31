@@ -1,17 +1,31 @@
 <!doctype html><title>Untitled document</title>
-<style>body{margin:0;background:#f1f3f4;font:14px system-ui}#bar{background:#fff;padding:10px 20px}#page{display:block;margin:16px auto;background:#fff}#keys{position:fixed;left:300px;top:120px;width:1px;height:16px;overflow:hidden;opacity:.01}</style>
+<style>body{margin:0;background:#f1f3f4;font:14px system-ui}#bar{position:sticky;top:0;background:#fff;padding:10px 20px}#page{display:block;margin:16px auto;background:#fff}#keys{position:fixed;left:300px;top:120px;width:1px;height:16px;overflow:hidden;opacity:.01}</style>
 <div id="bar">File &nbsp; Edit &nbsp; View &nbsp; Insert &nbsp; Format &nbsp; Tools</div><canvas id="page" width="760" height="780"></canvas>
 <div id="keys" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document content"></div>
 <script>
 // Like Google Docs: a hidden field takes the keys, stays empty, and the page is only a picture.
-const keys = document.getElementById('keys'), g = document.getElementById('page').getContext('2d'); let lines = [''], tables = 0, images = 0, heads = 0, rows = 0;
-function draw() { g.fillStyle = '#fff'; g.fillRect(0, 0, 760, 780); g.fillStyle = '#111'; g.font = '14px system-ui'; lines.slice(-36).forEach((t, i) => g.fillText(t, 50, 50 + i * 20));
-  document.title = 'doc ' + JSON.stringify({lines: lines.length, chars: lines.join('').length, tables, rows, heads, images, raw: lines.some(t => /^[#|]/.test(t))}); }
-document.body.onclick = () => keys.focus();
-keys.addEventListener('beforeinput', e => { if (e.inputType === 'insertText') lines[lines.length - 1] += e.data; else if (/insert(Paragraph|LineBreak)/.test(e.inputType)) lines.push(''); else if (/^delete/.test(e.inputType)) lines[lines.length - 1] = lines.at(-1).slice(0, -1); e.preventDefault(); draw(); });
-keys.addEventListener('paste', e => { e.preventDefault(); const html = e.clipboardData.getData('text/html'), file = [...e.clipboardData.files].find(f => f.type.startsWith('image/'));
-  if (html) { const d = new DOMParser().parseFromString(html, 'text/html'); tables += d.querySelectorAll('table').length; rows += d.querySelectorAll('tr').length; heads += d.querySelectorAll('h1,h2,h3,h4').length;
-    d.querySelectorAll('h1,h2,h3,h4,p,li,tr').forEach(n => lines.push(n.tagName === 'TR' ? [...n.cells].map(c => c.textContent).join('    ') : n.textContent)); }
-  else if (file) { images++; lines.push('[picture]'); } else lines.push(...e.clipboardData.getData('text/plain').split('\n')); draw(); });
+const keys = document.getElementById('keys'), page = document.getElementById('page'), g = page.getContext('2d');
+let blocks = [{kind: 'P', text: ''}], all = false;
+const last = () => blocks.at(-1);
+function place(paint) { let y = 40;
+  for (const b of blocks) {
+    if (b.kind === 'IMG') { const h = b.img.height * Math.min(1, 620 / b.img.width); if (paint) g.drawImage(b.img, 60, y, Math.min(620, b.img.width), h); y += h + 14; continue; }
+    if (b.kind === 'TABLE') { const w = 640 / Math.max(...b.rows.map(r => r.length));
+      b.rows.forEach((r, i) => { r.forEach((t, j) => { if (!paint) return; g.fillStyle = i ? '#fff' : '#e8eaed'; g.fillRect(60 + j * w, y, w, 28); g.strokeStyle = '#9aa0a6'; g.strokeRect(60 + j * w, y, w, 28); g.fillStyle = '#111'; g.font = (i ? '' : 'bold ') + '14px system-ui'; g.fillText(t, 68 + j * w, y + 19, w - 12); }); y += 28; }); y += 14; continue; }
+    const size = {H1: 26, H2: 20, H3: 17}[b.kind] || 14; g.font = (size > 14 ? 'bold ' : '') + size + 'px system-ui'; let line = b.kind === 'LI' ? '•  ' : '';
+    for (const word of [...b.text.split(' '), null]) { if (word === null || g.measureText(line + word).width > 640) { y += size + 6; if (paint) { g.fillStyle = '#111'; g.fillText(line, 60, y); } line = ''; } if (word !== null) line += word + ' '; }
+    y += 6; }
+  return y; }
+function draw() { page.height = Math.max(780, place(false) + 60); g.fillStyle = all ? '#dbe8ff' : '#fff'; g.fillRect(0, 0, 760, page.height); place(true);
+  const n = k => blocks.filter(b => b.kind === k).length, heads = blocks.filter(b => /^H/.test(b.kind)).map(b => b.text);
+  document.title = 'doc ' + JSON.stringify({blocks: blocks.length, tables: n('TABLE'), rows: blocks.reduce((s, b) => s + (b.rows?.length || 0), 0), heads: heads.length, twice: heads.length - new Set(heads).size, images: n('IMG'), raw: blocks.some(b => /^[#|]/.test(b.text || ''))}); }
+function change(work) { if (all) { blocks = [{kind: 'P', text: ''}]; all = false; } work(); draw(); scrollTo(0, document.body.scrollHeight); }
+document.body.onclick = () => { all = false; keys.focus(); draw(); };
+keys.addEventListener('keydown', e => { if (e.metaKey && e.key === 'a') { all = true; draw(); e.preventDefault(); } if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); if (all) change(() => {}); else change(() => { if (last().text) last().text = last().text.slice(0, -1); else if (blocks.length > 1) blocks.pop(); }); } });
+keys.addEventListener('beforeinput', e => { e.preventDefault(); if (e.inputType === 'insertText') change(() => { if (last().text === undefined) blocks.push({kind: 'P', text: ''}); last().text += e.data; }); else if (/insert(Paragraph|LineBreak)/.test(e.inputType)) change(() => blocks.push({kind: 'P', text: ''})); });
+keys.addEventListener('paste', e => { e.preventDefault(); const html = e.clipboardData.getData('text/html'), file = [...e.clipboardData.files].find(f => f.type.startsWith('image/')), text = e.clipboardData.getData('text/plain');
+  if (html) change(() => new DOMParser().parseFromString(html, 'text/html').querySelectorAll('h1,h2,h3,h4,p,li,table').forEach(n => { if (n.tagName === 'TABLE') blocks.push({kind: 'TABLE', rows: [...n.rows].map(r => [...r.cells].map(c => c.textContent))}); else if (n.textContent) blocks.push({kind: n.tagName, text: n.textContent}); }));
+  else if (file) { const img = new Image(); img.onload = () => change(() => blocks.push({kind: 'IMG', img})); img.src = URL.createObjectURL(file); }
+  else change(() => text.split('\n').forEach(t => blocks.push({kind: 'P', text: t}))); });
 draw(); keys.focus();
 </script>

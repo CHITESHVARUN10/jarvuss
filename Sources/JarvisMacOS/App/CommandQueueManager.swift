@@ -143,6 +143,12 @@ final class CommandQueueManager: ObservableObject {
         queue.removeAll()
     }
 
+    /// "Stop" also means what was still waiting.
+    func dropWaiting() {
+        if !queue.isEmpty { log("[Queue] Cleared queue: \(queue.map { "'\($0.text)'" }.joined(separator: ", "))") }
+        queue.removeAll()
+    }
+
     /// Test clients may cancel their own delivery without interrupting a
     /// different user command that has since taken its place.
     func cancelDelivery(_ id: UUID) {
@@ -204,10 +210,12 @@ final class CommandQueueManager: ObservableObject {
 
         // Cancel before releasing the slot. Executors check cancellation
         // between actions, so an expired plan cannot resume its side effects.
-        // An AI assistant may take up to three minutes over several steps.
+        // An AI assistant may take several minutes.
         let seconds = LiveAgent.shared.isReady ? max(200, Self.executionWatchdogSeconds) : Self.executionWatchdogSeconds
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            // The assistant has its own limit, which grows when the user adds to the request.
+            while await LiveAgent.shared.isBusy { try? await Task.sleep(for: .seconds(5)) }
             await MainActor.run {
                 guard let self, myGeneration == self.generation, self.isExecuting else { return }
                 self.log("[Execution] watchdog: '\(cmd.text)' exceeded \(Int(seconds)) s — releasing the queue slot")

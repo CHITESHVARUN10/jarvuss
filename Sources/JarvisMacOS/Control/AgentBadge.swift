@@ -13,6 +13,7 @@ final class BadgeModel: ObservableObject {
         case reply(String, good: Bool, offersUndo: Bool)
         case scrolling(AutoScroller.State)
         case typing
+        case recording(Int)
         case paused
     }
     @Published var phase = Phase.muted
@@ -68,13 +69,16 @@ final class AgentBadge {
         let agent = LiveAgent.shared
         Publishers.Merge5(agent.$activity.map { _ in () }, agent.$isEnabled.map { _ in () }, agent.$trail.map { _ in () },
                           app.$livePartial.map { _ in () }, app.$micActive.map { _ in () })
-            .merge(with: AutoScroller.shared.$state.map { _ in () }, LiveTyping.shared.$mode.map { _ in () }, app.$assistantPaused.map { _ in () })
+            .merge(with: AutoScroller.shared.$state.map { _ in () }, LiveTyping.shared.$mode.map { _ in () }, PromptRecorder.shared.$parts.map { _ in () }, app.$assistantPaused.map { _ in () })
             .merge(with: NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).map { _ in () })
             // Published values change after they are announced.
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.update() }
             .store(in: &watching)
     }
+
+    /// A prompt can be recorded while the assistant works.
+    private static func also(_ step: String) -> String { PromptRecorder.shared.isOn ? "\(step). Recording your prompt, \(PromptRecorder.shared.words) words" : step }
 
     private func update() {
         let agent = LiveAgent.shared
@@ -90,9 +94,10 @@ final class AgentBadge {
         case .idle where !heard.isEmpty: phase = .hearing(heard)
         case .idle where app?.assistantPaused == true: phase = reply ?? .paused
         case .idle where LiveTyping.shared.mode != nil: phase = .typing
+        case .idle where PromptRecorder.shared.isOn: phase = .recording(PromptRecorder.shared.words)
         case .idle: phase = reply ?? AutoScroller.shared.state.map { .scrolling($0) } ?? (app?.micActive == true ? .listening : .muted)
-        case .thinking: (phase, reply) = (.working(request: agent.asking, step: "Thinking", done: agent.trail.count), nil)
-        case .acting(let step): (phase, reply) = (.working(request: agent.asking, step: step, done: agent.trail.count), nil)
+        case .thinking: (phase, reply) = (.working(request: agent.asking, step: Self.also("Thinking"), done: agent.trail.count), nil)
+        case .acting(let step): (phase, reply) = (.working(request: agent.asking, step: Self.also(step), done: agent.trail.count), nil)
         }
         let window = panel ?? prepare(app)
         model.notch = screen.safeAreaInsets.top
@@ -129,6 +134,7 @@ final class AgentBadge {
             if LiveAgent.shared.activity != .idle { LiveAgent.shared.stop() }
             else if AutoScroller.shared.state != nil { AutoScroller.shared.stop() }
             else if LiveTyping.shared.mode != nil { LiveTyping.shared.stop(quietly: true) }
+            else if PromptRecorder.shared.isOn { PromptRecorder.shared.finish() }
             else { AppState.shared?.pauseAssistant() }
         }, resume: { Task { await AppState.shared?.resumeAssistant() } }, leave: { AppState.shared?.endAssistantMode() }, undo: { [weak self] in
             Task {
@@ -165,7 +171,7 @@ struct AgentBadgeView: View {
 
     /// Words change constantly while someone speaks; only a new kind of content fades.
     private var kind: Int {
-        switch model.phase { case .listening, .muted: 0; case .hearing: 1; case .working: 2; case .reply: 3; case .ignored: 4; case .scrolling: 5; case .typing: 6; case .paused: 7 }
+        switch model.phase { case .listening, .muted: 0; case .hearing: 1; case .working: 2; case .reply: 3; case .ignored: 4; case .scrolling: 5; case .typing, .recording: 6; case .paused: 7 }
     }
 
     var body: some View {
@@ -214,6 +220,14 @@ struct AgentBadgeView: View {
                     Image(systemName: state.isDown ? "arrow.down" : "arrow.up").font(.system(size: 12, weight: .bold)).foregroundStyle(Self.mint)
                     Text("Scrolling").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                     Text("Say “faster”, “slower” or “stop”").font(.system(size: 12.5, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+                }
+            }
+        case .recording(let words):
+            pill {
+                HStack(spacing: 8) {
+                    Circle().fill(.red).frame(width: 9, height: 9)
+                    Text(words == 0 ? "Recording your prompt" : "Recording, \(words) words").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                    Text("Say “done” or “discard it”").font(.system(size: 12.5, weight: .medium)).foregroundStyle(.white.opacity(0.75))
                 }
             }
         case .typing:

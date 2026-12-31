@@ -47,7 +47,7 @@ final class JarvisCursor {
 
     /// Glides to a point in Accessibility coordinates. Returns false when the
     /// person took over before it arrived.
-    func glide(to target: CGPoint, activity: UserActivity) async -> Bool {
+    func glide(to target: CGPoint, activity: UserActivity, isBrisk: Bool = false) async -> Bool {
         guard let screen = prepare(for: target) else { return !activity.happened }
         let end = local(target, in: screen), hidden = body.opacity == 0
         // From where it is now, even halfway through another move.
@@ -56,7 +56,7 @@ final class JarvisCursor {
         position = target
         let distance = hypot(end.x - start.x, end.y - start.y)
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let duration = still ? 0.05 : min(0.52, 0.2 + distance / 3600)
+        let duration = still ? 0.05 : min(0.52, 0.2 + distance / 3600) * (isBrisk ? 0.45 : 1)
         set { $0.position = end; $0.opacity = 1 }
         if !still, distance > 2 {
             let move = CAKeyframeAnimation(keyPath: "position")

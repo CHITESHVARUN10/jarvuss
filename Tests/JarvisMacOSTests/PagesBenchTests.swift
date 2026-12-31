@@ -113,6 +113,7 @@ final class PagesBenchTests: XCTestCase {
         _ = LiveAgent.shared.choose(.claude)
         LiveAgent.shared.setModel(ProcessInfo.processInfo.environment["JARVIS_BENCH_MODEL"] ?? "haiku", effort: "low", for: .claude)
         LiveAgent.shared.isEnabled = true
+        if ProcessInfo.processInfo.environment["JARVIS_BENCH_TRACE"] != nil { LiveAgent.shared.trace = { print("BENCH   · \($0.prefix(220))") } }
     }
 
     @MainActor func testTheAssistantUsesTheToolsOfAPaintProgram() async throws {
@@ -133,8 +134,11 @@ final class PagesBenchTests: XCTestCase {
         defer { browser.close() }
         useAssistant()
         try await check("create a template document for a sales report, use graphs and tables and numerical values", in: browser, asks: 1) {
-            browser.number("tables") >= 1 && browser.number("rows") >= 4 && browser.number("images") >= 1 && browser.number("heads") >= 2 && (browser.state["raw"] as? Bool) == false
+            browser.number("tables") >= 1 && browser.number("rows") >= 4 && browser.number("images") >= 1 && browser.number("heads") >= 2 && browser.number("twice") == 0 && browser.number("images") <= 3 && (browser.state["raw"] as? Bool) == false
         }
+        let tables = browser.number("tables")
+        try await check("now add a table with the top three customers at the end", in: browser, asks: 1) { browser.number("tables") == tables + 1 && browser.number("twice") == 0 }
+        try await check("clear the whole document", in: browser) { browser.number("heads") == 0 && browser.number("tables") == 0 }
     }
 
     /// JARVIS_BENCH_PAINT holds the address of a public paint program.
@@ -144,7 +148,7 @@ final class PagesBenchTests: XCTestCase {
         let browser = try await Browser([address], isLocal: false)
         defer { browser.close() }
         useAssistant()
-        for text in ["draw a house using the tools of the canvas", "can you make the canvas larger by dragging its corner"] where ProcessInfo.processInfo.environment["JARVIS_BENCH_SAY"].map(text.contains) ?? true {
+        for text in ["draw a house using the tools of the canvas", "can you make the canvas larger by dragging its corner", "now draw a scenery in this canvas with its tools, with a yellow sun, a green hill and a red house", "clear the drawings from this canvas"] where ProcessInfo.processInfo.environment["JARVIS_BENCH_SAY"].map(text.contains) ?? true {
             let start = ContinuousClock.now, said = await say(text)
             print("BENCH site \(Int((ContinuousClock.now - start) / .seconds(1))) s \(text), asked \(questions)\n        \(said)")
             try await Task.sleep(for: .seconds(1))
@@ -152,6 +156,21 @@ final class PagesBenchTests: XCTestCase {
                 try Process.run(URL(fileURLWithPath: "/usr/sbin/screencapture"), arguments: ["-x", "\(folder)/paint-\(text.count).png"]).waitUntilExit()
             }
         }
+    }
+
+    @MainActor func testTheUserSpeaksWhileItDraws() async throws {
+        guard try prepared() == "assistant" else { throw XCTSkip("Needs the assistant") }
+        let browser = try await Browser(["https://paint.test/"])
+        defer { browser.close() }
+        useAssistant()
+        let task = Task { await say("draw a house using the tools of the canvas") }
+        for _ in 0..<300 where browser.number("n") < 2 { try await Task.sleep(for: .milliseconds(100)) }
+        let taken = LiveAgent.shared.add("also make the canvas wider")
+        let start = ContinuousClock.now, width = browser.number("w"), said = await task.value
+        try await Task.sleep(for: .milliseconds(300))
+        let fine = taken && browser.number("w") > width + 20 && browser.number("n") >= 4
+        print("BENCH \(fine ? "ok  " : "FAIL") \(Int((ContinuousClock.now - start) / .milliseconds(1))) ms spoken to while drawing: \(browser.title.prefix(170))\n        \(said)")
+        XCTAssertTrue(fine)
     }
 
     // MARK: - Without a screen
@@ -179,6 +198,10 @@ final class PagesBenchTests: XCTestCase {
         XCTAssertTrue(ScreenPicture.differs(before, now))
         XCTAssertTrue(ScreenPicture.differs(before, now, width: 200, area: CGRect(x: 0, y: 150, width: 200, height: 50)))
         XCTAssertFalse(ScreenPicture.differs(before, now, width: 200, area: CGRect(x: 0, y: 0, width: 200, height: 150)))
+        var pale = before.map { _ in UInt8(255) }
+        let white = pale
+        for index in 5_010..<5_040 { pale[index] = 238 } // A thin yellow line.
+        XCTAssertTrue(ScreenPicture.differs(white, pale, width: 200, area: CGRect(x: 0, y: 80, width: 200, height: 60)))
     }
 
     func testWhichPageThisIs() {

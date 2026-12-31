@@ -232,6 +232,22 @@ enum FormFiller {
                 try? await Task.sleep(for: .milliseconds(60))
             }
         }
+        // Such a field finds "Riverbank Engineering College" by "Riverbank", not by "the Riverbank school".
+        if choice == nil, typed, choices.isEmpty {
+            for word in searchWords(value) where choices.isEmpty {
+                guard !activity.happened, !Task.isCancelled, await write(word, into: field, app, activity) else { break }
+                let end = ContinuousClock.now + .milliseconds(900)
+                while choices.isEmpty, ContinuousClock.now < end, !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(60))
+                    choices = await self.choices(of: field, app)
+                }
+                choice = pick(value, from: choices)
+            }
+            if choice == nil, !activity.happened, !Task.isCancelled {
+                _ = await write(value, into: field, app, activity)
+                if !choices.isEmpty { return failed("Typed ‘\(value.prefix(50))’, but \(name) has no such choice. It offers \(list(choices.map(\.label))).") }
+            }
+        }
         guard !activity.happened, !Task.isCancelled else { return stopped }
         guard let choice else {
             // A field with a list of suggestions also takes other words.
@@ -243,6 +259,14 @@ enum FormFiller {
         guard await press(choice, app) else { return failed("\(name) didn’t take ‘\(choice.label.prefix(50))’.") }
         if await wait(1, { same(shown(field.element), choice.label) }) { return done("\(name) is \(choice.label.prefix(60)).") }
         return .unchecked("Chose ‘\(choice.label.prefix(60))’ in \(name).")
+    }
+
+    /// The words of a name worth searching for on their own, the longest first.
+    nonisolated static func searchWords(_ value: String) -> [String] {
+        let words = value.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        guard words.count > 1 else { return [] }
+        let plain: Set<String> = ["the", "and", "for", "near", "school", "college", "university", "company", "street", "city"]
+        return Array(words.filter { $0.count > 3 && !plain.contains($0.lowercased()) }.sorted { $0.count > $1.count }.prefix(3))
     }
 
     private static func press(_ choice: Choice, _ app: NSRunningApplication) async -> Bool {

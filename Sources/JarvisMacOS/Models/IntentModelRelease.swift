@@ -104,6 +104,12 @@ actor IntentModelStorage {
         return Local(receipt: receipt, bundled: bundled)
     }
 
+    /// The model inside the app may be newer than the published one.
+    var bundledVersion: String? {
+        guard let bundled, let data = try? Data(contentsOf: bundled.appendingPathComponent("model-release.json")) else { return nil }
+        return (try? JSONDecoder().decode(IntentModelRelease.self, from: data))?.version
+    }
+
     private func readReceipt() throws -> IntentModelReceipt {
         let receipt = try JSONDecoder().decode(IntentModelReceipt.self, from: Data(contentsOf: root.appendingPathComponent("current.json")))
         guard receipt.commit.range(of: #"^[0-9a-f]{40}$"#, options: .regularExpression) != nil,

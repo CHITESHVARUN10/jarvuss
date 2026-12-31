@@ -868,7 +868,7 @@ final class AppState: ObservableObject {
             if livePartial.isEmpty, assistantState == .listening { assistantState = .recording }
             livePartial = transcript
             AutoScroller.shared.hear(transcript)
-            if acceptsFollowUp, LiveControl.shared.isActive, !isTTSSpeaking, LiveTyping.shared.mode == nil { ScreenAhead.shared.hear(transcript) }
+            if acceptsFollowUp, LiveControl.shared.isActive, !isTTSSpeaking, LiveTyping.shared.mode == nil, !PromptRecorder.shared.isOn { ScreenAhead.shared.hear(transcript) }
             startEarly(transcript)
             return
         }
@@ -932,6 +932,12 @@ final class AppState: ObservableObject {
         if !isTTSSpeaking, LiveTyping.shared.mode != nil, LiveTyping.shared.take(transcript) {
             assistantLastUsed = Date()
             appendLog("[Typing] \(LiveEndpoint.words(transcript).count) words.")
+            return
+        }
+
+        if !isTTSSpeaking, PromptRecorder.shared.take(transcript, assistantIsBusy: LiveAgent.shared.isBusy) {
+            assistantLastUsed = Date()
+            appendLog("[Recording] \(LiveEndpoint.words(transcript).count) words.")
             return
         }
 
@@ -1163,6 +1169,7 @@ final class AppState: ObservableObject {
         guard LiveAgent.shared.isEnabled else { return }
         assistantPaused = false
         LiveTyping.shared.stop(quietly: true)
+        if PromptRecorder.shared.isOn { PromptRecorder.shared.finish() }
         LiveAgent.shared.isEnabled = false
         AutoScroller.shared.stop()
         ScreenMarks.shared.clear()
@@ -1193,9 +1200,17 @@ final class AppState: ObservableObject {
         // "… and I am testing Jarvis" only mentions the name.
         if named, spoken.isEmpty, LiveEndpoint.words(transcript).count > 3 { (named, spoken) = (false, transcript) }
         let words = LiveEndpoint.words(spoken)
-        if LiveAgent.shared.activity != .idle,
-           ["stop", "cancel", "stop it", "stop that", "never mind", "nevermind", "wait"].contains(words.joined(separator: " ")) {
-            return LiveAgent.shared.stop()
+        if LiveAgent.shared.activity != .idle, let rest = Self.stopping(spoken) {
+            commandQueue.dropWaiting()
+            LiveAgent.shared.stop()
+            // "Stop and open YouTube": the second half is a request of its own.
+            if !rest.isEmpty { LiveAgent.shared.isNamed = named; sendToAssistant(rest) }
+            return
+        }
+        if let first = PromptRecorder.opening(spoken, busy: LiveAgent.shared.isBusy) {
+            appendLog("[Recording] Started.")
+            assistantLastUsed = Date()
+            return PromptRecorder.shared.start(first)
         }
         // "Yes these two", "no, the fourth and fifth" and "go to Downloads" are about the file window.
         if FilePanel.plan(spoken) != nil { return sendToAssistant(spoken) }
@@ -1239,6 +1254,7 @@ final class AppState: ObservableObject {
         case .new: break
         case .joined(let whole, let replaces):
             // What was sent was only half of it, or wrong.
+            if replaces, addToRunning(spoken) { return }
             if replaces {
                 if ActionConfirmation.shared.isWaiting { _ = ActionConfirmation.shared.answer("cancel") }
                 LiveAgent.shared.stop()
@@ -1254,13 +1270,44 @@ final class AppState: ObservableObject {
             lastIgnored = spoken
             return
         }
+        if addToRunning(request) { return }
         LiveAgent.shared.isNamed = named
         sendToAssistant(request)
     }
 
+    /// "Stop" and what follows it, such as "stop and make it red". Nil when it does not stop anything.
+    nonisolated static func stopping(_ text: String) -> String? {
+        let words = LiveEndpoint.words(text).joined(separator: " ")
+        let stop = #"^(?:(?:okay|ok|no|please|just|hey|and) )*(?:stop|cancel|wait|hold on|never ?mind|that's enough)(?: (?:it|that|this|there|now|everything|drawing|please|all of (?:it|that)))*"#
+        if words.range(of: stop + "$", options: .regularExpression) != nil { return "" }
+        guard let range = words.range(of: stop + " (?:and then|and|then|instead) ", options: .regularExpression) else { return nil }
+        return String(words[range.upperBound...])
+    }
+
+    /// While the assistant works, new words join its task. What needs no screen runs beside it.
+    private func addToRunning(_ request: String) -> Bool {
+        guard LiveAgent.shared.isBusy else { return false }
+        lastSpoken = (request, Date(), true)
+        assistantLastUsed = Date()
+        if let plan = corePrepareCommandPlan(raw: request).actions.map(RustPipeline.map), !plan.isEmpty, plan.allSatisfy(Self.runsBeside) {
+            appendLog("[Assistant] Beside the running task: '\(request)'")
+            Task { _ = await ActionExecutor().execute(plan: plan, onStepStart: { _ in }, onStepComplete: { [weak self] in self?.appendLog("  ✓ \($0.message)") }) }
+            return true
+        }
+        return LiveAgent.shared.add(request)
+    }
+
+    /// Sound, music and brightness never touch the window the assistant works in.
+    nonisolated static func runsBeside(_ action: PlannedAction) -> Bool {
+        switch action {
+        case .mediaControl, .volumeControl, .displayControl: true
+        default: false
+        }
+    }
+
     /// "Open Safari and …" opens it while the rest is still being said.
     private func startEarly(_ transcript: String) {
-        guard !isTTSSpeaking, !ActionConfirmation.shared.isWaiting, LiveTyping.shared.mode == nil, !commandQueue.isExecuting, !LiveAgent.shared.isBusy,
+        guard !isTTSSpeaking, !ActionConfirmation.shared.isWaiting, LiveTyping.shared.mode == nil, !PromptRecorder.shared.isOn, !commandQueue.isExecuting, !LiveAgent.shared.isBusy,
               AutoScroller.shared.state == nil, let words = Self.addressed(transcript, inSession: acceptsFollowUp) else { return }
         early.hear(words, apps: spokenApps) { [weak self] command in
             guard let self, isLiveListening, !isStoppingMicrophone, !commandQueue.isExecuting else { return false }

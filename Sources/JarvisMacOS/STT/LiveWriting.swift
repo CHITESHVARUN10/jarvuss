@@ -37,6 +37,12 @@ struct LiveWriting {
         } else { return nil }
     }
 
+    /// While a prompt is recorded any phrase may be exchanged, as long as it is about as long.
+    static func recorded(apple: String, parakeet: String) -> String? {
+        let old = LiveEndpoint.words(apple).count, new = LiveEndpoint.words(parakeet).count
+        return old >= 4 && new * 3 >= old * 2 && new * 2 <= old * 3 + 4 ? parakeet : nil
+    }
+
     /// Keep the address even when the second recognizer dropped or misspelled the name.
     static func replacement(apple: String, parakeet: String) -> String? {
         let original = LiveEndpoint.words(apple)
@@ -69,6 +75,7 @@ final class LiveFinals {
         let apple: String
         let helper: LiveTranscriber?
         let deliver: (String, Bool) -> Void
+        var isRecorded = false
         var timer: Task<Void, Never>?
         var ready = false
         var replacement: String?
@@ -82,9 +89,10 @@ final class LiveFinals {
     private var entries: [Entry] = []
     var isEmpty: Bool { entries.isEmpty }
 
-    func submit(_ apple: String, audio: LivePhraseAudio, helper: LiveTranscriber?, timeout: TimeInterval,
+    func submit(_ apple: String, audio: LivePhraseAudio, helper: LiveTranscriber?, timeout: TimeInterval, isRecorded: Bool = false,
                 deliver: @escaping (String, Bool) -> Void) {
         let entry = Entry(apple, helper: helper, deliver: deliver)
+        entry.isRecorded = isRecorded
         entries.append(entry)
         guard let helper, timeout > 0 else { resolve(entry, nil); return }
         entry.timer = Task { [weak self, weak entry] in
@@ -105,7 +113,7 @@ final class LiveFinals {
         entry.ready = true
         entry.timer?.cancel()
         entry.helper?.cancel()
-        entry.replacement = text.flatMap { LiveWriting.replacement(apple: entry.apple, parakeet: $0) }
+        entry.replacement = text.flatMap { entry.isRecorded ? LiveWriting.recorded(apple: entry.apple, parakeet: $0) : LiveWriting.replacement(apple: entry.apple, parakeet: $0) }
         while let first = entries.first, first.ready {
             entries.removeFirst()
             first.deliver(first.replacement ?? first.apple, first.replacement != nil)

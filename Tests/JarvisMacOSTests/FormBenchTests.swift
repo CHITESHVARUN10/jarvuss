@@ -93,6 +93,7 @@ final class FormBenchTests: XCTestCase {
             _ = LiveAgent.shared.choose(values["JARVIS_BENCH_AGENT"] == "antigravity" ? .antigravity : .claude)
             if values["JARVIS_BENCH_AGENT"] == nil { LiveAgent.shared.setModel(values["JARVIS_BENCH_MODEL"] ?? "haiku", effort: "low", for: .claude) }
             LiveAgent.shared.isEnabled = true
+            if values["JARVIS_BENCH_TRACE"] != nil { LiveAgent.shared.trace = { print("BENCH   · \($0.prefix(300))") } }
         }
         for item in cases {
             guard FrontApp.shared.target == app else { throw XCTSkip("Another app came to the front at ‘\(item.said)’") }
@@ -114,6 +115,11 @@ final class FormBenchTests: XCTestCase {
         }
         print("BENCH \(cases.count - failures.count) of \(cases.count) passed, median \(Int(times.sorted()[times.count / 2])) ms")
         XCTAssertEqual(failures, [])
+    }
+
+    func testSearchFieldsAreAskedForSingleWords() {
+        XCTAssertEqual(FormFiller.searchWords("the Riverbank engineers school"), ["Riverbank", "engineers"])
+        XCTAssertEqual(FormFiller.searchWords("Riverbank"), [])
     }
 
     @MainActor func testWordsAreWrittenTheWayAFieldWantsThem() {
