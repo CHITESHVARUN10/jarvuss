@@ -16,4 +16,11 @@ enum TestSupport {
     static func unpinRustPipeline() {
         unsetenv("JARVIS_RUST_PIPELINE")
     }
+
+    /// The rules around the larger T5 model, which can still be chosen.
+    static func withT5<T>(_ work: () throws -> T) rethrows -> T {
+        setenv("JARVIS_INTENT_MODEL", "t5", 1)
+        defer { unsetenv("JARVIS_INTENT_MODEL") }
+        return try work()
+    }
 }

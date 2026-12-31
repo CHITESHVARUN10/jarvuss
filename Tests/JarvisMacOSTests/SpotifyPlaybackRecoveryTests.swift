@@ -7,7 +7,7 @@ final class SpotifyPlaybackRecoveryTests: XCTestCase {
         defer { if let previous { setenv("JARVIS_RUST_PIPELINE", previous, 1) } else { unsetenv("JARVIS_RUST_PIPELINE") } }
         for mode in ["0", "1"] {
             setenv("JARVIS_RUST_PIPELINE", mode, 1)
-            let planner = ActionPlanner(intentModelRouter: NoPlaybackModel(), intentLog: IntentRouterLog(enabled: false))
+            let planner = ActionPlanner(intentModelRouter: NoPlaybackModel(), intentLog: IntentRouterLog(enabled: false), assistantReady: { true })
             for command in ["play song", "play song in spotify", "play music on Spotify", "play a song for me"] {
                 let plan = await planner.plan(from: command)
                 XCTAssertEqual(plan, [.mediaControl(.play)], command)

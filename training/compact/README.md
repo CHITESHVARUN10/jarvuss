@@ -1,6 +1,6 @@
-# Compact intent parser
+# Cue, the command model
 
-The native parser defaults to T5. Launch the app with `JARVIS_INTENT_MODEL=compact` to try the embedded model when assistant mode is off. Restart with the variable unset to restore T5. The existing `off` option still disables model use. An explicit backend URL still selects the HTTP client. Compact mode does not load the T5 model, check for T5 updates during parsing or call ONNX Runtime. It needs no runtime Python, weights download or external tokenizer. Both sets of weights remain available on disk in this experiment.
+The embedded model is the default when assistant mode is off. Launch the app with `JARVIS_INTENT_MODEL=t5` to use T5 instead. The existing `off` option still disables model use. An explicit backend URL still selects the HTTP client. Compact mode does not load the T5 model, check for T5 updates during parsing or call ONNX Runtime. It needs no runtime Python, weights download or external tokenizer. Both sets of weights remain available on disk in this experiment.
 
 ## Design
 
@@ -10,7 +10,7 @@ Unbound fields reject the entire answer. Indirect requests and negations use the
 
 ## Reproduction
 
-Use the repository root on macOS. This experiment uses only the repository's synthetic `dataset/train*.jsonl` shards, the negative examples from `training/route/examples.py` and new generated examples in `corpus.py` and `variants.py`. It reads no personal utterances. The code, new synthetic examples and learned parameters use the repository's Apache 2.0 license. No external pretrained model, corpus or teacher is used. Training used Python 3.14, NumPy 2.4.2, SciPy 1.17.0 and scikit-learn 1.8.0.
+Use the repository root on macOS. It uses only the repository's synthetic `dataset/train*.jsonl` shards, the negative examples from `training/route/examples.py` and new generated examples in `corpus.py` and `variants.py`. It reads no personal utterances. The code, new synthetic examples and learned parameters use the repository's Apache 2.0 license. No external pretrained model, corpus or teacher is used. Training used Python 3.14, NumPy 2.4.2, SciPy 1.17.0 and scikit-learn 1.8.0.
 
 Choose a fresh run directory. Regeneration preserves previous runs.
 

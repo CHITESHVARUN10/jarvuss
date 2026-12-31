@@ -1058,7 +1058,7 @@ fn everyday(text: &str) -> Option<A> {
 
 /// "Increase the brightness", "make the screen a bit dimmer", "turn the contrast up by ten".
 /// The whole sentence has to say it, so a longer text about brightness changes nothing.
-fn display_level(text: &str) -> Option<DisplayAction> {
+pub(crate) fn display_level(text: &str) -> Option<DisplayAction> {
     use DisplayAction as D;
     const SCREEN: &str = r"(?:the |my |this )?(?:screen|display|monitor)(?:['’]s)?";
     const SOME: &str = r"(?: (a (?:little(?: bit)?|bit|tad|touch)|slightly|a lot|much|way))?";
@@ -1917,7 +1917,7 @@ mod display_level_tests {
         for raw in ["find invoices", "find my tax pdf", "find files under 10 mb"] {
             assert!(matches!(plan(raw).as_deref(), Some([A::SearchFiles { .. }])), "{raw}");
         }
-        for (raw, engine, query) in [("find me funny cat videos in YouTube", "YouTube", "funny cat videos"), ("show me running shoes on amazon", "amazon", "running shoes")] {
+        for (raw, engine, query) in [("find me funny cat videos in YouTube", "YouTube", "funny cat videos"), ("show me running shoes on amazon", "Amazon", "running shoes")] {
             assert_eq!(plan(raw), Some(vec![A::SearchWeb { engine: engine.into(), query: query.into() }]), "{raw}");
         }
         assert_eq!(plan("slow little down"), plan("scroll down a little"));

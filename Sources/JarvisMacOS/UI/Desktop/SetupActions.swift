@@ -29,7 +29,7 @@ final class SetupActions: ObservableObject {
     /// Reads what a sheet shows when it opens.
     func prepare(_ topic: String) async {
         if notice?.topic != topic { notice = nil }
-        guard topic == "intentModel" else { return }
+        guard topic == "intentModel", !IntentModelSetup.isBuiltIn else { return }
         await model.refreshRuntimeStatus()
         if model.lastChecked == nil { model.checkForUpdates() }
     }

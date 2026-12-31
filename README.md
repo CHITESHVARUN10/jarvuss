@@ -138,7 +138,7 @@ flowchart TD
     App["Swift app"] --> Speech["Rust speech core"]
     Speech --> Models["Local speech model on the Neural Engine"]
     App --> Commands["Rust command core"]
-    Commands --> Intent["Local intent model"]
+    Commands --> Intent["Cue, the command model"]
     App -.-> Assistant["Optional assistant provider"]
 ```
 
@@ -148,9 +148,9 @@ and uses a small [Swift helper](scripts/speech-runtime/recognize.swift) to trans
 
 The [command planner](Sources/JarvisMacOS/Commands/ActionPlanner.swift) tries
 [Rust rules](rust-core/src/planner.rs) first. If none match, it uses the
-local intent model or, in Assistant mode, the selected
-provider. Jarvis downloads the intent model automatically if it’s missing.
-Direct commands and dictation still work without it.
+built-in command model, **Cue**, or, in Assistant mode, the selected
+provider. In Assistant mode a second small model, **Scout**, spots plain commands
+so they need not wait. See [all models and their names](docs/models.md).
 
 ## Build and test
 

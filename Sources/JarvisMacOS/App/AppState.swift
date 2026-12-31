@@ -432,7 +432,7 @@ final class AppState: ObservableObject {
             await CommandTestHarness.shared.start(app: self, openBrowser: false)
             return // Isolated tests never configure databases or auto-update models.
         }
-        if presentsUI { IntentModelSetup.shared.startAutomaticSetup() }
+        if presentsUI, !IntentModelSetup.isBuiltIn { IntentModelSetup.shared.startAutomaticSetup() }
         BackendServiceManager.statusChangeHandler = { [weak self] status in
             self?.backendStatus = status
         }

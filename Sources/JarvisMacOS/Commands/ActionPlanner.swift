@@ -55,7 +55,7 @@ final class ActionPlanner {
         guard !Task.isCancelled else { return [] }
         // "Go to the first app" is a tab while a browser is in front.
         let (raw, forecast) = await RouteForecast.start(raw, live: live)
-        let preparation = corePrepareCommandPlan(raw: raw)
+        let preparation = await assistantReady() ? corePrepareCommandPlan(raw: raw) : corePrepareLocalPlan(raw: raw)
         let cleaned = preparation.text
         // The words as spoken come first, because cleaning drops "please" from a message.
         var own = await T3Code.command(raw)

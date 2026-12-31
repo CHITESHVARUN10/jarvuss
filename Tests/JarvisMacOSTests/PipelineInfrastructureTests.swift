@@ -75,10 +75,12 @@ final class PipelineInfrastructureTests: XCTestCase {
     }
 
     func testGeneratedModelArgumentsCannotReplaceExplicitSongOrFilename() {
-        XCTAssertEqual(IntentActionMapper.map([["name": "media.play_song", "args": ["title": "Invented"]]], sourceText: "play Rare Song by AB"), [.mediaControl(.playSong("Rare Song by AB"))])
-        XCTAssertEqual(IntentActionMapper.map([["name": "file.create", "args": ["name": "wrong.txt"]]], sourceText: "create file CaseSensitive.TXT"), [.createFile("CaseSensitive.TXT")])
-        XCTAssertEqual(IntentActionMapper.map([["name": "web.search", "args": ["engine": "Google", "query": "wrong"]]], sourceText: "search Google for CaseSensitive_API"), [.searchWeb(engine: "Google", query: "CaseSensitive_API")])
-        XCTAssertEqual(IntentActionMapper.map([["name": "app.open", "args": ["name": "Spotify"]]], sourceText: "open Chrome"), [.openApp("Google Chrome")])
+        TestSupport.withT5 {
+            XCTAssertEqual(IntentActionMapper.map([["name": "media.play_song", "args": ["title": "Invented"]]], sourceText: "play Rare Song by AB"), [.mediaControl(.playSong("Rare Song by AB"))])
+            XCTAssertEqual(IntentActionMapper.map([["name": "file.create", "args": ["name": "wrong.txt"]]], sourceText: "create file CaseSensitive.TXT"), [.createFile("CaseSensitive.TXT")])
+            XCTAssertEqual(IntentActionMapper.map([["name": "web.search", "args": ["engine": "Google", "query": "wrong"]]], sourceText: "search Google for CaseSensitive_API"), [.searchWeb(engine: "Google", query: "CaseSensitive_API")])
+            XCTAssertEqual(IntentActionMapper.map([["name": "app.open", "args": ["name": "Spotify"]]], sourceText: "open Chrome"), [.openApp("Google Chrome")])
+        }
     }
 
     func testOldRoutineDefaultsToIndependentSteps() throws {

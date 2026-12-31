@@ -54,7 +54,7 @@ final class PagesBenchTests: XCTestCase {
 
     @MainActor private func say(_ text: String) async -> String {
         questions = []
-        let command = TranscriptSanitizer.cleanVoiceSegment(text) ?? text, plan = await ActionPlanner().plan(from: command)
+        let command = TranscriptSanitizer.cleanVoiceSegment(text) ?? text, plan = await ActionPlanner().planForExecution(from: command, requestID: UUID(), live: true) ?? []
         var said = plan.map(\.description).joined(separator: " + ")
         _ = await ActionExecutor.$spoken.withValue(command) { await ActionExecutor().execute(plan: plan, onStepStart: { _ in }, onStepComplete: { said += " | \($0.message)" }) }
         return said

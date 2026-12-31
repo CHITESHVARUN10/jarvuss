@@ -3,7 +3,7 @@ import XCTest
 
 final class SpotifyShuffleTests: XCTestCase {
     func testNamedPlaylistRetainsTheRequestedTitleWithoutModelRewriting() async {
-        let planner = ActionPlanner(intentModelRouter: NoShuffleModel(), intentLog: IntentRouterLog(enabled: false))
+        let planner = ActionPlanner(intentModelRouter: NoShuffleModel(), intentLog: IntentRouterLog(enabled: false), assistantReady: { true })
         for (command, name) in [("play Today's Top Hits playlist", "Today's Top Hits"),
                                 ("play playlist called Botanical Hours", "Botanical Hours"),
                                 ("play my Rock and Roll playlist", "Rock and Roll")] {
@@ -18,22 +18,24 @@ final class SpotifyShuffleTests: XCTestCase {
         XCTAssertEqual(SpotifyShuffleParser.parse("play playlist called \"Shuffle On\""), nil)
     }
     func testAuthoredShuffleCorpusResolvesExactModeAndPlaylistNames() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        for name in ["dataset/train-070-spotify-shuffle.jsonl", "training/eval_spotify_shuffle.jsonl"] {
-            for line in try String(contentsOf: root.appendingPathComponent(name), encoding: .utf8).split(separator: "\n") {
-                let row = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
-                let fields = row["resolved_args"] as! [String: Any]
-                let enabled = fields["enabled"] as! Bool
-                let expected: MediaAction
-                switch fields["target"] as! String {
-                case "liked": expected = .playLikedWithShuffle(enabled)
-                case "playlist": expected = .playPlaylistWithShuffle(name: fields["name"] as! String, enabled: enabled)
-                default: expected = .setShuffle(enabled)
+        try TestSupport.withT5 {
+            let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            for name in ["dataset/train-070-spotify-shuffle.jsonl", "training/eval_spotify_shuffle.jsonl"] {
+                for line in try String(contentsOf: root.appendingPathComponent(name), encoding: .utf8).split(separator: "\n") {
+                    let row = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
+                    let fields = row["resolved_args"] as! [String: Any]
+                    let enabled = fields["enabled"] as! Bool
+                    let expected: MediaAction
+                    switch fields["target"] as! String {
+                    case "liked": expected = .playLikedWithShuffle(enabled)
+                    case "playlist": expected = .playPlaylistWithShuffle(name: fields["name"] as! String, enabled: enabled)
+                    default: expected = .setShuffle(enabled)
+                    }
+                    let text = row["text"] as! String
+                    XCTAssertEqual(SpotifyShuffleParser.parse(text), expected, text)
+                    XCTAssertNotNil(CommandValidator.validate(text), text)
+                    XCTAssertEqual(IntentActionMapper.map(row["intents"] as! [[String: Any]], sourceText: text), [.mediaControl(expected)], text)
                 }
-                let text = row["text"] as! String
-                XCTAssertEqual(SpotifyShuffleParser.parse(text), expected, text)
-                XCTAssertNotNil(CommandValidator.validate(text), text)
-                XCTAssertEqual(IntentActionMapper.map(row["intents"] as! [[String: Any]], sourceText: text), [.mediaControl(expected)], text)
             }
         }
     }
@@ -53,7 +55,7 @@ final class SpotifyShuffleTests: XCTestCase {
         defer { if let original { setenv("JARVIS_RUST_PIPELINE", original, 1) } else { unsetenv("JARVIS_RUST_PIPELINE") } }
         for flag in ["0", "1"] {
             setenv("JARVIS_RUST_PIPELINE", flag, 1)
-            let planner = ActionPlanner(intentModelRouter: NoShuffleModel(), intentLog: IntentRouterLog(enabled: false))
+            let planner = ActionPlanner(intentModelRouter: NoShuffleModel(), intentLog: IntentRouterLog(enabled: false), assistantReady: { true })
             for text in ["play a song from my light songs shuffle it", "shuffle my gym playlist", "turn shuffle off"] {
                 let plan = await planner.plan(from: text)
                 XCTAssertEqual(plan, [.mediaControl(SpotifyShuffleParser.parse(text)!)])

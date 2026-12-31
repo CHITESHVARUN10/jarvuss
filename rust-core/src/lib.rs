@@ -148,6 +148,9 @@ pub struct PlanResult {
 pub fn plan_after_model(cleaned: String) -> PlanResult {
     // A rejected compact prediction must not re-enable the loose word
     // matchers that were deliberately passed over during preparation.
+    if let Some(actions) = compact_intent::policy::exact(&cleaned) {
+        return PlanResult { branch: "rule".into(), actions };
+    }
     if compact_intent::policy::enabled() || speech_policy::guard(&cleaned).is_some() {
         return PlanResult { branch: "ai".into(), actions: vec![PlannedAction::AiQuery { query: cleaned }] };
     }

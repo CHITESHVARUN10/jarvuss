@@ -2,8 +2,8 @@ import Foundation
 
 /// Learned routing for ambiguous/compound input after local fast paths.
 ///
-/// Sends the cleaned utterance to the backend's learned intent model
-/// (fine-tuned t5-small). On success it returns the mapped plan and logs a
+/// Sends the cleaned utterance to the learned intent model: the small one built
+/// into the Rust core, or T5 with `JARVIS_INTENT_MODEL=t5`. On success it returns the mapped plan and logs a
 /// `model_hit`. On ANY failure — disabled, backend down, timeout, invalid
 /// JSON, unknown intent, or low confidence — it logs a `model_miss` with the
 /// reason and returns nil so the caller falls through to the existing

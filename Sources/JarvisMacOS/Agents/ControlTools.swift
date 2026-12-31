@@ -817,6 +817,7 @@ final class ControlTools {
         // In T3 Code its own words come first, as they do when the user says them.
         let actions = T3Code.command(text).map { [$0] } ?? RustPipeline.map(plan.actions ?? corePlanAfterModel(cleaned: plan.text).actions)
         guard actions.count == 1, let action = actions.first.map({ Self.usualBrowser($0, asked: wanted, usual: Self.browserInUse) }), case .allowed = SafetyGuard.validate(action: action) else { return Self.invalid }
+        if onlyWrites, case .desktop(let command) = action, T3Code.sends(command) { return Self.unsent }
         // Pass exactly the checked action. Re-parsing raw text can trigger routines, model
         // fallback, confirmation answers, file operations or a second set of UI actions.
         switch action {

@@ -184,7 +184,7 @@ final class WhileWorkingTests: XCTestCase {
         XCTAssertEqual(ControlTools.usualBrowser(.openApp("Notes"), asked: [], usual: "Brave Browser"), .openApp("Notes"))
         let open = RustPipeline.map(corePrepareCommandPlan(raw: "open the browser").actions ?? [])
         XCTAssertEqual(open.map { ControlTools.usualBrowser($0, asked: [], usual: "Brave Browser") }, [.openApp("Brave Browser")])
-        for (text, engine) in [("search google for flights from Pune to Goa", "Google"), ("search youtube for cat videos", "YouTube"), ("search amazon for headphones", "amazon")] {
+        for (text, engine) in [("search google for flights from Pune to Goa", "Google"), ("search youtube for cat videos", "YouTube"), ("search amazon for headphones", "Amazon")] {
             guard case .searchWeb(let found, _)? = RustPipeline.map(corePrepareCommandPlan(raw: text).actions ?? []).first else { XCTFail(text); continue }
             XCTAssertEqual(found, engine, text)
         }

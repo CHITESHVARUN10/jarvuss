@@ -299,6 +299,27 @@ pub struct PlanPreparation {
     pub verb_count: u32,
 }
 
+/// Without an assistant the embedded model reads what no exact command covers, so
+/// loose word rules stay out of its way.
+#[uniffi::export]
+pub fn prepare_local_plan(raw: String) -> PlanPreparation {
+    let wish = crate::desktop::wish(&raw);
+    // What is on the screen, such as "click on the first result", is not for a model.
+    let exact = prepare_command_plan(raw.clone());
+    if exact.actions.as_ref().is_some_and(|actions| {
+        !actions.is_empty() && actions.iter().all(|action| matches!(action, A::Desktop { .. }))
+    }) {
+        return exact;
+    }
+    if crate::compact_intent::policy::enabled()
+        && crate::speech_policy::guard(&raw).is_none()
+        && matches!(command_safety(wish.clone()), crate::SafetyVerdict::Allowed)
+    {
+        return crate::compact_intent::policy::prepare(&wish);
+    }
+    exact
+}
+
 #[uniffi::export]
 pub fn prepare_command_plan(raw: String) -> PlanPreparation {
     use crate::{planner, SafetyVerdict};
@@ -318,7 +339,7 @@ pub fn prepare_command_plan(raw: String) -> PlanPreparation {
     let raw_verdict = command_safety(raw.clone());
     // With route forecasting enabled an explicit public lookup must not be
     // claimed by a generic "find" file rule while the worker is in flight.
-    if std::env::var("JARVIS_ROUTE_MODEL").as_deref() == Ok("1")
+    if std::env::var("JARVIS_ROUTE_MODEL").as_deref() != Ok("0")
         && matches!(&raw_verdict, SafetyVerdict::Allowed)
         && crate::compact_intent::features::split(&raw).len() == 1
     {
@@ -328,9 +349,6 @@ pub fn prepare_command_plan(raw: String) -> PlanPreparation {
                 return ready(raw, "native", vec![A::SearchWeb { engine: engine.into(), query }]);
             }
         }
-    }
-    if crate::compact_intent::policy::enabled() && matches!(&raw_verdict, SafetyVerdict::Allowed) {
-        return crate::compact_intent::policy::prepare(&raw);
     }
     if matches!(&raw_verdict, SafetyVerdict::Allowed) {
         if let Some(actions) = native_command(raw.clone()).filter(|actions| !actions.is_empty()) {

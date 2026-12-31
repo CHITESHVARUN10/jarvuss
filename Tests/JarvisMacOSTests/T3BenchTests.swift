@@ -174,7 +174,7 @@ final class T3BenchTests: XCTestCase {
             (questions, agrees) = ([], !item.refuses)
             if heard {
                 let command = TranscriptSanitizer.cleanVoiceSegment(own.first ?? "") ?? (mode == "assistant" ? item.said : "")
-                let plan = await ActionPlanner().plan(from: command)
+                let plan = await ActionPlanner().planForExecution(from: command, requestID: UUID(), live: true) ?? []
                 messages.append(plan.map(\.description).joined(separator: " + "))
                 _ = await ActionExecutor.$spoken.withValue(command) { await ActionExecutor().execute(plan: plan, onStepStart: { _ in }, onStepComplete: { messages.append($0.message) }) }
             } else { messages.append("ignored") }

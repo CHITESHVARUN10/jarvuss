@@ -401,7 +401,14 @@ Keep private manifests/reports outside the repository. Normal CI skips this audi
 
 ## The intent model, and the loop that keeps training it
 
-Commands are routed by a **compact learned router: t5-small, ~60M parameters**
+With assistant mode off, **Cue**, a small model built into the app (about 1.5 MB), reads what
+the exact rules do not cover. It needs no download and answers in well under a
+millisecond. How it is trained: `training/compact/README.md`. With assistant mode on,
+the even smaller **Scout** spots plain commands in live speech, so they need not wait for
+the assistant: `training/route/README.md`.
+
+The rest of this chapter is about the earlier, larger model. It is still available:
+start Jarvis with `JARVIS_INTENT_MODEL=t5`. It is a **t5-small with ~60M parameters**
 (0.06B — small on purpose: it must run locally in milliseconds). It is exported
 as int8 ONNX (~196 MB) and run locally through Rust and ONNX Runtime. The local
 helper also exposes `/parse_intent` for compatibility; the app normally uses
@@ -415,8 +422,8 @@ under Apache License 2.0. New versions use tags in the same repositories.
 The full-precision checkpoint supports further fine-tuning; the app downloads
 only the smaller ONNX runtime files and license notices.
 
-In **Setup → Intent command model**, use the refresh icon or **Check for updates**,
-then **Update intent model**. Downloads need no Hugging Face account. With no
+In **Setup → Cue, the command model**, use the refresh icon or **Check for updates**,
+then **Update intent model** (shown only with the T5 model). Downloads need no Hugging Face account. With no
 installed or bundled model, Jarvis starts the approximately 206 MB download on
 first launch. Each release is pinned to a commit and verified by SHA-256 before
 activation; a failed update preserves the working model. Managed releases live

@@ -3,7 +3,7 @@ import AppKit
 /// One speculative result for one final utterance. Nothing waits for the worker,
 /// even on the first request while Rust is loading the embedded weights.
 final class RouteForecast: @unchecked Sendable {
-    static let enabled = ProcessInfo.processInfo.environment["JARVIS_ROUTE_MODEL"] == "1"
+    static let enabled = ProcessInfo.processInfo.environment["JARVIS_ROUTE_MODEL"] != "0"
 
     private let process: pid_t?
     private let lock = NSLock()

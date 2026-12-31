@@ -1,4 +1,4 @@
-//! Opt-in compact planner. Preserve exact desktop commands. Ambiguous lexical
+//! The compact planner, used unless `JARVIS_INTENT_MODEL=t5`. Preserve exact desktop commands. Ambiguous lexical
 //! hits and chains go to the calibrated parser, never to a partial fallback.
 use super::{features, fields};
 use crate::text_policy::{captures, has, replace};
@@ -9,7 +9,28 @@ use crate::{
 };
 
 pub(crate) fn enabled() -> bool {
-    std::env::var("JARVIS_INTENT_MODEL").as_deref() == Ok("compact")
+    // A model folder of one's own holds a T5 model.
+    std::env::var_os("JARVIS_INTENT_MODEL_DIR").is_none()
+        && !std::env::var("JARVIS_INTENT_MODEL")
+            .is_ok_and(|name| matches!(name.to_lowercase().as_str(), "t5" | "off" | "0" | "false"))
+}
+
+/// What the exact commands make of one step that the model left open: Jarvis's own
+/// controls and plain music requests such as "play". Loose word rules stay out.
+pub(crate) fn exact(text: &str) -> Option<Vec<A>> {
+    if !enabled() || speech_policy::guard(text).is_some() || features::split(text).len() != 1 {
+        return None;
+    }
+    let plan = command_policy::prepare_command_plan(text.into());
+    let actions = plan.actions.filter(|actions| !actions.is_empty())?;
+    let fits = match plan.branch.as_str() {
+        "native" | "native_search" | "workspace" | "local" => {
+            !actions.iter().any(|a| matches!(a, A::AiQuery { .. }))
+        }
+        "rule" => actions.iter().all(|a| matches!(a, A::MediaControl { .. })),
+        _ => false,
+    };
+    fits.then_some(actions)
 }
 
 fn native_workspace(text: &str) -> Option<A> {
@@ -182,6 +203,9 @@ pub(crate) fn prepare(raw: &str) -> PlanPreparation {
         }
         if let Some(a) = system_volume::parse(text) {
             return ready(vec![a]);
+        }
+        if let Some(action) = desktop::display_level(text) {
+            return ready(vec![A::DisplayControl { action }]);
         }
         if let Some(a) =
             native_slot(text, "settings.open").or_else(|| native_slot(text, "files.result"))

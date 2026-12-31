@@ -224,7 +224,7 @@ final class DesktopSession {
                 : app.micActive ? "Microphone on" : "Standby · microphone off"
         ]
         let modelValues: [String: Any] = [
-            "installed": model.installedVersion ?? "", "latest": model.latestVersion ?? "",
+            "builtIn": IntentModelSetup.isBuiltIn, "installed": model.installedVersion ?? "", "latest": model.latestVersion ?? "",
             "message": [model.message, model.runtimeWarning].compactMap { $0 }.joined(separator: " · "),
             "damaged": model.runtimeWarning != nil,
             "busy": model.isBusy, "downloading": model.isDownloading,

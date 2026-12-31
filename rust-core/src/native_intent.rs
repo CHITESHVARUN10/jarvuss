@@ -325,7 +325,7 @@ struct ModelSelection {
 impl ModelSelection {
     fn read(bundled: &Path, data: &Path, library: &Path) -> Self {
         let root = data.join("models/intent");
-        let compact = std::env::var("JARVIS_INTENT_MODEL").as_deref() == Ok("compact");
+        let compact = crate::compact_intent::policy::enabled();
         let override_dir = std::env::var_os("JARVIS_INTENT_MODEL_DIR");
         let desired = (!compact && override_dir.is_none()).then(|| intent_store::receipt(&root, "current.json")).flatten();
         let configured_override = override_dir.is_some();

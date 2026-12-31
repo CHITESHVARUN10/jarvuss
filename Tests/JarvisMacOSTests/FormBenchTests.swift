@@ -102,7 +102,7 @@ final class FormBenchTests: XCTestCase {
             let began = ContinuousClock.now
             if let code = FormFiller.code(item.said) { messages.append(await DesktopController.shared.perform(code).message) } else {
                 let command = TranscriptSanitizer.cleanVoiceSegment(item.said) ?? item.said
-                let plan = await ActionPlanner().plan(from: command)
+                let plan = await ActionPlanner().planForExecution(from: command, requestID: UUID(), live: true) ?? []
                 messages.append(plan.map(\.description).joined(separator: " + "))
                 _ = await ActionExecutor.$spoken.withValue(command) { await ActionExecutor().execute(plan: plan, onStepStart: { _ in }, onStepComplete: { messages.append($0.message) }) }
             }

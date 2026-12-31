@@ -1,6 +1,6 @@
-# Offline route experiment
+# Scout, the route model
 
-The feature is off by default. Set `JARVIS_ROUTE_MODEL=1` at launch to try it with assistant mode and final live speech. Earlier partial commands, typed requests, saved routines and the assistant-off T5 path keep their existing behavior. The build embeds one JSON artifact including the vocabulary and the tokenizer's phrase groups. There is no runtime model download, external library or Python process.
+The model works with assistant mode and final live speech. Set `JARVIS_ROUTE_MODEL=0` at launch to turn it off. Earlier partial commands, typed requests, saved routines and the assistant-off T5 path keep their existing behavior. The build embeds one JSON artifact including the vocabulary and the tokenizer's phrase groups. There is no runtime model download, external library or Python process.
 
 ## Decision path
 
@@ -16,7 +16,7 @@ The probe skips exact planning. Apply proposed actions only to native misses. A 
 
 ## Reproduction
 
-All examples, cue lists and weights are local to this experiment under the repository license. No pretrained weights or external corpus are used. Training used Python 3.14, NumPy 2.4.2, SciPy 1.17.0 and scikit-learn 1.8.0. The destination directory must be new to preserve prior runs. From the repository root on macOS run
+All examples, cue lists and weights are part of this repository, under the repository license. No pretrained weights or external corpus are used. Training used Python 3.14, NumPy 2.4.2, SciPy 1.17.0 and scikit-learn 1.8.0. The destination directory must be new to preserve prior runs. From the repository root on macOS run
 
 ```sh
 source scripts/macos_toolchain.zsh

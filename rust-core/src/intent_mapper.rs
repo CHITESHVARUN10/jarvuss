@@ -346,11 +346,16 @@ pub fn map_intents_with_source(json: String, source: Option<String>) -> Option<V
             if crate::command_policy::negated_action(raw) && name != "ai.query" && !(name=="media.shuffle" && !crate::speech_policy::negated(raw)) { return None; }
             if compact && name == "web.search" {
                 if crate::speech_policy::local_or_sensitive(raw) { return None; }
+                // "Clear the search field" looks for nothing.
+                if crate::text_policy::has(r"(?i)^(?:please )?(?:clear|empty|erase|delete|remove|close|hide)\b", raw) { return None; }
                 if let Some((engine,query))=crate::speech_policy::web(crate::compact_intent::fields::clean(raw)) {
                     mapped.push(PlannedAction::SearchWeb{engine:engine.into(),query});
                     continue;
                 }
             }
+            // "Play Rare Song by AB" names more than its singer.
+            if compact && name == "media.play_song"
+                && args["title"].as_str().is_some_and(|title| title.to_lowercase().starts_with("by ")) { return None; }
             if compact && matches!(name, "settings.open"|"media.shuffle"|"files.result"|"files.search"|"app.new_window"|"app.new_tab"|"project.open") {
                 if !args.as_object()?.is_empty(){return None}
                 let native=policy::native_slot(raw,name)?;

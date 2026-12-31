@@ -23,6 +23,7 @@ enum T3Code {
     /// The bench stands in for the real app with a page of its own.
     static var bench: (pid: pid_t, keys: Data)?
 
+    static func sends(_ command: DesktopCommand) -> Bool { command.op == .threadWrite && command.value == 1 }
     static func isT3(_ app: NSRunningApplication?) -> Bool { if let bench { return app?.processIdentifier == bench.pid }; return app?.bundleIdentifier?.hasPrefix("com.t3tools.t3code") == true }
 
     /// "Next chat" or "toggle the sidebar" mean T3 Code while it is in front.
@@ -70,7 +71,7 @@ enum T3Code {
                     if let opened, opened.verification != .verified { return opened }
                 }
             }
-            return await write(await LiveAgent.shared.polish(name), sends: command.value == 1, app, activity)
+            return await write(await LiveAgent.shared.polish(name), sends: sends(command), app, activity)
         case .agentOpen: return await openAgent(command, app, activity)
         case .agentList:
             await showDetails(app, activity)

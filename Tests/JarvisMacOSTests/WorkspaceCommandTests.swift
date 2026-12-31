@@ -39,7 +39,7 @@ final class WorkspaceCommandTests: XCTestCase {
         defer { if let previous { setenv("JARVIS_RUST_PIPELINE", previous, 1) } else { unsetenv("JARVIS_RUST_PIPELINE") } }
         for mode in ["0", "1"] {
             setenv("JARVIS_RUST_PIPELINE", mode, 1)
-            let planner = ActionPlanner(intentModelRouter: WorkspaceNoModel(), intentLog: IntentRouterLog(enabled: false))
+            let planner = ActionPlanner(intentModelRouter: WorkspaceNoModel(), intentLog: IntentRouterLog(enabled: false), assistantReady: { true })
             for text in ["open my portfolio project in VS Code", "open a new tab in Brave", "open a new window in Chrome and open a new tab in VS Code"] {
                 let actions = await planner.plan(from: text)
                 XCTAssertEqual(actions, WorkspaceCommandParser.plan(text), text)

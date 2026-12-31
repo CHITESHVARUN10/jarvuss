@@ -24,15 +24,17 @@ final class LocalSearchParsingTests: XCTestCase {
     }
 
     func testAllNewDatasetLabelsAndHeldOutPhrasesRouteLocally() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        for name in ["dataset/train-066-native-search.jsonl", "dataset/train-067-settings-panes.jsonl", "dataset/train-068-result-selection.jsonl", "dataset/train-069-native-navigation.jsonl", "training/eval_native_search.jsonl"] {
-            for line in try String(contentsOf: root.appendingPathComponent(name), encoding: .utf8).split(separator: "\n") {
-                let row = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
-                let intents = row["intents"] as! [[String: Any]]
-                let expected = IntentActionMapper.map([["name": intents[0]["name"]!, "args": row["resolved_args"]!]])
-                XCTAssertNotNil(expected, String(line))
-                XCTAssertEqual(IntentActionMapper.map(intents, sourceText: row["text"] as? String), expected)
-                XCTAssertEqual(LocalSearchParser.route(row["text"] as! String).map { [$0] }, expected, row["text"] as! String)
+        try TestSupport.withT5 {
+            let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            for name in ["dataset/train-066-native-search.jsonl", "dataset/train-067-settings-panes.jsonl", "dataset/train-068-result-selection.jsonl", "dataset/train-069-native-navigation.jsonl", "training/eval_native_search.jsonl"] {
+                for line in try String(contentsOf: root.appendingPathComponent(name), encoding: .utf8).split(separator: "\n") {
+                    let row = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
+                    let intents = row["intents"] as! [[String: Any]]
+                    let expected = IntentActionMapper.map([["name": intents[0]["name"]!, "args": row["resolved_args"]!]])
+                    XCTAssertNotNil(expected, String(line))
+                    XCTAssertEqual(IntentActionMapper.map(intents, sourceText: row["text"] as? String), expected)
+                    XCTAssertEqual(LocalSearchParser.route(row["text"] as! String).map { [$0] }, expected, row["text"] as! String)
+                }
             }
         }
     }

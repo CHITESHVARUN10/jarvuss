@@ -36,6 +36,12 @@ final class IntentModelSetup: ObservableObject {
         self.runtimeStatus = runtimeStatus
     }
 
+    /// The model that comes with the app needs no download. The larger T5 model is only for those who ask for it.
+    nonisolated static let isBuiltIn: Bool = {
+        let own = ProcessInfo.processInfo.environment
+        return own["JARVIS_INTENT_MODEL_DIR"] == nil && own["JARVIS_INTENT_MODEL"]?.lowercased() != "t5"
+    }()
+
     /// Only a missing model auto-installs. Existing installations check for
     /// updates in Setup and keep working offline; no Python is started here.
     func startAutomaticSetup() {

@@ -16,7 +16,7 @@ final class PlannerRoutingTests: XCTestCase {
 
     func testSimpleCommandsSkipLearnedInference() async {
         let router = CountingIntentRouter()
-        let planner = ActionPlanner(intentModelRouter: router, intentLog: IntentRouterLog(enabled: false))
+        let planner = ActionPlanner(intentModelRouter: router, intentLog: IntentRouterLog(enabled: false), assistantReady: { true })
         let fixtures: [(String, [PlannedAction])] = [
             ("open spotify", [.openApp("Spotify")]),
             ("pause", [.mediaControl(.pause)]),
@@ -32,12 +32,34 @@ final class PlannerRoutingTests: XCTestCase {
 
     func testMisheardNamesRouteWithoutModel() async {
         let router = CountingIntentRouter()
-        let planner = ActionPlanner(intentModelRouter: router, intentLog: IntentRouterLog(enabled: false))
+        let planner = ActionPlanner(intentModelRouter: router, intentLog: IntentRouterLog(enabled: false), assistantReady: { true })
         let site = await planner.plan(from: "open chant GPT in breif")
         XCTAssertEqual(site, [.openURLInBrowser(url: "https://chatgpt.com", browser: "Brave Browser")])
         let tabs = await planner.plan(from: "open a new tab in brief")
         XCTAssertEqual(tabs, [.workspace(WorkspaceCommand(operation: .newTab, app: .brave))])
         XCTAssertEqual(router.calls, 0)
+    }
+
+    /// The real built-in model, with nothing else to help.
+    func testCueHandlesEverydayCommands() async {
+        let planner = ActionPlanner(intentLog: IntentRouterLog(enabled: false), assistantReady: { false })
+        let fixtures: [(String, [PlannedAction])] = [
+            ("open spotify", [.openApp("Spotify")]), ("pause", [.mediaControl(.pause)]), ("play", [.mediaControl(.play)]),
+            ("mute", [.volumeControl(.mute)]), ("open youtube", [.openURL("https://www.youtube.com")]),
+            ("open spotify and open whatsapp", [.openApp("Spotify"), .openApp("WhatsApp")]),
+            ("play Rare Song by AB", [.mediaControl(.playSong("Rare Song by AB"))]),
+            ("search youtube for cat videos", [.searchWeb(engine: "YouTube", query: "cat videos")]),
+            ("don't open spotify", [.aiQuery("don't open spotify")]),
+        ]
+        // What is on the screen stays with the exact commands.
+        for text in ["click on the first result", "click on Google Docs", "search here for running shoes", "type hello world", "scroll down"] {
+            let plan = await planner.plan(from: text)
+            guard plan.count == 1, case .desktop? = plan.first else { XCTFail("\(text): \(plan)"); continue }
+        }
+        for (command, expected) in fixtures {
+            let plan = await planner.plan(from: command)
+            XCTAssertEqual(plan, expected, command)
+        }
     }
 
     func testCompoundCommandStillUsesLearnedRouterAndKeepsAllSteps() async {

@@ -975,11 +975,12 @@ $('#crumb').onclick = () => {
 const SETUP_TOPICS = [
   ['microphone', 'Microphone', 'For voice commands and dictation.'],
   ['accessibility', 'Accessibility', 'Type at the cursor and control apps.'],
-  ['intentModel', 'Intent command model', 'Understand commands on this Mac.'],
+  ['intentModel', 'Cue, the command model', 'Understand commands on this Mac.'],
   ['helper', 'Local helper', 'Share the command model with developer tools.'],
   ['spotify', 'Spotify', 'Play music by voice.']
 ];
 function renderModel(model) {
+  $('#modelCheck').closest('.line').hidden = !!model.builtIn;
   text('#modelDesc', [model.installed ? `Version ${model.installed} is installed.` : 'No intent model installed.',
     model.latest && model.update ? `Version ${model.latest} is available.` : '', model.message].filter(Boolean).join(' '));
   text('#modelCheck', model.busy && !model.downloading ? 'Checking…' : 'Check for updates');
@@ -1028,7 +1029,7 @@ function renderSetup(setup, model) {
     const ok = SETUP[id](state).ok;
     const label = ok ? 'Ready' : id === 'intentModel' && model.damaged ? 'Repair' : 'Set up';
     const style = ok ? 'link ready' : id === 'microphone' ? 'cta' : 'plain';
-    return line(id === 'intentModel' ? 'Command model' : name, desc, `<button class="${style}" data-setup="${id}" aria-label="${name}, ${label}. View details">${ok ? icon('check') : ''}${label}${ok ? icon('next') : ''}</button>`);
+    return line(name, desc, `<button class="${style}" data-setup="${id}" aria-label="${name}, ${label}. View details">${ok ? icon('check') : ''}${label}${ok ? icon('next') : ''}</button>`);
   });
   $('#setupCore').innerHTML = rows[0];
   $('#setupOptions').innerHTML = rows.slice(1, 3).join('');
@@ -1066,7 +1067,7 @@ const SETUP = {
     ? {ok: true, title: 'Accessibility access is on', detail: 'Jarvis can type dictation at your cursor and control apps.', steps: [setupStep('Open System Settings', 'settings')]}
     : {title: 'Jarvis needs Accessibility access', detail: 'It lets Jarvis type dictation at your cursor and control apps.',
       list: ['Open System Settings.', 'Turn on Jarvis under Privacy & Security → Accessibility.', 'If Jarvis is on already but this still shows, turn it off and on again.'], steps: [setupStep('Open System Settings', 'settings', 'cta')]},
-  intentModel: ({model}) => ({
+  intentModel: ({model}) => model.builtIn ? {ok: true, title: 'Cue is built in', detail: 'Understands your commands on this Mac when assistant mode is off. It updates together with Jarvis.', steps: []} : ({
     ok: !!model.installed && !model.damaged,
     title: model.damaged ? 'The model needs repair' : model.installed ? `Version ${model.installed} is installed` : 'The model is not installed',
     detail: ['Understands your commands on this Mac.', model.message || (model.latest && model.update ? `Version ${model.latest} is available.` : '')].filter(Boolean).join(' '),

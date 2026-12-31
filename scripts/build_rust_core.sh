@@ -131,6 +131,7 @@ FUNCS = {"commandParts": "coreCommandParts", "commandVerbCount": "coreCommandVer
          "personalCommand": "corePersonalCommand",
          "t3Command": "coreT3Command", "formCommand": "coreFormCommand", "matchOption": "coreMatchOption", "matchFields": "coreMatchFields", "spokenDigits": "coreSpokenDigits", "spokenDate": "coreSpokenDate", "filePanelCommand": "coreFilePanelCommand", "matchThreads": "coreMatchThreads",
          "prepareCommandPlan": "corePrepareCommandPlan",
+         "prepareLocalPlan": "corePrepareLocalPlan",
          "commandSafety": "coreCommandSafety", "requestSafety": "coreRequestSafety",
          "localSearchAction": "coreLocalSearchAction",
          "applyDictationPunctuation": "coreApplyDictationPunctuation",

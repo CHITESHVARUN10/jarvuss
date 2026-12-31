@@ -169,7 +169,7 @@ final class DesktopInterfaceTests: XCTestCase {
             busy.history = !!document.querySelector('#subContent [data-toggle="eventLog"], #subContent [data-switch="eventLog"], #subContent [data-pref="eventLog"]');
             return {titles, ...busy};
             """, arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
-        XCTAssertEqual(result?["titles"] as? [String], ["Microphone", "Accessibility", "Intent command model", "Local helper", "Spotify"])
+        XCTAssertEqual(result?["titles"] as? [String], ["Microphone", "Accessibility", "Cue, the command model", "Local helper", "Spotify"])
         XCTAssertEqual(result?["note"] as? String, "Working on it")
         XCTAssertEqual(result?["services"] as? [String], ["Local services", "History", "Spotify"])
         XCTAssertEqual(result?["history"] as? Bool, true)

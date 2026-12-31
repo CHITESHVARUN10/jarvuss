@@ -5,9 +5,8 @@ import Foundation
 enum NativeIntentRuntime {
     private static let idleTimer: DispatchSourceTimer = {
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        // Check often enough that the 120 s idle threshold is not delayed by
-        // a full minute. The model is ~700 MB resident, so releasing it
-        // promptly matters more than the negligible timer cost.
+        // Check often enough that the 120 s idle threshold is not delayed by a full minute.
+        // The optional T5 model takes several hundred MB.
         timer.schedule(deadline: .now() + 30, repeating: 30)
         timer.setEventHandler {
             guard BackendServiceManager.mode != .always else { return }
