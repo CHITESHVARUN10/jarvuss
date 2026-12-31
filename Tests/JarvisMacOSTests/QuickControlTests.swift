@@ -92,8 +92,8 @@ final class QuickControlTests: XCTestCase {
     private let apps = SpokenAppMatcher(names: ["Safari", "Notes", "Visual Studio Code", "Microsoft Word", "Preview"])
 
     func testOnlySafeCompleteCommandsStartEarly() {
-        for text in ["open Safari", "scroll down", "stop scrolling"] { XCTAssertNotNil(EarlyStart.command(in: text, apps: apps), text) }
-        for text in ["open", "open Visual", "open the", "close Safari", "delete this", "press return", "click send", "type hello", "empty the trash", "paste", "open Safari and close Notes", "take a screenshot"] {
+        for text in ["open Safari", "stop scrolling"] { XCTAssertNotNil(EarlyStart.command(in: text, apps: apps), text) }
+        for text in ["scroll down", "scroll in the threads", "open", "open Visual", "open the", "close Safari", "delete this", "press return", "click send", "type hello", "empty the trash", "paste", "open Safari and close Notes", "take a screenshot"] {
             XCTAssertNil(EarlyStart.command(in: text, apps: apps), text)
         }
     }
@@ -110,10 +110,10 @@ final class QuickControlTests: XCTestCase {
         XCTAssertEqual(early.finish("open Safari and scroll down"), "scroll down")
         XCTAssertEqual(early.finish("open Safari"), "open Safari", "The next phrase starts fresh")
 
-        early.hear("scroll down", apps: apps) { ran.append($0); return true }
+        early.hear("stop scrolling", apps: apps) { ran.append($0); return true }
         try await Task.sleep(for: .milliseconds(400))
-        XCTAssertEqual(ran, ["open Safari", "scroll down"])
-        XCTAssertNil(early.finish("Scroll down."))
+        XCTAssertEqual(ran, ["open Safari", "stop scrolling"])
+        XCTAssertNil(early.finish("Stop scrolling."))
     }
 
     func testAChangedSentenceRunsWhole() async throws {

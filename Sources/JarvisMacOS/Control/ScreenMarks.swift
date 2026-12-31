@@ -2,9 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Rings, arrows, notes and drawings over other apps. They never take a click.
-/// A free drawing stays until it is cleared. Whatever points at something in an
-/// app belongs to that spot, and goes when the page scrolls or another app, tab
-/// or window comes to the front.
+/// Everything drawn belongs to the page it was drawn on, and goes when that page
+/// scrolls or another app, tab or window comes to the front.
 @MainActor
 final class ScreenMarks {
     static let shared = ScreenMarks()
@@ -102,7 +101,7 @@ final class ScreenMarks {
         if nextStart > now { try? await Task.sleep(until: min(nextStart, now + .seconds(2)), clock: .continuous) }
     }
 
-    func draw(_ sketch: Sketch) {
+    func draw(_ sketch: Sketch, in app: NSRunningApplication? = nil) {
         if let window {
             holding = windowHold
             defer { holding = nil }
@@ -110,6 +109,8 @@ final class ScreenMarks {
                 Self.flip(screen).translatedBy(x: window.frame.minX, y: window.frame.minY).scaledBy(x: 1 / window.ratio, y: 1 / window.ratio)
             }
         } else {
+            holding = app.flatMap { Self.hold($0) }
+            defer { holding = nil }
             draw(sketch, on: NSScreen.main ?? NSScreen.screens.first, life: .drawing) { [spot, size] screen in
                 let area = screen.frame.size, side = min(area.width, area.height) * size, half = side / 2 + 12
                 let left = min(max(area.width * spot.x, half), area.width - half) - side / 2
@@ -184,10 +185,10 @@ final class ScreenMarks {
 
     // MARK: - Letting go
 
-    private static func hold(_ app: NSRunningApplication, _ items: [ScreenElement]) -> Hold? {
-        guard !items.isEmpty else { return nil }
-        if items.allSatisfy({ $0.role == "AXMenuBarItem" }) { return Hold(app: app, window: nil, frame: .zero, title: "", anchors: items) }
-        guard let window = front(app.processIdentifier), let frame = AX.frame(window) else { return nil }
+    /// Without items the marks belong to the window as a whole.
+    private static func hold(_ app: NSRunningApplication, _ items: [ScreenElement] = []) -> Hold? {
+        if !items.isEmpty, items.allSatisfy({ $0.role == "AXMenuBarItem" }) { return Hold(app: app, window: nil, frame: .zero, title: "", anchors: items) }
+        guard let window = front(app.processIdentifier), let frame = AX.frame(window) else { return Hold(app: app, window: nil, frame: .zero, title: "", anchors: items) }
         return Hold(app: app, window: window, frame: frame, title: AX.string(window, kAXTitleAttribute) ?? "", anchors: items)
     }
 
@@ -265,13 +266,22 @@ final class ScreenMarks {
             }
             // A page in another tab keeps its places, so a new title means looking closer.
             guard let window = hold.window, let title = AX.string(window, kAXTitleAttribute), title != hold.title else { return .same }
+            // Nothing to look at more closely. Only browsers name the page in the title; other apps count or show progress there.
+            if some.isEmpty { return DesktopController.browsers.contains(hold.app.bundleIdentifier ?? "") && pageName(title) != pageName(hold.title) ? .moved : .renamed(title) }
             let root = AXUIElementCreateApplication(hold.app.processIdentifier)
             AXUIElementSetMessagingTimeout(root, 0.3)
             return some.allSatisfy { !ScreenReader.isOnTop($0, in: root) } ? .moved : .renamed(title)
         }.value
     }
 
+    /// "(3) Inbox" and "(4) Inbox" are the same page.
+    nonisolated static func pageName(_ title: String) -> String {
+        BrowserTabs.plain(title).replacingOccurrences(of: #"^\(\d+\+?\) "#, with: "", options: .regularExpression)
+    }
+
     private func remove(_ goes: (Group) -> Bool) {
+        // A card about numbers means nothing without them.
+        if AnswerCard.shared.isLegend, groups.contains(where: { !$0.numbers.isEmpty && goes($0) }) { AnswerCard.shared.hide() }
         let layers = groups.filter(goes).flatMap(\.layers)
         groups.removeAll(where: goes)
         guard !layers.isEmpty else { return }
@@ -399,7 +409,7 @@ final class ScreenMarks {
     /// The frame uses Accessibility coordinates. Nil means the middle of the main screen.
     /// The item is what the mark belongs to.
     func draw(_ shape: Shape, around frame: CGRect?, note: String = "", on item: ScreenElement? = nil, in app: NSRunningApplication? = nil) {
-        holding = app.flatMap { app in item.flatMap { Self.hold(app, [$0]) } }
+        holding = app.flatMap { Self.hold($0, item.map { [$0] } ?? []) }
         defer { holding = nil }
         guard let screen = frame.map({ Self.screen(at: CGPoint(x: $0.midX, y: $0.midY)) }) ?? NSScreen.main else { return }
         let area = CGRect(origin: .zero, size: screen.frame.size).applying(Self.flip(screen).inverted())

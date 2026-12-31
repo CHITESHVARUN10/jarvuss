@@ -413,14 +413,14 @@ final class ControlTools {
             UndoJournal.shared.cannotUndo("clearing drawings")
             return ToolReply("Cleared.")
         case .note where step.target.isEmpty:
-            ScreenMarks.shared.draw(.note, around: nil, note: step.note)
+            ScreenMarks.shared.draw(.note, around: nil, note: step.note, in: FrontApp.shared.target)
             Self.drew()
             return ToolReply("Drawn.")
         case .draw:
             guard let sketch = ScreenMarks.shared.sketch(step.target) else { return .refused("Jarvis cannot draw that shape. Check its format.") }
             await ScreenMarks.shared.penReady()
             guard ready(turn) else { return Self.stopped }
-            ScreenMarks.shared.draw(sketch)
+            ScreenMarks.shared.draw(sketch, in: FrontApp.shared.target)
             Self.drew()
             return ToolReply("Drawn.")
         case .canvas where step.target.lowercased() == "window":
@@ -469,6 +469,7 @@ final class ControlTools {
                 let hit = await ScreenReader.hit(AXUIElementCreateApplication(app.processIdentifier), at: point)
                 let box = hit.flatMap(AX.frame).flatMap { $0.width > 8 && $0.height > 8 && $0.width * $0.height < scale.frame.width * scale.frame.height * 0.06 ? $0 : nil }
                 frame = box ?? CGRect(x: point.x - 30, y: point.y - 30, width: 60, height: 60)
+                if let hit, let box { owner = ScreenElement(element: hit, label: "", role: AX.string(hit, kAXRoleAttribute) ?? "", frame: box) }
             }
             if frame == nil {
                 let found = await find(step.target, app, turn, all: true)

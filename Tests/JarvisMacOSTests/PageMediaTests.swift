@@ -32,13 +32,34 @@ final class PageMediaTests: XCTestCase {
     }
 
     func testClampsBeforeInterpolation() {
-        XCTAssertEqual(PageMediaCommand.seek(.min).bounded, .seek(-3600))
-        XCTAssertEqual(PageMediaCommand.seek(.max).bounded, .seek(3600))
+        XCTAssertEqual(PageMediaCommand.seek(.min).bounded, .seek(-36_000))
+        XCTAssertEqual(PageMediaCommand.seek(.max).bounded, .seek(36_000))
         XCTAssertEqual(PageMediaCommand.speed(-1).bounded, .speed(0.25))
         XCTAssertEqual(PageMediaCommand.speed(9).bounded, .speed(4))
         XCTAssertEqual(PageMediaCommand.speed(.nan).bounded, .speed(1))
-        XCTAssertTrue(PageMediaCommand.seek(.min).javascript(playingOnly: false).contains("m.currentTime + (-3600)"))
+        XCTAssertTrue(PageMediaCommand.seek(.min).javascript(playingOnly: false).contains("m.currentTime + (-36000)"))
         XCTAssertTrue(PageMediaCommand.speed(.infinity).javascript(playingOnly: false).contains("m.playbackRate = 1.0"))
+    }
+
+    func testPlacesInAVideo() {
+        XCTAssertEqual(PageMediaCommand.jump(-4).bounded, .jump(0))
+        XCTAssertEqual(PageMediaCommand.share(.nan).bounded, .share(0))
+        XCTAssertTrue(PageMediaCommand.jump(1200).javascript(playingOnly: false).contains("seek(1200)"))
+        XCTAssertTrue(PageMediaCommand.share(0.5).javascript(playingOnly: false).contains("m.duration * 0.5"))
+        XCTAssertEqual(PageMediaCommand.clock(750), "12:30")
+        XCTAssertEqual(PageMediaCommand.clock(4500), "1:15:00")
+        XCTAssertEqual(PageMediaControls.times("0 Minutes 2 Seconds of 10 Minutes 34 Seconds"), [2, 634])
+        XCTAssertEqual(PageMediaControls.times("1:02:03 / 2:00:00"), [3723, 7200])
+        XCTAssertEqual(PageMediaControls.times("elapsed time: 0:07"), [7])
+        XCTAssertEqual(PageMediaControls.times("80%"), [])
+        XCTAssertTrue(PageMediaControls.isTimeline("Seek slider", ""))
+        XCTAssertTrue(PageMediaControls.isTimeline("", "0:01 / 3:00"))
+        for name in ["Volume", "Playback speed", "Zoom"] { XCTAssertFalse(PageMediaControls.isTimeline(name, ""), name) }
+        XCTAssertEqual(DesktopCommand(op: .mediaJump, target: "share", value: 500).description, "Go to 50% of the video")
+        XCTAssertEqual(ActionPlanner.tabWords("go to the first app"), "go to the first tab")
+        XCTAssertEqual(ActionPlanner.tabWords("go to the first app in the dock"), "go to the first app in the dock")
+        XCTAssertEqual(ScreenMarks.pageName("(3) Inbox"), ScreenMarks.pageName("(12) Inbox"))
+        XCTAssertNotEqual(ScreenMarks.pageName("Inbox"), ScreenMarks.pageName("Sent"))
     }
 
     func testRepliesAndSafeShortcuts() {

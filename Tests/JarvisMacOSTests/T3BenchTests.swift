@@ -31,6 +31,10 @@ final class T3BenchTests: XCTestCase {
         Case("scroll down in the threads section") { ($0["listAt"] as? Int ?? 0) > 100 && $0["logAt"] as? Int == 0 },
         Case("scroll up in the thread section") { $0["listAt"] as? Int == 0 },
         Case("scroll the threads section") { ($0["listAt"] as? Int ?? 0) > 100 },
+        // The list is at its end by now, so without a direction it goes back.
+        Case("scroll in the thread") { $0["listAt"] as? Int == 0 && $0["logAt"] as? Int == 0 },
+        Case("scroll only in the threats") { ($0["listAt"] as? Int ?? 0) > 100 && $0["logAt"] as? Int == 0 },
+        Case("open the stats page") { text($0, "view") == "usage" },
         Case("open settings in T3 code") { on($0, "settings") },
         Case("open the login thread") { text($0, "thread") == "Fix the login page" && !on($0, "settings") },
         Case("search threads for login") { text($0, "search") == "login" },
@@ -100,7 +104,7 @@ final class T3BenchTests: XCTestCase {
         let app = try XCTUnwrap(NSRunningApplication(processIdentifier: chrome.processIdentifier))
         app.activate()
         try await Task.sleep(for: .seconds(1.5))
-        let keys = ["chat.new": "n", "sidebar.toggle": "b", "terminal.toggle": "j", "diff.toggle": "d", "rightPanel.toggle": "r", "threadPanel.toggle": "t", "modelPicker.toggle": "m", "chat.find": "f"]
+        let keys = ["chat.new": "n", "sidebar.toggle": "b", "terminal.toggle": "j", "diff.toggle": "d", "rightPanel.toggle": "r", "threadPanel.toggle": "t", "modelPicker.toggle": "m", "chat.find": "f", "usage.open": "u"]
         T3Code.bench = (app.processIdentifier, try JSONSerialization.data(withJSONObject: keys.map { ["command": $0, "key": "ctrl+alt+shift+\($1)"] }))
         let control = LiveControl.shared.isEnabled
         LiveControl.shared.isEnabled = true
@@ -120,6 +124,7 @@ final class T3BenchTests: XCTestCase {
         XCTAssertFalse(state().isEmpty, "The page shows no state")
 
         var cases = values["JARVIS_BENCH_ONLY"] == "assistant" ? [] : Self.direct, failures: [String] = [], times: [Double] = []
+        if let some = values["JARVIS_BENCH_SAY"] { cases = cases.filter { $0.said.contains(some) } }
         if mode == "assistant" {
             cases += Self.assisted
             _ = LiveAgent.shared.choose(.claude)

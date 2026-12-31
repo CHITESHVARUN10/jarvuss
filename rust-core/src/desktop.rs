@@ -147,6 +147,8 @@ fn dragging(text: &str) -> Option<A> {
     let end = format!(r"(?: {little})? {spot}(?: {little})?$");
     // "Just drag it and try to place it at the bottom left", "drag WhatsApp move it to the right".
     let and = r"(?:,? (?:and |then |and then )?(?:try to |please )?(?:drag|move|pull|slide|place|put|drop|bring|take|keep|snap)(?: (?:it|that|this))?)?";
+    // The timeline of a video has a place in time, not on the screen.
+    if let Some(action) = position(text) { return Some(action); }
     let g = captures(&format!(r"^(?:(?:just|now|please|and|okay|so|try to|can you|could you) )*(?:drag|slide|pull|shift|nudge)(?: and (?:drag|move))? {name}{and}{end}"), text)
         .or_else(|| captures(&format!(r"^(?:hold|grab|take|pick up) (?:on to |onto )?{name} and (?:drag|move|pull|slide)(?: (?:it|that|this))?{end}"), text))
         .or_else(|| captures(&format!(r"^move {name} {little} {spot}()$"), text))
@@ -238,6 +240,11 @@ fn scrolling(text: &str) -> Option<A> {
     // "scroll the right side down", "scroll the sidebar": a part of the window.
     let part = r"(?:(left|right)(?:[- ]?hand)?[- ]?(?:side)?[- ]?(?:side ?bar|side|bar|pane|panel|part|column|list|half)|(side ?bar|(?:threads?|threats?|treads?|chats?|conversations?|projects?)(?: (?:section|list|area|panel|part|side ?bar|side|column|menu|bar))?|list of (?:threads|threats|chats|projects)))";
     // "Scroll in the threads section", "scroll down the left side bar", "scroll the sidebar up".
+    let text = &replace(r"(?i)^(?:just |only )+(?=scroll)|(?<=scroll) (?:only|just)\b|\b(?:only|just) (?=in\b|on\b|the\b)| (?:only|alone)$", text, "");
+    // "The thread" is the list in T3 Code, where Swift knows it. "This thread" is the conversation.
+    if let Some(g) = captures(r"^(scroll(?:ing)?(?: (?:up|down))?(?: a (?:little|bit|little bit|lot))?) (?:in|on|inside|within|through) the (?:thread|threat|tread)$", text) {
+        if let Some(A::Desktop { command }) = scroll_here(&g[0]) { return full(&command.op, if has(r"(?i)\b(?:up|down)\b", &g[0]) { "" } else { "either" }, "thread", command.value); }
+    }
     let found = captures(&format!(r"^(?:keep |start |continue )?scroll(?:ing)?((?: (?:up|down))?(?: (?:a (?:little|bit|little bit|lot)|more|slowly|fast))?)(?: (?:in|on|inside|within|through|over|at))?(?: (?:the|this|my))? {part}((?: .+)?)$"), text)
         .filter(|g| !(g[2].eq_ignore_ascii_case("chat") || g[2].eq_ignore_ascii_case("conversation") || g[2].eq_ignore_ascii_case("thread") || g[2].eq_ignore_ascii_case("project")));
     if let Some(g) = found {
@@ -309,17 +316,74 @@ fn seconds(amount: &str, unit: &str) -> i32 {
     n * match unit.chars().next().map(|c| c.to_ascii_lowercase()) { Some('s') => 1, Some('m') => 60, Some('h') => 3600, _ => 0 }
 }
 
+/// "20 minutes", "1 hour and 5 minutes", "12:30" or "minute 20", in seconds.
+fn moment(text: &str) -> Option<i32> {
+    let text = text.trim();
+    if let Some(g) = captures(r"^(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)$", text) {
+        let n = |at: usize| g[at].parse::<i32>().unwrap_or(0);
+        return Some(n(0) * 3600 + n(1) * 60 + n(2));
+    }
+    if let Some(g) = captures(r"^(?:the )?minute (\S+)$", text).or_else(|| captures(r"^(?:the )?(\S+?)(?:st|nd|rd|th)? minute(?: mark| point)?$", text)) { return Some(seconds(&g[0], "minute")).filter(|n| *n > 0); }
+    let text = replace(r"(?i)^the | (?:mark|point|in)$", text, "");
+    if has(r"(?i)^half (?:an|a) hour$", &text) { return Some(1800); }
+    let g = captures(&format!(r"^{AMOUNT}(?:,? (?:and )?{AMOUNT})?(?:,? (?:and )?{AMOUNT})?$"), &text)?;
+    let total: i32 = g.chunks(2).filter(|part| part.len() == 2 && !part[0].is_empty()).map(|part| seconds(&part[0], &part[1])).sum();
+    (total > 0).then_some(total)
+}
+
+/// How far into something: "the middle", "half point", "80 percent". Thousandths.
+fn share(text: &str) -> Option<i32> {
+    let text = replace(r"(?i)^(?:the |a )?(?:very |exact )?| (?:mark|point|way|part|section)$", text.trim(), "").to_lowercase();
+    Some(match text.as_str() {
+        "middle" | "mid" | "midpoint" | "center" | "centre" | "half" | "halfway" | "one half" => 500,
+        "start" | "beginning" => 0,
+        "end" => 1000,
+        "quarter" | "one quarter" | "first quarter" | "one fourth" => 250,
+        "three quarter" | "three quarters" | "third quarter" | "last quarter" | "three fourths" => 750,
+        "third" | "one third" | "first third" => 333,
+        "two thirds" | "two third" | "last third" => 667,
+        _ => {
+            let g = captures(r"^(\S+) ?(?:%|per ?cent)$", &text)?;
+            g[0].parse::<i32>().ok().or_else(|| crate::system_volume::number(&g[0])).filter(|n| (0..=100).contains(n))? * 10
+        }
+    })
+}
+
+/// "Go to the middle", "play this video from 20 minutes", "drag the timeline to 80 percent".
+/// The place says "video" when one was named. Otherwise Swift checks that a video is in front.
+fn position(text: &str) -> Option<A> {
+    const IT: &str = r"(?:the |this |that |my )?(?:youtube )?(?:video|movie|clip|episode|film)";
+    const BAR: &str = r"(?:the |this )?(?:video(?:'s)? )?(?:time ?line|time ?bar|slider|seek ?bar|progress ?bar|play ?head|scrubber)";
+    let named = has(r"(?i)\b(?:video|movie|clip|episode|film|youtube|time ?line|seek ?bar|progress ?bar|play ?head|scrubber)\b", text);
+    let text = replace(&format!(r"(?i) (?:in|on|of) (?:{IT}|{BAR}|youtube)$"), text, "");
+    let g = captures(&format!(r"^(go|jump|skip|seek|move|drag|take|bring|put|set|get|fast[ -]?forward|forward|rewind|play|start|resume|continue|watch)(?: me)?(?: {IT}| {BAR}| it)?(?: (?:back|ahead|forwards?|over|playing))?(?: (?:to|from|at|in|on|until))? (.{{2,40}}?)(?: please)?$"), &text)?;
+    let plays = has(r"(?i)^(?:play|start|resume|continue|watch)$", &g[0]);
+    let to = has(r"(?i) (?:to|from|at|in|on|until) ", &text);
+    if let Some(at) = moment(&g[1]).filter(|_| to) {
+        // "Set it to 5:30" may be an alarm.
+        if !named && has(r"(?i)^(?:set|put|get)$", &g[0]) { return None; }
+        return full("media.jump", "", if named { "video" } else { "" }, at);
+    }
+    let part = share(&g[1])?;
+    let edge = part == 0 || part == 1000;
+    // "Go to the end" is the page's end unless a video was named.
+    if !named && (edge && !has(r"(?i)^(?:skip|seek|rewind|fast[ -]?forward|forward)$", &g[0]) || has(r"(?i)^(?:put|set|get|take|bring|move|drag)$", &g[0])) { return None; }
+    if !to && !(named && plays) && !has(r"(?i)half ?way|%|per ?cent", &g[1]) { return None; }
+    full("media.jump", "share", if named { "video" } else { "" }, part)
+}
+
 /// The video or song that is already open. "Next song" and plain "pause" keep
 /// their music meaning; Swift decides which player they reach.
 fn player(text: &str) -> Option<A> {
     const IT: &str = r"(?:the |this |my )?(?:youtube )?(?:video|movie|clip|episode|film)";
+    if let Some(action) = position(text).filter(|_| !has(&format!(r"(?i)^(?:play|start) {IT} from the (?:start|beginning)$"), text)) { return Some(action); }
     let text = &replace(&format!(r"(?i) (?:in|on|of) (?:{IT}|youtube|the song|this song)$"), text, "");
     let whole = |pattern: &str| has(&format!(r"(?i)^(?:{pattern})$"), text);
-    if let Some(g) = captures(&format!(r"^(?:(skip|jump|seek|move|go|fast[ -]?forward|forward|rewind)(?: {IT})?)(?: (ahead|forwards?|back|backwards?))?(?: by)? {AMOUNT}(?: (ahead|forwards?|back|backwards?))?$"), text) {
-        let way = format!("{} {}", g[1], g[4]).to_lowercase();
+    if let Some(g) = captures(&format!(r"^(?:(skip|jump|seek|move|go|fast[ -]?forward|forward|rewind)(?: {IT})?)(?: (ahead|forwards?|back|backwards?))?(?: by)? {AMOUNT}(?:,? (?:and )?{AMOUNT})?(?: (ahead|forwards?|back|backwards?))?$"), text) {
+        let way = format!("{} {}", g[1], g[6]).to_lowercase();
         if g[0].eq_ignore_ascii_case("go") && way.trim().is_empty() { return None; }
         let back = way.contains("back") || g[0].eq_ignore_ascii_case("rewind");
-        let length = seconds(&g[2], &g[3]).min(3600);
+        let length = (seconds(&g[2], &g[3]) + if g[4].is_empty() { 0 } else { seconds(&g[4], &g[5]) }).min(36_000);
         return (length > 0).then(|| full("media.seek", "", "", if back { -length } else { length })).flatten();
     }
     if whole(&format!(r"fast[ -]?forward(?: {IT})?(?: a (?:bit|little|little bit))?|(?:skip|jump) (?:ahead|forward)(?: a (?:bit|little|little bit))?|skip a (?:bit|little|little bit)")) { return full("media.seek", "", "", 10); }
@@ -1457,6 +1521,31 @@ mod tests {
         ] { assert_eq!(command(raw), expected, "{raw}"); }
         for raw in ["open a link in a new tab", "open the link settings", "open the folder with the link", "number the pages in the document", "press 2", "click to continue", "show the phone numbers", "linkedin", "open linkedin"] {
             assert!(!matches!(parse(raw), Some(A::Desktop { command }) if ["link.open", "mark.controls", "entry.open"].contains(&command.op.as_str())), "{raw}: {:?}", parse(raw));
+        }
+    }
+
+    #[test]
+    fn places_in_a_video_are_not_songs() {
+        for (raw, wanted) in [
+            ("go to the middle", "share@ 500"), ("go to the middle of the video", "share@video 500"), ("play the video from half point", "share@video 500"),
+            ("play this video from the middle", "share@video 500"), ("I want you to play this video from the middle", "share@video 500"), ("skip to the middle", "share@ 500"),
+            ("jump to 80 percent", "share@ 800"), ("move the timeline to the middle", "share@video 500"), ("drag the timeline to 20 minutes", "@video 1200"),
+            ("go to 20 minutes", "@ 1200"), ("jump to 1 hour 5 minutes", "@ 3900"), ("go to 12:30 in the video", "@video 750"), ("play from 5 minutes", "@ 300"),
+            ("go to minute 20", "@ 1200"), ("go to the 20 minute mark", "@ 1200"), ("start the video at 2 minutes and 30 seconds", "@video 150"), ("skip to the end of the video", "share@video 1000"),
+        ] {
+            let Some(A::Desktop { command }) = parse(raw) else { panic!("{raw}") };
+            assert_eq!((command.op.as_str(), format!("{}@{} {}", command.target, command.place, command.value).as_str()), ("media.jump", wanted), "{raw}");
+        }
+        for (raw, wanted) in [("skip 20 minutes", 1200), ("skip 1 hour and 20 minutes", 4800), ("go back 2 minutes", -120), ("skip ahead 90 seconds", 90)] {
+            let Some(A::Desktop { command }) = parse(raw) else { panic!("{raw}") };
+            assert_eq!((command.op.as_str(), command.value), ("media.seek", wanted), "{raw}");
+        }
+        for raw in ["go to the end", "go to the start", "play the middle", "set it to 5:30", "go to the second tab", "move this window to the center", "play halfway to heaven by the band", "go to school", "put this window in the middle", "start at the beginning"] {
+            assert!(!matches!(parse(raw), Some(A::Desktop { command }) if command.op == "media.jump"), "{raw}");
+        }
+        for (raw, wanted) in [("scroll in the thread", "scroll.down either@thread"), ("scroll only in the threats", "scroll.down either@threads"), ("scroll down only in the threads", "scroll.down @threads"), ("just scroll in the threads", "scroll.down either@threads")] {
+            let Some(A::Desktop { command }) = parse(raw) else { panic!("{raw}") };
+            assert_eq!(format!("{} {}@{}", command.op, command.target, command.place), wanted, "{raw}");
         }
     }
 

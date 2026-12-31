@@ -1210,6 +1210,19 @@ final class AppState: ObservableObject {
             }
             return
         }
+        // "Skip" … "20 minutes": over a video, the amount often follows after a breath.
+        let phrase = words.joined(separator: " ")
+        if Self.skips.contains(phrase), !LiveAgent.shared.isBusy, PageMedia.browserIsInFront {
+            let at = Date()
+            lastSpoken = (spoken, at, false)
+            Task { [weak self] in
+                let video = await PageMedia.isInFront()
+                if video { try? await Task.sleep(until: .now + .seconds(2.5), clock: .continuous) }
+                guard let self, isLiveListening, let last = lastSpoken, last.at == at, !last.sent else { return }
+                sendToAssistant(spoken)
+            }
+            return
+        }
         // "Scroll" said alone is often heard as one of these.
         if words.count == 1, ["school", "screw", "scroll", "skull", "scrawl", "stroll"].contains(words[0]) { return sendToAssistant("scroll") }
         // Undo takes back what the running request did so far.
@@ -1288,6 +1301,8 @@ final class AppState: ObservableObject {
         }
     }
 
+    nonisolated static let skips: Set<String> = ["skip", "skip ahead", "skip forward", "forward", "go forward", "fast forward", "rewind", "skip back", "seek"]
+
     enum Joining: Equatable { case none, wait, new, joined(String, replaces: Bool) }
 
     /// Decides whether words stand alone, continue the ones before, or correct them.
@@ -1298,6 +1313,9 @@ final class AppState: ObservableObject {
         // People in the room talk about each other, and start with "yeah" or "I will".
         let chatter = phrase.range(of: "^(yeah|yes|yep|hello|hi|hmm|oh|haha|thanks|thank) |\\b(he|she|they|we|him|her|them|us|we're|he's|she's|i'll|i will|i was|i am|i'm)\\b", options: .regularExpression) != nil
         guard let before else { return clear ? .new : .none }
+        // "Skip." … "20 minutes."
+        let lead = LiveEndpoint.words(before).joined(separator: " ")
+        if gap < 8, skips.contains(lead), phrase.range(of: #"^(?:by |for )?[\w -]{1,30}\b(?:seconds?|minutes?|hours?)$"#, options: .regularExpression) != nil { return .joined("\(lead) \(phrase)", replaces: sent) }
         if !sent, gap < 8 { return .joined("\(before) \(text)", replaces: false) }
         if gap < 20, phrase.range(of: "^(no |not (?!now)|i meant|i mean|i said|actually|instead)", options: .regularExpression) != nil, words.count > 1 {
             return .joined("\(before). Correction: \(text)", replaces: true)

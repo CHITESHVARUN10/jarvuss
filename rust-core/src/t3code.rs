@@ -104,7 +104,8 @@ const PANELS: &[(&str, &str)] = &[
     (r"(?:model picker|model selector|models?|model list|model menu)", "modelPicker.toggle"),
     (r"(?:file picker|files|file list)", "filePicker.toggle"),
     (r"(?:project search|search in (?:the )?project)", "projectSearch.toggle"),
-    (r"(?:usage|usage limits|limits)", "usage.open"),
+    // "Stats page" is often heard as "start speech" or "start page".
+    (r"(?:(?:usage|stats?|statistics|start speech|start page|stat speech|stats speech)(?: (?:limits|page|view|section|screen|panel|statistics|stats))?|limits)", "usage.open"),
     (r"(?:(?:reasoning )?effort(?: picker| menu)?)", "composer.effort"),
 ];
 

@@ -48,6 +48,8 @@ final class ActionPlanner {
 
     func plan(from raw: String, requestID: UUID = UUID()) async -> [PlannedAction] {
         guard !Task.isCancelled else { return [] }
+        // "Go to the first app" is a tab while a browser is in front.
+        let raw = await PageMedia.browserIsInFront ? Self.tabWords(raw) : raw
         let preparation = corePrepareCommandPlan(raw: raw)
         let cleaned = preparation.text
         // The words as spoken come first, because cleaning drops "please" from a message.
@@ -91,6 +93,10 @@ final class ActionPlanner {
         if assisted, ["blocked", "install"].contains(preparation.branch), case .allowed = SafetyGuard.validate(request: raw) { stopped = true }
         if assisted, let native = preparation.actions, await Self.countsScreen(RustPipeline.map(native), cleaned) { stopped = true }
         if assisted, let native = preparation.actions, Self.needsSight(RustPipeline.map(native), pointing: await Self.mustLook) { stopped = true }
+        // "Go to the middle" without a video in front is about something else.
+        if let native, native.count == 1, case .desktop(let command) = native[0], command.op == .mediaJump, command.place.isEmpty, await !PageMedia.isInFront() {
+            stopped = assisted
+        }
         if !stopped, let native = preparation.actions {
             let actions = RustPipeline.map(native)
             logPlanEvent(branch: preparation.branch, text: cleaned, requestID: requestID, actions: actions)
@@ -158,6 +164,10 @@ final class ActionPlanner {
         let actions = RustPipeline.map(decision.actions)
         logPlanEvent(branch: decision.branch, text: cleaned, requestID: requestID, actions: actions)
         return actions
+    }
+
+    nonisolated static func tabWords(_ text: String) -> String {
+        text.replacingOccurrences(of: #"(?i)^((?:(?:can you|please|now) )*(?:go|switch|move|jump) to (?:the )?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|next|previous|last)) (?:app|tap|cap|dab|step)([.!?]?)$"#, with: "$1 tab$2", options: .regularExpression)
     }
 
     /// "Close the settings" means the page in front when no such app is open, and

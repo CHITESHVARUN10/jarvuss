@@ -149,8 +149,11 @@ enum T3Code {
             if found.isEmpty { return .failure(Problem(result: failed("Which thread? Say its name, its project or its number."))) }
         }
         guard found.isEmpty else { return .success(found) }
-        // The sidebar was just closing, so its last rows were on their way out.
-        if retries, !activity.happened, await read(app) == nil { return await find(command, app, activity, retries: false) }
+        // The sidebar was just closing, or was redrawn while it was read or unfolded, so one look is not enough.
+        if retries, !activity.happened, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(200))
+            return await find(command, app, activity, retries: false)
+        }
         let what = command.target == "#running" ? "a running thread" : command.target == "#waiting" ? "a thread that waits for you"
             : command.target.isEmpty ? "that thread" : "a thread named ‘\(command.target)’"
         return .failure(Problem(result: failed("I can’t find \(what)\(command.place.isEmpty ? "" : " in ‘\(command.place)’") in T3 Code.")))
@@ -180,9 +183,11 @@ enum T3Code {
         // The list is redrawn while threads run, so the row may be a new one by the time the cursor arrives.
         let again = { await read(app)?.rows.first { $0.title == row.title && $0.project == row.project }?.element }
         if let problem = await press(row.element, app, activity, again: again) { return problem }
-        for _ in 0..<25 {
+        for turn in 0..<25 {
             try? await Task.sleep(for: .milliseconds(80))
             if Task.isCancelled { return stopped }
+            // A press on a row that was just redrawn is lost. Opening a thread twice changes nothing.
+            if turn == 8, !activity.happened, let element = await again() { _ = AXUIElementPerformAction(element, kAXPressAction as CFString) }
             if await read(app)?.rows.contains(where: { $0.isCurrent && $0.title == row.title && $0.project == row.project }) == true {
                 return done("Opened \(shown).", verified: true)
             }
@@ -552,6 +557,12 @@ enum T3Code {
             }
             return nil
         }.value
+    }
+
+    /// Where the threads are, so that a scroll never lands in the conversation beside them.
+    static func listFrame(_ app: NSRunningApplication) async -> CGRect? {
+        guard let window = window(app), let bar = await element(in: window, where: { $0.role == "AXGroup" && $0.name == "Threads" }), let frame = AX.frame(bar) else { return nil }
+        return frame.width > 60 && frame.height > 120 ? frame : nil
     }
 
     static func read(_ app: NSRunningApplication) async -> Sidebar? {

@@ -29,7 +29,7 @@ enum DesktopOp: String, CaseIterable {
     case back = "nav.back", forward = "nav.forward", reload = "nav.reload"
     case scrollUp = "scroll.up", scrollDown = "scroll.down", scrollLeft = "scroll.left", scrollRight = "scroll.right"
     case scrollAgain = "scroll.again", scrollStart = "scroll.start", scrollStop = "scroll.stop"
-    case mediaSeek = "media.seek", mediaSpeed = "media.speed", mediaPlay = "media.play", mediaPause = "media.pause"
+    case mediaSeek = "media.seek", mediaJump = "media.jump", mediaSpeed = "media.speed", mediaPlay = "media.play", mediaPause = "media.pause"
     case mediaMute = "media.mute", mediaUnmute = "media.unmute", mediaRestart = "media.restart", skipAd = "media.skip_ad"
     case mediaNext = "media.next", mediaPrevious = "media.previous", mediaFullscreen = "media.fullscreen", captions = "media.captions"
     case threadOpen = "thread.open", threadNew = "thread.new", threadNext = "thread.next", threadPrevious = "thread.previous", threadList = "thread.list"
@@ -174,6 +174,7 @@ enum DesktopOp: String, CaseIterable {
         case .scrollStart: "Keep scrolling"
         case .scrollStop: "Stop scrolling"
         case .mediaSeek: "Skip in the video"
+        case .mediaJump: "Go to a place in the video"
         case .mediaSpeed: "Change the playback speed"
         case .mediaPlay: "Play the video"
         case .mediaPause: "Pause the video"
@@ -256,6 +257,7 @@ struct DesktopCommand: Equatable, CustomStringConvertible {
     var value = 0
 
     var description: String {
+        if op == .mediaJump { return target == "share" ? "Go to \(value / 10)% of the video" : "Go to \(PageMediaCommand.clock(value)) in the video" }
         if op == .mediaSeek { return "\(value < 0 ? "Go back" : "Skip") \(abs(value)) seconds" }
         if [.selectItems, .openItems].contains(op) {
             let items = target.split(separator: "|").map { item in

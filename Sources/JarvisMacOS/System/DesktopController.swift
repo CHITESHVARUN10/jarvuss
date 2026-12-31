@@ -64,7 +64,7 @@ final class DesktopController {
                 return ControllerResult(message: result.message, success: result.success, verification: result.verification)
             }
             return await reversible(op)
-        case .mediaSeek, .mediaSpeed, .mediaPlay, .mediaPause, .mediaMute, .mediaUnmute, .mediaRestart, .skipAd, .mediaNext, .mediaPrevious, .mediaFullscreen, .captions:
+        case .mediaSeek, .mediaJump, .mediaSpeed, .mediaPlay, .mediaPause, .mediaMute, .mediaUnmute, .mediaRestart, .skipAd, .mediaNext, .mediaPrevious, .mediaFullscreen, .captions:
             return await player(command)
         case _ where op.isThread: return await T3Code.perform(command)
         case .openChat, .searchChats:
@@ -150,6 +150,7 @@ final class DesktopController {
         let page: PageMediaCommand, song: MediaAction?
         switch command.op {
         case .mediaSeek: (page, song) = (.seek(command.value), nil)
+        case .mediaJump: (page, song) = (command.target == "share" ? .share(Double(command.value) / 1000) : .jump(command.value), nil)
         case .mediaSpeed: (page, song) = (.speed(Double(command.value) / 100), nil)
         case .mediaPlay: (page, song) = (.play, .play)
         case .mediaPause: (page, song) = (.pause, .pause)
@@ -170,6 +171,13 @@ final class DesktopController {
                 // Only a number reaches the script.
                 try await MacScript.run("tell application \"Spotify\"\nset target to player position + (\(command.value))\nif target < 0 then set target to 0\nset player position to target\nend tell")
                 return done("\(command.description) in Spotify.", verified: true)
+            } catch { return failed(error.localizedDescription) }
+        }
+        if command.op == .mediaJump {
+            let place = command.target == "share" ? "(duration of current track) / 1000 * \(command.value) / 1000" : "\(command.value)"
+            do {
+                try await MacScript.run("tell application \"Spotify\"\nset player position to \(place)\nend tell")
+                return done("\(command.description.replacingOccurrences(of: "video", with: "song")).", verified: true)
             } catch { return failed(error.localizedDescription) }
         }
         guard let song else { return failed("I can’t find a video playing.") }
@@ -402,10 +410,12 @@ final class DesktopController {
     /// The app, window and part of it that a scroll is for.
     private func pane(_ place: String) async -> Pane {
         guard AXIsProcessTrusted() else { return .missing(.needsAccessibility) }
-        let side = PageScroller.side(place)
+        // "The thread" is a row of the list in T3 Code, and the page itself elsewhere.
+        let inThreads = place == "thread" && T3Code.isT3(FrontApp.shared.target)
+        let side = inThreads ? .left : PageScroller.side(place)
         if place.lowercased().contains("spotlight") {
             guard FrontApp.shared.overlay != nil else { return .missing(failed("Spotlight isn’t open.")) }
-        } else if !place.isEmpty, side == .main, let named = FrontApp.running(named: place), named != FrontApp.shared.target {
+        } else if !place.isEmpty, place != "thread", side == .main, let named = FrontApp.running(named: place), named != FrontApp.shared.target {
             named.activate()
             for _ in 0..<30 where FrontApp.shared.target != named { try? await Task.sleep(for: .milliseconds(20)) }
         }
@@ -414,6 +424,9 @@ final class DesktopController {
         AXUIElementSetMessagingTimeout(element, 0.5)
         guard let window = AX.element(element, kAXFocusedWindowAttribute) ?? AX.element(element, kAXMainWindowAttribute),
               let frame = AX.frame(window) else { return .missing(failed("\(name) has no window to scroll.")) }
+        if T3Code.isT3(app), side == .left, let list = await T3Code.listFrame(app) {
+            return .found(app, window, frame, PageScroller.Pane(frame: list, isWeb: true, places: [0.5]))
+        }
         return .found(app, window, frame, await PageScroller.pane(side, in: window, frame))
     }
 
@@ -483,7 +496,7 @@ final class DesktopController {
         }
     }
 
-    static let browsers: Set<String> = ["com.google.Chrome", "com.brave.Browser", "com.apple.Safari", "org.mozilla.firefox",
+    nonisolated static let browsers: Set<String> = ["com.google.Chrome", "com.brave.Browser", "com.apple.Safari", "org.mozilla.firefox",
                                                 "com.microsoft.edgemac", "company.thebrowser.Browser"]
 
     /// Puts the caret in a field such as "search" or "message". Returns what went wrong, if anything.

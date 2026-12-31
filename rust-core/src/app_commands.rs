@@ -117,6 +117,15 @@ pub fn parse_at<T: TimeZone>(raw: &str, now_local: DateTime<T>) -> Option<AppCom
     ] {
         if let Some(g) = captures(pattern, text) {
             let target = g.first().map_or("", String::as_str);
+            // "The second YouTube tab" counts the tabs that match.
+            if op == "tabs.find" {
+                if let Some(part) = captures(&format!(r"^(?:the |my )?({}) (?!tab\b)(.+)\z", crate::desktop::ORDINAL), target) {
+                    let place = crate::desktop::place_number(&part[0]);
+                    let browser = g.get(1).map_or("", String::as_str).to_lowercase();
+                    let browser = ["brave", "chrome", "safari"].into_iter().find(|name| browser.contains(name)).unwrap_or("");
+                    if (1..=20).contains(&place) { return command(op, &part[1], browser, place as i64, 0); }
+                }
+            }
             if op == "tabs.find"
                 && has(
                     r"(?i)^(?:(?:the |my )?(?:next|previous|last|current|other|new|new private|new incognito|private|incognito|same|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)?)|the|my|a|this|that|one\b.*|(?:open|close|reopen|restore|duplicate|pin|mute|reload|refresh|press|hit|move|drag|undo|copy|show|hide|start|make|add|create|what|which|how|on|in)\b.*|(?:a |an |another |the |my )?(?:new|next|previous|last|other|current)(?: .*)?|.* (?:in|on|to|the|this|a)|.*\b(?:key|settings?|and|then|every|all|each)\b.*)\z",

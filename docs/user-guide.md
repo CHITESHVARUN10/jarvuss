@@ -130,13 +130,16 @@ before sharing. Stopping/cancelling cannot undo completed actions.
     30 as the quantity”. Jarvis picks the real entry of a drop-down list. A
     one-time code you say is typed on this Mac after you confirm it; it is not sent to
     the assistant or kept in the log. Passwords and card numbers are never filled in.
-  - T3 Code: “scroll down in the threads section”, “send the prompt now”.
+  - T3 Code: “scroll down in the threads section”, “open the stats page”, “send
+    the prompt now”.
   - Video in Safari or a Chromium browser: “skip 10 seconds”, “go back 30
     seconds”, “pause the video”, “mute the video”, “skip the ad” (only when the
-    site shows its Skip button). Playback speed, captions and exact positions
-    need the browser’s **Allow JavaScript from Apple Events** setting (Chrome and
-    Brave: View → Developer; Safari: Settings → Developer). Without a video,
-    skipping applies to Spotify.
+    site shows its Skip button). “Go to 20 minutes”, “go to the middle of the
+    video” and “skip 20 minutes” click the video’s own timeline with Jarvis’s
+    cursor and need no browser setting. Playback speed and captions need the
+    browser’s **Allow JavaScript from Apple Events** setting (Chrome and Brave:
+    View → Developer; Safari: Settings → Developer). Without a video, skipping
+    applies to Spotify.
   - Chats: “open WhatsApp and open Sam’s chat”. Jarvis opens one clear match and
     never types or sends.
   - Reminders and calendar: “remind me to call mum at 5”, “show overdue
@@ -235,9 +238,9 @@ before sharing. Stopping/cancelling cannot undo completed actions.
   - “Open Jarvis” brings up the Jarvis window.
   - It can draw, write by hand, highlight, underline, circle, point arrows and put
     up speech bubbles: “draw a cat”, “highlight the second heading”, “where do I
-    change the font?”. Drawings stay until you say “remove the cat” or “clear the
-    drawing”. Rings, arrows and numbers belong to what they mark: they go when you
-    scroll, click it, or change the tab, window or app.
+    change the font?”. Everything drawn goes when you scroll, move the window, or change
+    the tab, window or app. Before that, say “remove the cat” or “clear the
+    drawing”.
   - Removing text or a drawing is allowed. Shell commands and deleting files,
     folders, disks or apps are blocked, and it does not work in terminal apps.
   - The assistant has no tools of its own; Jarvis checks and runs every step, and

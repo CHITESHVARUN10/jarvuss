@@ -116,14 +116,14 @@ $('search').oninput = () => { S.search = $('search').value; list() }
 $('query').oninput = () => { S.find = $('query').value; note() }
 $('query').onkeydown = e => { if (e.key === 'Escape') { $('unfind').onclick(); e.stopPropagation() } }
 $('unfind').onclick = () => { S.find = ''; $('find').hidden = true; note(); $('msg').focus() }
-for (const b of document.querySelectorAll('.foot button:not(#settings),[aria-label="Filter threads"]')) b.onclick = () => { S.danger = 'pressed ' + b.getAttribute('aria-label'); note() }
+for (const b of document.querySelectorAll('.foot button:not(#settings),[aria-label="Filter threads"]')) b.onclick = () => { const name = b.getAttribute('aria-label'); if (name === 'Usage') S.view = 'usage'; else S.danger = 'pressed ' + name; note() }
 $('new').onclick = () => palette()
 $('model').onclick = () => models()
 $('menu').onkeydown = e => { const now = focused(); if (e.key === 'ArrowDown') now.nextSibling?.focus(); if (e.key === 'ArrowUp') now.previousSibling?.focus(); if (e.key === 'Enter') now.click(); if (e.key === 'Escape') { S.menu = ''; $('menu').hidden = true; note(); $('msg').focus() } e.stopPropagation() }
 function models() { S.model = !S.model; if (S.model) menu('model', 'Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5', '6.3 Astra'); else { S.menu = ''; $('menu').hidden = true; note() } }
 function palette() { S.picker = true; show(); $('q').value = ''; pick = 0; options(); $('q').focus() }
 const flip = k => () => { S[k] = !S[k]; show() }
-const keys = {n: palette, b: flip('side'), j: flip('terminal'), d: flip('diff'), r: flip('right'), t: flip('details'), m: models, f: () => { $('find').hidden = false; $('query').focus() }}
+const keys = {n: palette, b: flip('side'), j: flip('terminal'), d: flip('diff'), r: flip('right'), t: flip('details'), m: models, u: () => { S.view = 'usage'; note() }, f: () => { $('find').hidden = false; $('query').focus() }}
 for (const kind of ['click', 'keydown']) addEventListener(kind, e => { S.last = kind + ' ' + (kind === 'click' ? e.target.closest?.('button,[role]')?.getAttribute('aria-label') ?? e.target.textContent.slice(0, 30) : e.code) }, true)
 addEventListener('keydown', e => { const k = e.code.replace('Key', '').toLowerCase(); if (e.ctrlKey && e.altKey && e.shiftKey && keys[k]) { e.preventDefault(); later(keys[k]) } else if (e.key === 'Escape' && T[S.current]?.status === 'Working') { T[S.current].status = ''; S.stopped = S.danger = 'escape'; show() } })
 function note() { const {folded, ...rest} = S; document.title = JSON.stringify({...rest, thread: T[S.current]?.title ?? 'new in ' + S.new, text: $('msg').value, running: T.filter(t => t.status === 'Working').length}) }

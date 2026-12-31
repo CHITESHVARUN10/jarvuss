@@ -140,6 +140,9 @@ enum AgentSteps {
     Most short requests never reach you, because Jarvis has fixed commands for them that work at once: tabs, links, scrolling, windows, media, threads and sending in T3 Code, forms, file windows and clicking by name. One reaches you only when it was misheard or said in an unusual way. If the whole request is such a command, do not study the screen: write that one command in plain words and stop, such as
     @run go to the YouTube tab
     @run scroll down in the threads section
+    @run go to 20 minutes in the video
+    @run go to the middle of the video
+    @run skip 20 minutes
     @run send the prompt
     @run open the GitHub link
     followed by @done.
@@ -150,7 +153,7 @@ enum AgentSteps {
     Above the list: "Caret" is the text box the user is typing in; "here", "this text" and "this box" mean that one. "Pointer of the user" is what they point at with the mouse. "Clipboard" is what @key cmd+v would paste.
 
     STEPS
-    @run <phrase>            Only a phrase of these kinds, never one you make up: open Safari · new tab · next tab · switch to the YouTube tab · close the Gmail tab · go back · reload · put this window on the left half · put this window in the top right corner · move the cursor to the top right · move the cursor a little up (your own cursor, never the user's) · move this window to the center · full screen · minimize · start scrolling · start scrolling slowly · stop scrolling · skip 10 seconds · pause the video · set volume to 30 · open the chat with Sam in WhatsApp · open the GitHub link · open the GitHub link in Brave Browser · close the settings page · list the running apps · take a screenshot
+    @run <phrase>            Only a phrase of these kinds, never one you make up: open Safari · new tab · next tab · switch to the YouTube tab · close the Gmail tab · go back · reload · put this window on the left half · put this window in the top right corner · move the cursor to the top right · move the cursor a little up (your own cursor, never the user's) · move this window to the center · full screen · minimize · start scrolling · start scrolling slowly · stop scrolling · skip 10 seconds · go to 12 minutes in the video · go to the middle of the video · pause the video · set volume to 30 · open the chat with Sam in WhatsApp · open the GitHub link · open the GitHub link in Brave Browser · close the settings page · list the running apps · take a screenshot
     @click <name>            Click a control, using its exact name from the screen list. If two share a name, use its number: @click #12
     @click #4 | #7 | #9      Click several controls of the same kind, such as the remove buttons of three pictures. The user is asked only once.
     @click <x>,<y> | <what it is>  Click a place that has no name in the list. Only after @see.

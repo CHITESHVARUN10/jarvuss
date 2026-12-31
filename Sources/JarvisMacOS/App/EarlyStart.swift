@@ -1,8 +1,8 @@
 import Foundation
 
 /// Starts a safe command while the user is still speaking, and keeps it from
-/// running again when the whole sentence arrives. Opening an app and scrolling
-/// are the only commands that may start early: a wrong guess harms nothing.
+/// running again when the whole sentence arrives. Opening an app and
+/// a stop to scrolling are the only commands that may start early: a wrong guess harms nothing.
 @MainActor
 final class EarlyStart {
     /// Words that stay the same this long are no longer being corrected.
@@ -57,9 +57,8 @@ final class EarlyStart {
             let key = name.lowercased(), known = apps.names.filter { $0.lowercased() == key }
             return known.count == 1 && !apps.names.contains { $0.lowercased().hasPrefix(key + " ") } ? action : nil
         case .desktop(let command):
-            // "Scroll" alone usually goes on: "… down on the right side".
-            guard text.split(separator: " ").count > 1 else { return nil }
-            return [.scrollUp, .scrollDown, .scrollLeft, .scrollRight, .scrollStart, .scrollStop].contains(command.op) ? action : nil
+            // "Scroll down" may go on: "… in the threads". Starting it would move the wrong part.
+            return command.op == .scrollStop ? action : nil
         default: return nil
         }
     }

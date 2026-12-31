@@ -277,7 +277,7 @@ enum AppCommands {
         if reply == "none" { return failure("I couldn’t find a match.") }
         if reply.hasPrefix("many\n") { return failure("Which one?\n" + reply.dropFirst(5)) }
         if c.op == "tabs.find", let count = Int(reply.dropFirst(3)), reply.hasPrefix("ok ") {
-            return ControllerResult(message: count > 1 ? "Switched tabs. \(count) tabs match, so say it again for the next one." : message, success: true, verification: .verified)
+            return ControllerResult(message: count > 1 && c.start == 0 ? "Switched tabs. \(count) tabs match, so say it again for the next one." : message, success: true, verification: .verified)
         }
         guard reply == "ok" else { return failure("I couldn’t confirm that action.") }
         return ControllerResult(message: message, success: true)
@@ -354,7 +354,7 @@ enum AppCommands {
             let open = browsers.filter(running.contains).sorted { ($0.rawValue == front ? 0 : 1) < ($1.rawValue == front ? 0 : 1) }
             guard !open.isEmpty, !c.target.isEmpty else { return nil }
             // "You tube" is written as one word in titles and addresses.
-            return Script(source: tabScript(open), arguments: [c.target, c.target.filter { $0 != " " }], message: "Switched to the matching tab.")
+            return Script(source: tabScript(open), arguments: [c.target, c.target.filter { $0 != " " }, "\(c.start)"], message: "Switched to the matching tab.")
         case "slides.start", "slides.next", "slides.previous":
             let start = c.op == "slides.start", next = c.op == "slides.next"
             let message = start ? "Started the presentation." : next ? "Next slide." : "Previous slide."
@@ -396,7 +396,11 @@ enum AppCommands {
                             set hitCount to hitCount + 1
                             -- The next one after the tab in front, then those before it, then other windows.
                             set tabRank to 50
-                            if windowPlace is 1 and \(index) is 0 then
+                            if wantedPlace > 0 then
+                                if hitCount is wantedPlace then set bestRank to 98
+                                if hitCount is not wantedPlace then set tabRank to 99
+                            end if
+                            if wantedPlace is 0 and windowPlace is 1 and \(index) is 0 then
                                 if i > nowAt then set tabRank to 1
                                 if i < nowAt then set tabRank to 2
                                 if (i as integer) is (nowAt as integer) then set tabRank to 90
@@ -435,10 +439,13 @@ enum AppCommands {
         on run argv
             set queryText to item 1 of argv
             set shortText to item 2 of argv
+            set wantedPlace to (item 3 of argv) as integer
             set hitCount to 0
             set bestRank to 99
+            set whichApp to ""
             \(scans)
             if hitCount is 0 then return "none"
+            if whichApp is "" then return "none"
             \(selections)
         end run
         """

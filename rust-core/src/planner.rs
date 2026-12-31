@@ -1002,6 +1002,8 @@ pub fn parse_media_command(lower: &str) -> Option<PlannedAction> {
         });
     }
     if media_content_tokens(compact).is_empty() { return Some(PlannedAction::MediaControl { action: MediaAction::Play }); }
+    // "Play this video from …" is about a video in front, never a song.
+    if crate::text_policy::has(r"(?i)\b(?:the|this|that|my) (?:youtube )?(?:video|movie|clip|episode)\b", compact) { return None; }
     let song = clean_song_title(&extract_song_name(&normalized));
     if song.is_empty() { return Some(PlannedAction::MediaControl { action: MediaAction::Play }); }
     Some(PlannedAction::MediaControl {

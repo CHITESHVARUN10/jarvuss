@@ -1,0 +1,22 @@
+<!doctype html><meta charset=utf-8><title>{}</title>
+<style>body{margin:0;font:15px sans-serif;height:4000px}#movie_player{position:relative;width:960px;height:540px;margin:24px;background:linear-gradient(#234,#678)}
+.ytp-progress-bar{position:absolute;left:12px;right:12px;bottom:44px;height:14px;background:#fff5}.ytp-progress-bar i{display:block;height:100%;width:0;background:#e33}
+.bar{position:absolute;left:12px;bottom:8px;color:#fff}video{display:none;width:960px;height:540px;margin:24px}</style>
+<div id=movie_player class="html5-video-player paused-mode"><div class=ytp-progress-bar role=slider tabindex=0 aria-label="Seek slider" aria-valuemin=0><i></i></div>
+<div class=bar><button aria-label="Play (k)">▶</button> <span id=t></span></div></div>
+<video id=v controls preload=metadata></video>
+<h2>A made-up lecture</h2><p>Comments and other videos would be here.</p>
+<script>
+// Counts like the player of a video site: clicks on the line, and arrow keys of five seconds.
+const L = 5400, bar = document.querySelector('.ytp-progress-bar'), clock = document.getElementById('t'), player = document.getElementById('movie_player'), v = document.getElementById('v'), S = {at: 0, clicks: 0, native: 0, y: 0}
+const two = n => Math.floor(n / 60) + ' Minutes ' + Math.floor(n % 60) + ' Seconds'
+function show() {
+  bar.setAttribute('aria-valuemax', L); bar.setAttribute('aria-valuenow', Math.floor(S.at)); bar.setAttribute('aria-valuetext', two(S.at) + ' of ' + two(L))
+  bar.firstChild.style.width = S.at / L * 100 + '%'; clock.textContent = two(S.at)
+  S.native = Math.round(v.currentTime || 0); S.y = Math.round(scrollY); document.title = JSON.stringify(S)
+}
+bar.onmousedown = e => { const b = bar.getBoundingClientRect(); S.at = Math.min(L, Math.max(0, (e.clientX - b.left) / b.width * L)); S.clicks++; show() }
+bar.onkeydown = e => { const d = {ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5}[e.key]; if (d) { S.at = Math.min(L, Math.max(0, S.at + d)); show(); e.preventDefault() } }
+if (location.hash) { player.remove(); v.style.display = 'block'; v.src = location.hash.slice(1); v.ontimeupdate = v.onseeked = v.onloadedmetadata = show }
+onscroll = show; show()
+</script>

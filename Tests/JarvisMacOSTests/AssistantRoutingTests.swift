@@ -116,6 +116,12 @@ final class AssistantRoutingTests: XCTestCase {
         XCTAssertTrue(marks.isEmpty)
     }
 
+    func testAnAmountContinuesASkip() {
+        XCTAssertEqual(AppState.joining("20 minutes", to: "Skip.", gap: 4, sent: true, clear: false), .joined("skip 20 minutes", replaces: true))
+        XCTAssertEqual(AppState.joining("20 minutes", to: "skip", gap: 2, sent: false, clear: false), .joined("skip 20 minutes", replaces: false))
+        XCTAssertEqual(AppState.joining("20 minutes", to: "open Safari", gap: 4, sent: true, clear: false), .none)
+    }
+
     func testSpeechThatWasCutInTwoIsJoined() {
         func join(_ text: String, _ before: String?, _ gap: TimeInterval, sent: Bool = true) -> AppState.Joining {
             AppState.joining(text, to: before, gap: gap, sent: sent, clear: AppState.isRequest(text))

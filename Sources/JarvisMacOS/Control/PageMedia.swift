@@ -3,20 +3,32 @@ import ApplicationServices
 import Carbon.HIToolbox
 
 enum PageMediaCommand: Equatable, Hashable {
-    case seek(Int), play, pause, toggle, mute, unmute, speed(Double), restart
+    case seek(Int), jump(Int), share(Double), play, pause, toggle, mute, unmute, speed(Double), restart
     case next, previous, skipAd, fullscreen, exitFullscreen, captions
 
     var bounded: Self {
         switch self {
-        case .seek(let n): return .seek(min(3600, max(-3600, n)))
+        case .seek(let n): return .seek(min(36_000, max(-36_000, n)))
+        case .jump(let n): return .jump(min(86_400, max(0, n)))
+        case .share(let n): return .share(n.isFinite ? min(1, max(0, n)) : 0)
         case .speed(let n): return .speed(n.isFinite ? min(4, max(0.25, n)) : 1)
         default: return self
         }
     }
 
+    /// 750 is "12:30".
+    static func clock(_ seconds: Int) -> String {
+        seconds >= 3600 ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60) : String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    /// Commands that move along the timeline.
+    var moves: Bool { switch self { case .seek, .jump, .share, .restart: true; default: false } }
+
     private var action: String {
         switch bounded {
         case .seek(let n): return "return seek(m.currentTime + (\(n)))"
+        case .jump(let n): return "return seek(\(n))"
+        case .share(let n): return "return Number.isFinite(m.duration) ? seek(m.duration * \(n)) : 'controls'"
         case .restart: return "return seek(0)"
         case .play: return "return play(true)"
         case .pause: return "return play(false)"
@@ -159,13 +171,14 @@ enum PageMediaRoute {
 }
 
 enum PageMediaReply: String {
-    case empty, verified, submitted, controls, noSkip, ad
+    case empty, verified, submitted, controls, noSkip, ad, short
 
     var result: ControllerResult? {
         switch self {
         case .verified: return ControllerResult(message: "Done.", success: true, verification: .verified)
         case .submitted: return ControllerResult(message: "Sent to the player. I couldn’t check the result.", success: true)
         case .noSkip: return ControllerResult(message: "Wait for the Skip button to appear.", success: false)
+        case .short: return ControllerResult(message: "The video is shorter than that.", success: false)
         case .ad: return ControllerResult(message: "Wait for the ad to finish.", success: false)
         case .controls, .empty: return nil
         }
@@ -174,6 +187,15 @@ enum PageMediaReply: String {
 
 @MainActor
 enum PageMedia {
+    /// A video with a timeline is on the page in front.
+    static func isInFront() async -> Bool {
+        guard browserIsInFront, AXIsProcessTrusted(), let app = FrontApp.shared.target else { return false }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.3)
+        guard let window = AX.element(root, kAXFocusedWindowAttribute) ?? AX.element(root, kAXMainWindowAttribute) else { return false }
+        return await PageMediaControls.timeline(in: window) != nil
+    }
+
     /// Leave media keys and Spotify to the caller when there is no player.
     static func perform(_ command: PageMediaCommand) async -> ControllerResult? {
         let target = FrontApp.shared.target?.processIdentifier
@@ -182,8 +204,13 @@ enum PageMedia {
                   app.activationPolicy == .regular else { return nil }
             return (app.processIdentifier, browser)
         }
-        let deadline = ContinuousClock.now + .milliseconds(900)
         let interrupted = ControllerResult(message: "Playback command cancelled.", success: false)
+        // The timeline on the page needs no permission to run scripts in the browser.
+        if command.moves, let target, apps.contains(where: { $0.0 == target }) {
+            if let result = await PageMediaControls.run(command.bounded, pid: target, playingOnly: false, deadline: .now + .milliseconds(400))?.result { return result }
+            if Task.isCancelled { return interrupted }
+        }
+        let deadline = ContinuousClock.now + .milliseconds(900)
         for (pid, browser) in apps.sorted(by: { $0.0 == target && $1.0 != target }) {
             for route in PageMediaRoute.order(isTarget: pid == target) {
                 if Task.isCancelled { return interrupted }
@@ -214,7 +241,7 @@ enum PageMedia {
                 }
                 if let result = reply?.result { return result }
                 if reply == .controls {
-                    return ControllerResult(message: browser.setupHint, success: false)
+                    return ControllerResult(message: "The player has no control for that. " + browser.setupHint, success: false)
                 }
             }
         }
@@ -282,16 +309,22 @@ enum PageMediaControls {
                 for child in children.reversed() { stack.append((child, currentWeb, inPlayer)) }
             }
         }
+        // A player that builds everything itself still has a timeline.
+        if player == nil, command.moves, !playingOnly, let bar = await timeline(in: window) { return await move(command, bar, pid: pid, window: window, activity) }
         guard let web, let player, !Task.isCancelled, !playingOnly || playing || buttons[.pause] != nil else { return nil }
         if ad, command == .restart { return .ad }
-        if ad, case .seek = command { return .ad }
+        if ad, command.moves { return .ad }
         if (command == .pause && paused) || (command == .play && playing) { return .verified }
         if let opposite = command.opposite, buttons[opposite] != nil && buttons[command] == nil { return .verified }
         let button = command == .toggle ? buttons[.pause] ?? buttons[.play] : buttons[command]
         if let button, AXUIElementPerformAction(button, kAXPressAction as CFString) == .success { return .submitted }
         if command == .skipAd { return .noSkip }
+        if command.moves {
+            var bar = slider
+            if bar == nil { bar = await timeline(in: window) }
+            if let bar, let reply = await move(command, bar, pid: pid, window: window, activity) { return reply }
+        }
         if !youtube { return .controls }
-        if let slider, let reply = await seek(command, slider: slider) { return reply }
         let toggle = (command == .pause && playing) || (command == .play && paused)
         let keys = toggle ? PageMediaCommand.toggle.shortcut : command.shortcut
         guard let (key, count) = keys, let (code, flags) = KeySender.parse(key),
@@ -313,22 +346,100 @@ enum PageMediaControls {
         return .submitted
     }
 
-    /// YouTube ignores a written slider value but steps exactly five seconds at a time.
-    private static func seek(_ command: PageMediaCommand, slider: AXUIElement) async -> PageMediaReply? {
-        guard case .seek(let n) = command, n != 0, n.isMultiple(of: 5), abs(n) <= 120,
-              let start = AX.value(slider, kAXValueAttribute) as? NSNumber,
-              let end = AX.value(slider, kAXMaxValueAttribute) as? NSNumber else { return nil }
-        let action = n > 0 ? kAXIncrementAction : kAXDecrementAction
-        guard AX.actions(slider).contains(action) else { return nil }
-        for _ in 0..<(abs(n) / 5) {
-            guard !Task.isCancelled, AXUIElementPerformAction(slider, action as CFString) == .success else { return .submitted }
+    /// The timeline of the page in front, also when its player builds its own controls.
+    static func timeline(in window: AXUIElement) async -> AXUIElement? {
+        await Task.detached(priority: .userInitiated) { () -> AXUIElement? in
+            var queue = [window], next = 0
+            let end = ContinuousClock.now + .milliseconds(700)
+            while next < queue.count, next < 6000, ContinuousClock.now < end {
+                let element = queue[next]
+                next += 1
+                AXUIElementSetMessagingTimeout(element, 0.1)
+                let role = AX.string(element, kAXRoleAttribute) ?? ""
+                if role == "AXSlider" {
+                    let name = [kAXDescriptionAttribute, kAXTitleAttribute].compactMap { AX.string(element, $0) }.joined(separator: " ")
+                    if isTimeline(name, AX.string(element, kAXValueDescriptionAttribute) ?? ""), let frame = AX.frame(element), frame.width > 80 { return element }
+                    continue
+                }
+                if !["AXStaticText", "AXImage", "AXToolbar", "AXMenuBar"].contains(role) { queue += AX.value(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+            }
+            return nil
+        }.value
+    }
+
+    nonisolated static func isTimeline(_ name: String, _ value: String) -> Bool {
+        if name.range(of: #"(?i)\b(volume|speed|brightness|zoom)\b"#, options: .regularExpression) != nil { return false }
+        return name.range(of: #"(?i)\b(seek|time ?line|progress|scrubber|scrub|time|position)\b"#, options: .regularExpression) != nil || times(value).count == 2
+    }
+
+    /// "0 Minutes 2 Seconds of 10 Minutes 34 Seconds" and "0:02 / 10:34" hold two times, in seconds.
+    nonisolated static func times(_ text: String) -> [Double] {
+        text.components(separatedBy: " of ").flatMap { $0.components(separatedBy: "/") }.compactMap { part in
+            if let clock = part.firstMatch(of: #/(?:(\d+):)?(\d{1,2}):(\d{2})/#) { return (Double(clock.1 ?? "0") ?? 0) * 3600 + (Double(clock.2) ?? 0) * 60 + (Double(clock.3) ?? 0) }
+            var total = 0.0, found = false
+            for match in part.matches(of: #/(?i)(\d+(?:\.\d+)?)\s*(hour|minute|second)/#) {
+                found = true
+                total += (Double(match.1) ?? 0) * (match.2.lowercased() == "hour" ? 3600 : match.2.lowercased() == "minute" ? 60 : 1)
+            }
+            return found ? total : nil
         }
-        let target = min(end.doubleValue, max(0, start.doubleValue + Double(n)))
-        for _ in 0..<12 {
-            if let now = AX.value(slider, kAXValueAttribute) as? NSNumber, abs(now.doubleValue - target) <= 3 { return .verified }
-            try? await Task.sleep(for: .milliseconds(40))
+    }
+
+    /// Jarvis's own cursor clicks the place on the timeline, then small steps make it exact. The user's pointer stays put.
+    private static func move(_ command: PageMediaCommand, _ bar: AXUIElement, pid: pid_t, window: AXUIElement, _ activity: UserActivity) async -> PageMediaReply? {
+        AXUIElementSetMessagingTimeout(bar, 0.4)
+        func number(_ key: String) -> Double? { (AX.value(bar, key) as? NSNumber)?.doubleValue }
+        func at() -> Double? { number(kAXValueAttribute) }
+        guard let low = number(kAXMinValueAttribute), let high = number(kAXMaxValueAttribute), high > low, let start = at() else { return nil }
+        // Some players count in seconds, others in shares or milliseconds. The words beside the value tell.
+        let words = times(AX.string(bar, kAXValueDescriptionAttribute) ?? ""), length = words.count == 2 && words[1] > 0 ? words[1] : high - low
+        let unit = (high - low) / length
+        let target: Double
+        switch command {
+        case .seek(let n): target = start + Double(n) * unit
+        case .jump(let n):
+            guard Double(n) <= length + 1 else { return .short }
+            target = low + Double(n) * unit
+        case .share(let n): target = low + (high - low) * n
+        default: target = low
         }
-        return .submitted
+        // The very end would start the next video.
+        let goal = min(max(low, target), high - min(2 * unit, (high - low) * 0.01))
+        func far() -> Double { ((at() ?? start) - goal) / unit }
+        func settled(_ within: Double) async -> Bool {
+            for _ in 0..<20 { if abs(far()) <= within { return true }; try? await Task.sleep(for: .milliseconds(50)) }
+            return false
+        }
+        // Short steps need no click where the player takes them five seconds at a time.
+        let steps = abs(goal - start) / unit
+        if steps > 60, let frame = AX.frame(bar), let box = AX.frame(window), let app = NSRunningApplication(processIdentifier: pid), frame.width > 80 {
+            let point = CGPoint(x: frame.minX + frame.width * (goal - low) / (high - low), y: frame.midY)
+            if box.contains(point), !activity.happened, !Task.isCancelled {
+                if await LiveControl.shared.isActive { _ = await JarvisCursor.shared.glide(to: point, activity: activity) }
+                guard !activity.happened, !Task.isCancelled else { return .submitted }
+                // One point of the line can be several seconds long.
+                let near = max(3, length / frame.width * 1.5)
+                if await PageScroller.click(app, at: point, in: box) {
+                    for _ in 0..<20 where abs((at() ?? start) - start) < unit { try? await Task.sleep(for: .milliseconds(25)) }
+                    // Some lines are shorter than their control, so the first click lands a little beside the goal.
+                    let off = far(), again = CGPoint(x: min(max(frame.minX, point.x - off * unit / (high - low) * frame.width), frame.maxX), y: point.y)
+                    if abs(off) > near, abs(off) < length * 0.1, !activity.happened, !Task.isCancelled, await PageScroller.click(app, at: again, in: box) {
+                        try? await Task.sleep(for: .milliseconds(150))
+                    }
+                }
+                await JarvisCursor.shared.fade(after: 0.9)
+            }
+        }
+        for _ in 0..<150 where abs(far()) > 3 {
+            guard !activity.happened, !Task.isCancelled else { return .submitted }
+            let before = far(), action = before < 0 ? kAXIncrementAction : kAXDecrementAction
+            guard AX.actions(bar).contains(action), AXUIElementPerformAction(bar, action as CFString) == .success else { break }
+            for _ in 0..<8 where abs(far() - before) < 0.5 { try? await Task.sleep(for: .milliseconds(25)) }
+            // A step that goes past the goal cannot get closer.
+            if abs(far()) >= abs(before) { break }
+        }
+        if await settled(6) { return .verified }
+        return at().map { abs($0 - start) > unit } == true ? .submitted : nil
     }
 }
 

@@ -32,7 +32,10 @@ enum PageScroller {
     static func pane(_ side: Side, in window: AXUIElement, _ frame: CGRect) async -> Pane {
         let mouse = NSEvent.mouseLocation
         let pointer = JarvisCursor.shared.aim ?? CGPoint(x: mouse.x, y: (NSScreen.screens.first?.frame.height ?? 0) - mouse.y)
-        return choose(side, from: await panes(window, frame), window: frame, pointer: pointer)
+        let pane = choose(side, from: await panes(window, frame), window: frame, pointer: pointer)
+        // The page itself often says where its side column is.
+        if pane.isWeb, side == .left || side == .right, let page = pane.element, let column = await column(side, in: page, pane.frame) { return Pane(frame: column, isWeb: true, places: [0.5]) }
+        return pane
     }
 
     nonisolated static func choose(_ side: Side, from panes: [Pane], window: CGRect, pointer: CGPoint) -> Pane {
@@ -51,11 +54,29 @@ enum PageScroller {
         var page = found
         switch side {
         case .main: break
-        case .left: page.places = [0.09, 0.18]
-        case .right: page.places = [0.91, 0.8]
+        // One place only: further in is often the main part, which was not meant.
+        case .left: page.places = [0.09]
+        case .right: page.places = [0.91]
         case .pointer: if page.frame.contains(pointer) { page.places = [(pointer.x - page.frame.minX) / page.frame.width] }
         }
         return page
+    }
+
+    private static func column(_ side: Side, in page: AXUIElement, _ area: CGRect) async -> CGRect? {
+        await Task.detached(priority: .userInitiated) {
+            var queue = [page], next = 0, found: [CGRect] = []
+            let deadline = ContinuousClock.now + .milliseconds(250)
+            while next < queue.count, next < 1500, ContinuousClock.now < deadline {
+                let element = queue[next]
+                next += 1
+                AXUIElementSetMessagingTimeout(element, 0.2)
+                if ["AXLandmarkNavigation", "AXLandmarkComplementary"].contains(AX.string(element, kAXSubroleAttribute) ?? ""), let box = AX.frame(element)?.intersection(area),
+                   box.width > 90, box.width < area.width * 0.45, box.height > area.height * 0.5 { found.append(box) }
+                queue += AX.value(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            }
+            let edge = found.filter { side == .left ? $0.minX < area.minX + area.width * 0.12 : $0.maxX > area.maxX - area.width * 0.12 }
+            return edge.max { $0.width < $1.width }
+        }.value
     }
 
     private static func panes(_ window: AXUIElement, _ frame: CGRect) async -> [Pane] {
@@ -98,8 +119,8 @@ enum PageScroller {
             show(point)
             guard await send(pid, window: window, at: point, in: frame, down: down, right: right, activity) else { return .stopped }
             guard !blind, !before.isEmpty else { return .unknown }
-            // The wheel turned for a while, so a page that moves has moved by now.
-            for _ in 0..<6 {
+            // The wheel turned for a while, but a browser may tell the new places a little later.
+            for _ in 0..<12 {
                 if await moved(before) { return .moved }
                 try? await Task.sleep(for: .milliseconds(40))
             }

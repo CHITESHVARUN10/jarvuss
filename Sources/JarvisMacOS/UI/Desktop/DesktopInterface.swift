@@ -505,7 +505,8 @@ final class DesktopSession {
             agent.setModel(agent.model(for: kind), effort: effort, for: kind)
         } else if args["use"] as? Bool == true {
             let result = agent.choose(kind)
-            if !result.success { view?.deliver("toast", result.message) }
+            // The switch holds at once, also while assistant mode is on.
+            view?.deliver("toast", result.message)
         }
     }
 
