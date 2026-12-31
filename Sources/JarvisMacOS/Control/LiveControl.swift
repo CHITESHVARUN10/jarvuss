@@ -146,13 +146,13 @@ final class LiveControl: ObservableObject {
                 return ControllerResult(message: "There are \(found.count) at the \(corner). Say “click 1” or another number.", success: false)
             }
         }
-        var matches = ScreenReader.match(spoken, noun: noun, in: elements)
+        var matches = ScreenReader.matchOnPage(spoken, noun: noun, in: elements)
         if matches.isEmpty {
             // A page that was only just woken needs time to appear.
             for _ in 0..<(AX.wake(app.processIdentifier) ? 8 : pressed.duration(to: .now) < .seconds(4) ? 5 : 1) where matches.isEmpty {
                 guard !Task.isCancelled, !activity.happened, session == started else { return Self.interrupted }
                 try? await Task.sleep(for: .milliseconds(400))
-                matches = ScreenReader.match(spoken, noun: noun, in: await ScreenReader.elements(pid: app.processIdentifier))
+                matches = ScreenReader.matchOnPage(spoken, noun: noun, in: await ScreenReader.elements(pid: app.processIdentifier))
             }
         }
         guard !Task.isCancelled, !activity.happened, session == started else { return Self.interrupted }

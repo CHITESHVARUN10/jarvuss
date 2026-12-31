@@ -14,12 +14,12 @@ final class ControlTools {
         private let deadline: ContinuousClock.Instant
         private let takeover: (() -> Bool)?
         private var watch: Task<Void, Never>?
-        private var remaining = 25
+        private var remaining = 60
         /// Lines of a drawing change nothing, so they have their own limit.
         private var lines = 100
         private var stop: ((String) -> Void)?
 
-        init(timeout: Duration = .seconds(180), takeover: (() -> Bool)? = nil,
+        init(timeout: Duration = .seconds(300), takeover: (() -> Bool)? = nil,
              enabled: (@MainActor () -> Bool)? = nil, stop: @escaping (String) -> Void) {
             deadline = .now + timeout
             self.takeover = takeover
@@ -32,7 +32,7 @@ final class ControlTools {
 
         func check() -> Bool {
             guard let stop, !Task.isCancelled else { return false }
-            if ContinuousClock.now >= deadline { stop("I stopped after three minutes.") }
+            if ContinuousClock.now >= deadline { stop("I stopped after five minutes.") }
             else if enabled?() == false { stop("Live control is off.") }
             else if !confirming && activity != nil && (takeover?() ?? activity?.happened ?? false) { stop("Stopped because you took over.") }
             else { return true }
@@ -80,7 +80,7 @@ final class ControlTools {
                 lines -= 1
                 return lines >= 0
             }
-            guard remaining > 0 else { stop?("I stopped after 25 steps."); end(); return false }
+            guard remaining > 0 else { stop?("I stopped after 60 steps."); end(); return false }
             remaining -= 1
             return true
         }
@@ -166,6 +166,14 @@ final class ControlTools {
     /// A screenshot replaces the clipboard, so only the user can ask for one.
     var asksForScreenshot = false
     static func asksToPaste(_ text: String) -> Bool { text.range(of: #"(?i)\b(paste|pasted|clipboard)\b|\bcopied\b"#, options: .regularExpression) != nil }
+    /// The user wants the drawing in the app, made with its own tools.
+    var drawsInApp = false
+    static func drawsInApp(_ request: String, before: Bool) -> Bool {
+        if request.range(of: #"(?i)\b(tools?|brush|pencil|canvas|toolbar)\b|\b(in|on|with|using) (the |this |my )?(js ?)?(paint|figma|excalidraw|app|program|website)\b"#, options: .regularExpression) != nil { return true }
+        return before && request.range(of: #"(?i)\b(continue|carry on|keep (going|drawing)|go on|finish|complete|rest of|also|now|add|again|resume)\b"#, options: .regularExpression) != nil
+    }
+    /// What this assistant put on the clipboard itself may be pasted without asking.
+    private var ownCopy = -1
     /// The words of the request, without those that every request has.
     var wanted: Set<String> = []
     static func wanted(_ request: String) -> Set<String> {
@@ -400,7 +408,10 @@ final class ControlTools {
     func perform(_ step: AgentStep) async -> ToolReply {
         ScreenAhead.shared.forget()
         guard let turn, ready(turn), turn.allowCall(drawing: [.draw, .canvas, .circle, .arrow, .note, .highlight, .underline, .number, .outline].contains(step.verb)) else { return Self.stopped }
-        guard !Self.sensitive(step.target), !Self.sensitive(step.note) else { return Self.invalid }
+        // The line under a table's heading is no key.
+        let words = step.verb == .document ? step.target.replacingOccurrences(of: "-{3,}", with: "-", options: .regularExpression) : step.verb == .stroke ? "" : step.target
+        guard !Self.sensitive(words), !Self.sensitive(step.note) else { return Self.invalid }
+        if drawsInApp, [.draw, .canvas].contains(step.verb) { return .refused("The user wants this drawn in the app with its own tools, not on a layer over it. Use @see, @click a tool, then @stroke or @drag.") }
         switch step.verb {
         case .run:
             turn.beginActing()
@@ -436,7 +447,9 @@ final class ControlTools {
             return ToolReply("Shown.")
         case .copy:
             NSPasteboard.general.clearContents()
-            return NSPasteboard.general.setString(step.target.replacingOccurrences(of: "\\n", with: "\n"), forType: .string) ? ToolReply("Copied.") : .refused("Copying failed.")
+            guard NSPasteboard.general.setString(step.target.replacingOccurrences(of: "\\n", with: "\n"), forType: .string) else { return .refused("Copying failed.") }
+            ownCopy = NSPasteboard.general.changeCount
+            return ToolReply("Copied.")
         case .look, .read, .see, .next, .ignore, .done: return ToolReply(step.target)
         default: break
         }
@@ -576,22 +589,24 @@ final class ControlTools {
             if combo == "escape", T3Code.isT3(app), !ScreenReader.isInMenu(field) { return .refused("Escape would stop the running thread, because no menu is open.") }
             if combo == "cmd+v", !ScreenReader.isField(field) { return .refused("No text box is focused. Click one first.") }
             let copied = NSPasteboard.general.changeCount
-            if combo == "cmd+v", Self.isPrivate(.general) || !asksToPaste {
+            if combo == "cmd+v", Self.isPrivate(.general) || !asksToPaste && copied != ownCopy {
                 guard await turn.confirm(asksToPaste ? "Paste what looks like a password or key?" : "Paste your clipboard?", detail: "Into \(app.localizedName ?? "this app").", action: "Paste")
                 else { return .refused("Paste cancelled.") }
             }
             // Return in a search field only searches. Anywhere else it may send or pay.
             let editing = ScreenReader.isField(field) && ["delete", "space", "cmd+delete", "cmd+v"].contains(combo)
             let harmless = Self.navigation.contains(combo) || editing || combo == "return" && DesktopController.returnOnlySearches(app)
-            if !harmless {
+            // In a document Return only starts a line.
+            let inDocument = combo == "return" && !harmless ? await Self.isDocument(app) : false
+            if !harmless, !inDocument {
                 guard await turn.confirm("Press \(combo)?", detail: "In \(app.localizedName ?? "this app"). This may send, delete or pay.", action: "Press")
                 else { return .refused("Key cancelled.") }
             }
             guard let focus = Self.focus(app), CFEqual(field, focus), Self.safe(focus),
                   !DesktopController.passwordFieldFocused(app), FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stopped }
             if combo == "cmd+v", NSPasteboard.general.changeCount != copied { return .refused("The clipboard changed, so nothing was pasted.") }
-            if !harmless { UndoJournal.shared.cannotUndo("pressing \(combo)") }
-            if combo == "return" { UndoJournal.shared.submitted() }
+            if !harmless, !inDocument { UndoJournal.shared.cannotUndo("pressing \(combo)") }
+            if combo == "return", !inDocument { UndoJournal.shared.submitted() }
             let tabs = combo == "cmd+t" ? await UndoJournal.tabs(app) : nil, caret = combo == "cmd+v" ? UndoJournal.caret(in: app) : nil
             guard await KeySender.press(combo) else { return .refused("Key failed.") }
             listedFocus = nil
@@ -619,13 +634,42 @@ final class ControlTools {
                     goal = item.label
                 }
             }
-            // A place without a name may be anything, such as the Trash.
-            if goal.isEmpty || Dragger.risky(goal) {
-                guard await turn.confirm("Drop it here?", detail: "In \(app.localizedName ?? "this app"): \(goal.isEmpty ? "a place without a name" : String(goal.prefix(60)))", action: "Drop") else { return .refused("Drag cancelled.") }
+            // A place without a name may be anything, so the user first allows this app or site.
+            if goal.isEmpty { guard await trusts(app, turn) else { return .refused("Drag cancelled.") } }
+            if Dragger.risky(goal) {
+                guard await turn.confirm("Drop it here?", detail: "In \(app.localizedName ?? "this app"): \(goal.prefix(60))", action: "Drop") else { return .refused("Drag cancelled.") }
             }
             guard ready(turn), FrontApp.shared.hasKeys(app) else { return Self.stopped }
+            let before = goal.isEmpty ? await Self.glance(app) : nil
             let result = await Dragger.drag(app, from: points[0], to: points[1], activity: UserActivity())
-            return ToolReply(result.message, success: result.success, isChecked: result.verification == .verified)
+            guard result.success, before != nil else { return ToolReply(result.message, success: result.success, isChecked: result.verification == .verified) }
+            return await Self.looksDifferent(app, before, around: points) ? ToolReply("Dragged it.")
+                : .refused("Nothing changed there, so the drag missed. Look with @see, read the exact place of the handle or edge, and aim at it, or use the app's menu for this.")
+        case .stroke:
+            listedFocus = nil
+            guard let lines = step.strokes, screen.pid == app.processIdentifier, let scale = screen.scale, Self.window(app) == scale.frame else { return Self.stale }
+            let paths = lines.map { $0.compactMap(scale.screen) }
+            guard zip(paths, lines).allSatisfy({ $0.count == $1.count }) else { return .refused("A point lies outside the window.") }
+            guard await trusts(app, turn), ready(turn), FrontApp.shared.hasKeys(app) else { return Self.stopped }
+            let before = await Self.glance(app), result = await Dragger.stroke(app, paths, activity: UserActivity())
+            guard result.success else { return .refused(result.message) }
+            return await Self.looksDifferent(app, before, around: paths.flatMap { $0 }) ? ToolReply("Drew it.")
+                : .refused("Nothing was drawn there. Look with @see whether the right tool is chosen and where the canvas is.")
+        case .document, .chart:
+            guard step.target.utf8.count <= 16_000 else { return Self.invalid }
+            guard let field = await settled(turn, { Self.focus(app).flatMap { ScreenReader.isField($0) ? $0 : nil } }),
+                  Self.safe(field), !DesktopController.passwordFieldFocused(app), FrontApp.shared.hasKeys(app), ready(turn) else { return .refused("The caret is not in a document. Click into the page first.") }
+            guard isListed(field) else { return Self.movedOn }
+            let caret = UndoJournal.caret(in: app), check = await EffectCheck(app), before = await Self.glance(app)
+            let pasted: Bool
+            if step.verb == .chart {
+                guard let data = RichPaste.chart(step.target), let picture = RichPaste.picture(data) else { return .refused("Write it like this: @chart bar | Sales by month | Jan=120 | Feb=150") }
+                pasted = await RichPaste.image(picture, in: app)
+            } else { pasted = await RichPaste.text(step.target, in: app) }
+            guard pasted else { return .refused("The app did not take it.") }
+            await UndoJournal.shared.edited(step.verb == .chart ? "the chart" : "the text", at: caret)
+            let seen = await check.changed(within: .milliseconds(300))
+            return ToolReply(step.verb == .chart ? "Added the chart." : "Wrote it.", isChecked: seen ? true : await Self.looksDifferent(app, before))
         case .scroll:
             let parts = step.target.lowercased().split(separator: " ")
             let directions: [Substring: DesktopOp] = ["up": .scrollUp, "down": .scrollDown, "left": .scrollLeft, "right": .scrollRight]
@@ -718,7 +762,7 @@ final class ControlTools {
         return Self.sensitive(reply.text) || Self.showsSecret(reply.text) ? .refused("Result withheld.") : reply
     }
 
-    private static let navigation = ["tab", "shift+tab", "left", "right", "up", "down", "escape", "cmd+l", "cmd+f", "cmd+a", "cmd+c", "cmd+z", "cmd+t", "pageup", "pagedown"]
+    private static let navigation = ["tab", "shift+tab", "left", "right", "up", "down", "escape", "cmd+l", "cmd+f", "cmd+a", "cmd+c", "cmd+z", "cmd+t", "pageup", "pagedown", "alt+/", "cmd+b", "cmd+i", "cmd+u", "cmd+down", "cmd+up", "cmd+shift+z"]
 
     static func allowedKey(_ combo: String) -> Bool {
         navigation.contains(combo) ||
@@ -738,6 +782,7 @@ final class ControlTools {
         // Web fields say yes to inserted text and then ignore it, so they get keystrokes.
         let isWeb = AX.names(field).contains("AXDOMIdentifier"), standard = ScreenReader.isField(AX.string(field, kAXRoleAttribute) ?? "")
         let before = AX.string(field, kAXValueAttribute)
+        let picture = isWeb ? (await Self.isDocument(app) ? await Self.glance(app) : nil) : nil
         func arrived() -> Bool {
             if let now = Self.selection(field)?.location, let start, now >= start + text.utf16.count { return true }
             guard let value = AX.string(field, kAXValueAttribute) else { return false }
@@ -759,9 +804,46 @@ final class ControlTools {
                 try? await Task.sleep(for: .milliseconds(8))
             }
         }
+        // Google Docs shows its text only to the eye, so a picture has to tell.
+        if typesKeys, isWeb, await Self.isDocument(app) {
+            return ToolReply("Typed.", isChecked: await Self.looksDifferent(app, picture))
+        }
         let moved = await settled(turn) { () -> Bool? in arrived() ? true : nil }
         if moved == true { UndoJournal.shared.typed(text, at: caret) }
         return moved == true ? ToolReply("Text inserted.") : .refused("The text may not have arrived in the field.")
+    }
+
+    private static let editors: Set<String> = ["com.apple.TextEdit", "com.apple.Notes", "com.apple.iWork.Pages", "com.microsoft.Word", "com.apple.iWork.Numbers", "com.microsoft.Excel", "com.apple.iWork.Keynote", "com.microsoft.Powerpoint"]
+    private static func isDocument(_ app: NSRunningApplication) async -> Bool {
+        if editors.contains(app.bundleIdentifier ?? "") { return focus(app).map { ScreenReader.isField($0) } ?? false }
+        return WebPage.isDocument(await WebPage.address(app))
+    }
+
+    private static func glance(_ app: NSRunningApplication) async -> [UInt8]? {
+        guard let frame = window(app) else { return nil }
+        return await ScreenPicture.glance(app, frame)
+    }
+
+    /// With points, only what lies around them counts.
+    private static func looksDifferent(_ app: NSRunningApplication, _ before: [UInt8]?, around points: [CGPoint] = []) async -> Bool {
+        guard before != nil, let frame = window(app) else { return false }
+        let box = points.isEmpty ? nil : points.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }.insetBy(dx: -24, dy: -24).offsetBy(dx: -frame.minX, dy: -frame.minY)
+        for _ in 0..<4 {
+            try? await Task.sleep(for: .milliseconds(120))
+            if ScreenPicture.differs(before, await glance(app), width: frame.width, area: box) { return true }
+        }
+        return false
+    }
+
+    /// Asks once for each app or site, and never again there. What sends, deletes or pays is not covered.
+    private func trusts(_ app: NSRunningApplication, _ turn: Turn) async -> Bool {
+        let place = await TrustedPlaces.place(app)
+        if let place, TrustedPlaces.all.contains(place.id) { return true }
+        let name = place?.name ?? app.localizedName ?? "this app"
+        guard await turn.confirm(place == nil ? "Let Jarvis click here?" : "Always let Jarvis click and draw in \(name)?",
+                                 detail: "Some places have no name Jarvis can check. Sending, deleting and paying still ask every time.", action: place == nil ? "Allow" : "Always allow") else { return false }
+        if let place { TrustedPlaces.trust(place.id) }
+        return true
     }
 
     private static func focus(_ app: NSRunningApplication) -> AXUIElement? {
@@ -815,7 +897,9 @@ final class ControlTools {
                     continue
                 }
                 let labels = values[5...7].compactMap { ($0 as? String).map(plain) }.filter { !$0.isEmpty }
-                guard !labels.contains(where: { ControlTools.sensitive($0) || ControlTools.showsSecret($0) }), let label = labels.first ?? (role == "AXSearchField" ? "Search" : ScreenReader.isField(role) ? unnamed : nil) ?? (nameless || role == "AXRow" ? inner(children) : nil), nameless || !label.isEmpty, label.count <= 160,
+                // A result carries its whole address in its name; its headline is enough.
+                let own = role == "AXLink" ? ScreenReader.headline(children) : nil
+                guard !(own.map { [$0] } ?? labels).contains(where: { ControlTools.sensitive($0) || ControlTools.showsSecret($0) }), let label = own ?? labels.first ?? (role == "AXSearchField" ? "Search" : ScreenReader.isField(role) ? unnamed : nil) ?? (nameless || role == "AXRow" ? inner(children) : nil), nameless || !label.isEmpty, label.count <= 160,
                       !label.contains("://") else { continue }
                 let isEntry = role == "AXLink" && (inHeading || children.prefix(3).contains { AX.string($0, kAXRoleAttribute) == "AXHeading" })
                 found.append(ScreenElement(element: item, label: label, role: role, frame: CGRect(origin: origin, size: size), isEntry: isEntry))
@@ -897,8 +981,14 @@ final class ControlTools {
         if let target = first.target, !Self.safe(target) { return Self.invalid }
         guard await cursor.glide(to: point, activity: UserActivity()), FrontApp.shared.hasKeys(app), ready(turn) else { return Self.stopped }
         defer { cursor.fade() }
-        // The assistant's word for it is not enough when the app gives no name.
-        if first.label.isEmpty || !first.known || first.risky || coreIsRiskyControl(label: first.label) || coreIsRiskyControl(label: name) {
+        // Where the app gives no name, the assistant says what it is, and the user allows the app or site once.
+        let unknown = first.label.isEmpty || !first.known
+        if unknown {
+            guard !name.isEmpty else { return .refused("Say what is there: @click \(Int(units.x)),\(Int(units.y)) | name") }
+            guard await trusts(app, turn) else { return .refused("Click cancelled.") }
+            asked = true
+        }
+        if first.risky || coreIsRiskyControl(label: first.label) || (unknown ? TrustedPlaces.soundsRisky(name) : coreIsRiskyControl(label: name)) {
             cursor.highlight([CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)], seconds: ActionConfirmation.seconds)
             guard await turn.confirm("Click here?", detail: "In \(app.localizedName ?? "this app"): \((first.label.isEmpty ? name : first.label).prefix(80))", action: "Click")
             else { return .refused("Click cancelled.") }

@@ -1,0 +1,17 @@
+<!doctype html><title>Untitled document</title>
+<style>body{margin:0;background:#f1f3f4;font:14px system-ui}#bar{background:#fff;padding:10px 20px}#page{display:block;margin:16px auto;background:#fff}#keys{position:fixed;left:300px;top:120px;width:1px;height:16px;overflow:hidden;opacity:.01}</style>
+<div id="bar">File &nbsp; Edit &nbsp; View &nbsp; Insert &nbsp; Format &nbsp; Tools</div><canvas id="page" width="760" height="780"></canvas>
+<div id="keys" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Document content"></div>
+<script>
+// Like Google Docs: a hidden field takes the keys, stays empty, and the page is only a picture.
+const keys = document.getElementById('keys'), g = document.getElementById('page').getContext('2d'); let lines = [''], tables = 0, images = 0, heads = 0, rows = 0;
+function draw() { g.fillStyle = '#fff'; g.fillRect(0, 0, 760, 780); g.fillStyle = '#111'; g.font = '14px system-ui'; lines.slice(-36).forEach((t, i) => g.fillText(t, 50, 50 + i * 20));
+  document.title = 'doc ' + JSON.stringify({lines: lines.length, chars: lines.join('').length, tables, rows, heads, images, raw: lines.some(t => /^[#|]/.test(t))}); }
+document.body.onclick = () => keys.focus();
+keys.addEventListener('beforeinput', e => { if (e.inputType === 'insertText') lines[lines.length - 1] += e.data; else if (/insert(Paragraph|LineBreak)/.test(e.inputType)) lines.push(''); else if (/^delete/.test(e.inputType)) lines[lines.length - 1] = lines.at(-1).slice(0, -1); e.preventDefault(); draw(); });
+keys.addEventListener('paste', e => { e.preventDefault(); const html = e.clipboardData.getData('text/html'), file = [...e.clipboardData.files].find(f => f.type.startsWith('image/'));
+  if (html) { const d = new DOMParser().parseFromString(html, 'text/html'); tables += d.querySelectorAll('table').length; rows += d.querySelectorAll('tr').length; heads += d.querySelectorAll('h1,h2,h3,h4').length;
+    d.querySelectorAll('h1,h2,h3,h4,p,li,tr').forEach(n => lines.push(n.tagName === 'TR' ? [...n.cells].map(c => c.textContent).join('    ') : n.textContent)); }
+  else if (file) { images++; lines.push('[picture]'); } else lines.push(...e.clipboardData.getData('text/plain').split('\n')); draw(); });
+draw(); keys.focus();
+</script>

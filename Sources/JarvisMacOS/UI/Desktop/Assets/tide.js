@@ -404,6 +404,12 @@ document.addEventListener('click', event => {
   if (target.dataset.act === 'models') modelsMenu();
   if (target.dataset.act === 'find') openSpot();
 });
+function renderTrusted() {
+  const row = $('#trustedPlaces');
+  if (!row) return;
+  const places = state.preferences?.trusted ?? [];
+  row.innerHTML = places.length ? line('Always allowed', `Jarvis may click and draw anywhere in ${places.join(', ')}. Sending, deleting and paying still ask.`, nativeButton('Forget all', 'forgetPlaces')) : '';
+}
 function renderAppNotes() {
   const rows = $('#appNotes');
   if (!rows) return;
@@ -429,6 +435,7 @@ function behaviorSheet(opener) {
       <div id="agents"></div>
       <div class="group">
         ${line('Share the screen without asking', 'Off: Jarvis asks once each time assistant mode is on before your AI provider gets the text or a picture of the app in front. On: it never asks.', switchFor('alwaysSee', 'Share the screen without asking'))}
+        <div id="trustedPlaces"></div>
         ${line('Turn off when quiet', '', `<select data-pref="assistantWindow" aria-label="Turn off when quiet">${[1, 2, 5, 10, 30].map(m => `<option value="${m}">${m} minute${m > 1 ? 's' : ''}</option>`).join('')}</select>`)}
       </div>
     </div>
@@ -460,7 +467,7 @@ function behaviorSheet(opener) {
     tab.focus({preventScroll: true});
     sheetEl.scrollTop = 0;
   };
-  renderAppNotes();
+  renderAppNotes(); renderTrusted();
   $('#addAppNote').onsubmit = async event => {
     event.preventDefault();
     const app = $('#noteApp'), note = $('#noteText');
@@ -1286,7 +1293,7 @@ const guide = setupGuide({act, copyText, nativeButton, speechModelButton, setupA
 function updateDesktop(snapshot) {
   const previous = state; state = snapshot;
   const changed = key => !previous || JSON.stringify(snapshot[key]) !== JSON.stringify(previous[key]);
-  if (changed('preferences')) renderPreferences(snapshot.preferences);
+  if (changed('preferences')) { renderPreferences(snapshot.preferences); renderTrusted(); }
   if (changed('assistant')) renderAssistant(snapshot.assistant);
   if (changed('agents')) renderAgents(snapshot.agents);
   if (changed('volume')) renderVolume(snapshot.volume);

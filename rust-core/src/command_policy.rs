@@ -73,7 +73,12 @@ fn compound(raw: &str) -> bool {
 }
 
 pub fn negated_action(raw: &str) -> bool {
-    has(&format!(r"(?i)^(?:please\s+)?(?:don't|don’t|do not|never|not to|without)\s+(?:{})\b", crate::planner::ACTION_VERBS.join("|")), raw.trim())
+    let verbs = crate::planner::ACTION_VERBS.join("|");
+    // "I don't want you to turn it down", "no need to open Chrome", "avoid raising the volume".
+    let more = format!("{verbs}|install|uninstall|delete|remove|change|raise|lower|dim|send|click|type|move|scroll|switch");
+    has(&format!(r"(?i)^(?:please\s+)?(?:don't|don’t|do not|never|not to|without)\s+(?:ever\s+)?(?:{verbs}|install|uninstall)\b"), raw.trim())
+        || has(&format!(r"(?i)^(?:please\s+)?(?:i (?:don['’]?t|do not|never) (?:want|need)(?: you)? to|(?:there(?:['’]s| is) )?no need to|(?:you )?(?:don['’]?t|do not) (?:need|have) to|you (?:should not|shouldn['’]?t|must not|mustn['’]?t))\s+(?:{more})\b"), raw.trim())
+        || has(r"(?i)^(?:please\s+)?avoid \w+ing\b", raw.trim())
 }
 
 pub fn native_single(raw: &str) -> Option<A> {
@@ -187,6 +192,8 @@ mod tests {
             Some([A::DisplayControl { action: crate::DisplayAction::DecreaseBrightness { by: 10 } }])));
         assert!(native_command("Could you dim my screen a bit and open Notes".into()).is_none());
         assert!(native_command("Do not dim my screen".into()).is_none());
+        for text in ["I do not want you to turn down the brightness", "no need to open Google Chrome", "don't install anything with homebrew today", "please avoid raising the volume right now", "you don't have to close Safari", "I don't want to search YouTube right now"] { assert!(negated_action(text), "{text}"); }
+        for text in ["I want to open Chrome", "I need you to close Safari", "open the avoid list", "don't stop me now", "never mind"] { assert_eq!(negated_action(text), text == "don't stop me now", "{text}"); }
     }
 
     #[test] fn preserves_unfamiliar_literals() {
@@ -335,9 +342,10 @@ pub fn prepare_command_plan(raw: String) -> PlanPreparation {
         SafetyVerdict::Blocked { reason } => {
             return ready(text, "blocked", vec![A::AiQuery { query: format!("blocked: {reason}") }]);
         }
-        SafetyVerdict::InstallPreview { command, source } => {
+        SafetyVerdict::InstallPreview { command, source } if !negated_action(&text) => {
             return ready(text, "install", vec![A::InstallPreview { package: command, source }]);
         }
+        SafetyVerdict::InstallPreview { .. } => return ready(text.clone(), "ai", vec![A::AiQuery { query: text }]),
         SafetyVerdict::Allowed => {}
     }
     let explicit = crate::system_volume::parse(&text)

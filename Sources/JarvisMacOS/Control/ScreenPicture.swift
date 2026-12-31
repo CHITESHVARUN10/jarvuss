@@ -41,6 +41,37 @@ enum ScreenPicture {
         return (jpeg, words)
     }
 
+    /// A small grey copy of the window. Drawing areas and some documents show changes only to the eye.
+    static func glance(_ app: NSRunningApplication, _ frame: CGRect) async -> [UInt8]? {
+        guard isAllowed, let number = PageScroller.number(app.processIdentifier, frame, exact: true),
+              let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
+              let window = content.windows.first(where: { $0.windowID == CGWindowID(number) }) else { return nil }
+        let settings = SCStreamConfiguration(), width = Int(frame.width / 2), height = Int(frame.height / 2)
+        (settings.width, settings.height, settings.showsCursor, settings.ignoreShadowsSingleWindow) = (width, height, false, true)
+        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: settings) else { return nil }
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let drawn = pixels.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return drawn ? pixels : nil
+    }
+
+    /// A blinking caret is not a change. `area` leaves out the rest of the window, such as a status bar that shows the
+    /// pointer's place; it is in points from the window's corner, and `width` is the window's.
+    nonisolated static func differs(_ before: [UInt8]?, _ now: [UInt8]?, width: CGFloat = 0, area: CGRect? = nil) -> Bool {
+        guard let before, let now, before.count == now.count else { return false }
+        var count = 0
+        let row = Int(width / 2)
+        for index in before.indices where area == nil || row > 0 && area!.contains(CGPoint(x: index % row * 2, y: index / row * 2)) {
+            guard abs(Int(before[index]) - Int(now[index])) > 24 else { continue }
+            count += 1
+            if count > 40 { return true }
+        }
+        return false
+    }
+
     private static var isWarm = false
 
     /// macOS prepares its text reader once, which can take half a minute.

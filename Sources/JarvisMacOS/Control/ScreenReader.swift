@@ -54,15 +54,27 @@ enum ScreenReader {
                 let text = role == "AXStaticText" || role == "AXLink" ? values[3] as? String : nil
                 let own = [values[1] as? String, values[2] as? String, text, values[9] as? String, values[4] as? String]
                 var label = own.compactMap { $0 }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? ""
+                // A search result is one large link; people call it by its headline.
+                let headline = role == "AXLink" ? headline(children) : nil
+                if let headline { label = headline }
                 if label.isEmpty, interactive.contains(role), !isField(role) { label = childText(children) }
                 label = label.filter { !$0.unicodeScalars.allSatisfy(\.properties.isDefaultIgnorableCodePoint) }
                 guard !label.isEmpty, label.count <= (longText && role == "AXStaticText" ? 3000 : 200) else { continue }
                 if interactive.contains(role) || role == "AXStaticText" {
-                    found.append(ScreenElement(element: element, label: label, role: role, frame: frame))
+                    found.append(ScreenElement(element: element, label: label, role: role, frame: frame, isEntry: headline != nil))
                 }
             }
             return found
         }.value
+    }
+
+    /// The heading inside a link.
+    static func headline(_ children: [AXUIElement]) -> String? {
+        for child in children.prefix(3) where AX.string(child, kAXRoleAttribute) == "AXHeading" {
+            let words = [AX.string(child, kAXTitleAttribute) ?? "", childText(AX.value(child, kAXChildrenAttribute) as? [AXUIElement] ?? [])].first { !$0.isEmpty } ?? ""
+            return words.isEmpty || words.count > 160 ? nil : words
+        }
+        return nil
     }
 
     static func protected(_ role: String, subrole: String?, content: Bool?) -> Bool {
@@ -288,6 +300,24 @@ enum ScreenReader {
     }
 
     static func isField(_ role: String) -> Bool { ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(role) }
+
+    /// The browser tab in front carries the name of its page, so clicking it does nothing.
+    static func isCurrentTab(_ item: ScreenElement) -> Bool {
+        item.role == "AXRadioButton" && AX.string(item.element, kAXSubroleAttribute) == "AXTabButton" && AX.value(item.element, kAXValueAttribute) as? Int == 1
+    }
+
+    /// What a spoken name means on the page in front: never the tab that is already open,
+    /// and the first of several results with that headline.
+    static func matchOnPage(_ spoken: String, noun: String, in elements: [ScreenElement]) -> [ScreenElement] {
+        var pool = elements, found = match(spoken, noun: noun, in: pool)
+        if noun != "tab", let tab = found.first(where: isCurrentTab) {
+            pool.removeAll { CFEqual($0.element, tab.element) }
+            found = match(spoken, noun: noun, in: pool)
+        }
+        guard found.count > 1 else { return found }
+        let results = found.filter(\.isEntry).sorted { $0.frame.minY < $1.frame.minY }
+        return results.isEmpty ? found : [results[0]]
+    }
 
     /// The best match for a spoken name. Several results mean equal matches.
     static func match(_ spoken: String, noun: String, in elements: [ScreenElement]) -> [ScreenElement] {

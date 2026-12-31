@@ -2,7 +2,7 @@ import Foundation
 
 /// One line an assistant wrote, such as "@click Continue".
 struct AgentStep: Equatable {
-    enum Verb: String, CaseIterable { case run, click, fill, open, select, drag, type, key, scroll, circle, arrow, note, highlight, underline, number, outline, canvas, draw, clear, look, read, see, list, copy, next, ignore, done }
+    enum Verb: String, CaseIterable { case run, click, fill, open, select, drag, stroke, type, document, chart, key, scroll, circle, arrow, note, highlight, underline, number, outline, canvas, draw, clear, look, read, see, list, copy, next, ignore, done }
     let verb: Verb
     var target = ""
     var note = ""
@@ -35,11 +35,14 @@ struct AgentStep: Equatable {
             target = halves[0]
             note = halves.count > 1 ? halves[1] : ""
         case .clear: target = rest
+        case .stroke:
+            target = rest
+            guard let lines = strokes, !lines.isEmpty else { return nil }
         case .next:
             target = rest
             guard let step = AgentStep("@" + rest), [.run, .click, .select, .open, .type, .key, .scroll].contains(step.verb) else { return nil }
         case .look, .read, .see, .ignore: break
-        case .run, .click, .open, .select, .type, .key, .scroll, .highlight, .underline, .number, .outline, .canvas, .draw, .list, .copy, .done:
+        case .run, .click, .open, .select, .type, .document, .chart, .key, .scroll, .highlight, .underline, .number, .outline, .canvas, .draw, .list, .copy, .done:
             target = rest
             guard !target.isEmpty else { return nil }
         }
@@ -54,6 +57,14 @@ struct AgentStep: Equatable {
         let parts = target.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }
         guard (2...12).contains(parts.count), parts.allSatisfy({ $0.range(of: #"^#\d+$"#, options: .regularExpression) != nil }) else { return nil }
         return parts.compactMap { AgentStep("@click \($0)") }
+    }
+
+    /// "@stroke 430,280 490,210 550,280 ; 440,300 460,300": pen lines in the app, each through its points.
+    var strokes: [[CGPoint]]? {
+        guard verb == .stroke else { return nil }
+        let lines = target.split(separator: ";").map { $0.split(separator: " ").map { Self.point(String($0)) } }
+        guard lines.count <= 40, lines.allSatisfy({ (2...200).contains($0.count) && !$0.contains(where: { $0 == nil }) }) else { return nil }
+        return lines.map { $0.compactMap { $0 } }
     }
 
     /// "@click 640,212 | Play" names a place in the picture instead of a control.
@@ -74,6 +85,9 @@ struct AgentStep: Equatable {
         case .open: target.hasPrefix("#") ? "Opening" : "Opening \(name)"
         case .select: "Selecting"
         case .drag: "Dragging"
+        case .stroke: "Drawing in the app"
+        case .document: "Writing the document"
+        case .chart: "Adding a chart"
         case .type: "Typing"
         case .key: "Pressing \(name)"
         case .scroll: "Scrolling"
@@ -160,9 +174,12 @@ enum AgentSteps {
     @open <file>             Open a file or folder shown in the list, by name or number: @open #14. Files say where they are, such as File: photo.jpg [1 under Images]. Use it for "open the first image" or "open the video under Movies". Never use @click to open a file.
     @select <row> | <row>    Select one or more files or rows in a list, such as Finder or a box that asks what to upload: @select #12 | #15 or @select photo.jpg | notes.pdf. This replaces the selection. Never use @click for two files, and never tell the user to Command-click. Then click Open only if the user wants to open or upload them.
     @drag <from> | <to>      Hold something and move it. Both are names, numbers or places: @drag #12 | #15 or @drag 300,200 | 640,200. For the window itself: @drag window | top right (or left, center, around).
+    @stroke <x>,<y> <x>,<y> ... ; <x>,<y> ...   Draw in a paint or drawing app with the tool chosen there: hold the button and move through the points. Several lines are separated by ; and can be in one step. Positions come from the picture.
     @fill <field> | <value>  Fill in one field of a form, by name or number. Jarvis opens a list and picks the real choice, ticks a box, sets a slider, date or number: @fill #12 | India · @fill Terms | on · @fill Newsletter | off · @fill Start date | 10 September 2026. One line per field, all of them at once. Always use this for forms and drop-down lists, never @type, and never click a list open yourself. If the choice is missing, the answer names what the list offers.
     @type <text>             Type into the focused field. Click the field first. One line only. Selected text is replaced.
-    @key <shortcut>          tab, escape, return, up, down, left, right, space, delete, pageup, pagedown, cmd+a, cmd+c, cmd+v, cmd+z, cmd+l, cmd+f, cmd+s
+    @document <text>         Write a formatted part of a document (Google Docs, Word, Pages, Notes, an email) at the caret, as real headings, lists and tables of that app. One line, with \\n between the lines: # Title \\n ## Part \\n text with **bold** \\n - point \\n | Month | Sales | \\n | Jan | 120 |. Use it for more than one line, and never type a table or # signs with @type.
+    @chart <bar, line or pie> | <title> | <name>=<number> | <name>=<number>   Put a chart at the caret as a picture.
+    @key <shortcut>          alt+/ (search the menus of Google Docs), cmd+b, cmd+i, cmd+u, cmd+down (end of the document), tab, escape, return, up, down, left, right, space, delete, pageup, pagedown, cmd+a, cmd+c, cmd+v, cmd+z, cmd+l, cmd+f, cmd+s
     @scroll <direction> <1-10>   Add sidebar to scroll the list on the left: @scroll down 3 sidebar
     @see                     Get a picture of the front app, then stop writing and wait for it. Use it when the list lacks what the user means: images, icons without names, colours, layout, a video, a game, a chart.
     @read                    Get the text on screen, then stop writing and wait for it. Faster than @see. Use it for a list of networks, a message or an article.
@@ -202,7 +219,17 @@ enum AgentSteps {
     @draw [colour] [fill] bubble <x> <y> <width> <tail x> <tail y> <words>   Dialogue box with its tail pointing at a place, or none none for no tail.
     Colours are plain names or #rrggbb. Use curves (C, Q, A) for anything round or alive, use several colours, and add the details that make the thing recognisable. The background can be light or dark, so give pale shapes a darker outline. 6 to 16 shapes make a good picture. Use ink for sketches and loose lines, write for handwriting, bubble for a dialogue box, a message or anything someone says.
 
+    DRAWING AND WRITING IN AN APP
+    - @draw is only a layer of your own over the screen. When the user mentions the tools, brush, canvas or program, or continues such a drawing, work in the app itself and never use @draw: write @see, click a tool with @click <x>,<y> | <tool>, then use @stroke for lines and freehand shapes, and @drag from one corner to the other for its rectangle and ellipse tools. Choose a colour in its palette first when that helps. Write all steps of a part in one go, and only @see again to check.
+    - To make a canvas or picture larger or smaller, @drag the small handle on its right edge, bottom edge or corner to the new place, or use the menu for its size, such as Image > Attributes. Look for the handle with @see.
+    - In a document, use its own formatting: click into the page, then @document for headings, text and tables, and @chart for graphs. For what these cannot do, use the app's menus and toolbar: click Insert, Format and so on, or @key alt+/ in Google Docs, type the command and press return. Asked for a template or report, write a complete one with sensible example values, not only a title.
+    - An empty document already in front is the one to write in. Otherwise open a new one, such as https://docs.new.
+    - Google Docs does not tell Jarvis what is on the page, so use @see to check it once at the end.
+
     RULES
+    - “Can you …?” and “could you …?” about something you can do is a request: do it, do not explain how.
+    - "The other tabs" and "the rest" never include the tab in front. Write @run close all the other tabs.
+    - When a click opened a new tab and the user wants to go back, that means the tab before: @run go back closes the new one.
     - Use only names from the latest list. After opening an app or page you have not seen, write @look and stop.
     - Write every step you are sure of in one go. Use @look only when the next step depends on what appears.
     - Do every part of the request. After "click X and then Y", clicking X alone is not done: if Y is not in the list yet, write @look after clicking X, then click Y.
@@ -214,10 +241,10 @@ enum AgentSteps {
     - A few words that are the name of something in the list, such as "not now" or "skip", mean: click it.
     - To paste, write @key cmd+v. If the caret is not in a text box, click one first. To replace text: @key cmd+a, then @key cmd+v.
     - To number things, use one @number step with every one that fits, not only the first three.
-    - Your circles, arrows, numbers and highlights vanish when the page scrolls or another app or tab comes up. Only @draw pictures stay.
+    - Your drawings, circles, arrows, numbers and highlights vanish when the page scrolls or another app or tab comes up.
     - "Close" the settings, dialog, popup, menu or page means only that part, never the app, window or tab: click its close button (often × at the top right), or write @run close the settings page. If that fails, @key escape.
     - Something in another app or tab: go there yourself with @run open Brave Browser and @run switch to the Gmail tab. Never tell the user to do a step that you can do.
-    - "Can you see X?" and other questions want an answer. Do not click or copy anything for them.
+    - "Can you see X?" and other questions about what is there want an answer. Do not click or copy anything for them.
     - "The fourth image" in a list of files counts only pictures (.png, .jpg, .heic and so on), not folders or other files. A file name you heard may be spelled differently on screen: "party.jpg" can be "pati.jpg".
     - Calculator needs no text box: write the whole sum with @type, such as @type 100+100=
     - "Any", "a thread" or "one of them" means the first that fits. Do not ask which.

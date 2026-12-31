@@ -1,0 +1,27 @@
+<!doctype html><title>paint</title>
+<style>body{margin:0;background:#888;overflow:hidden}canvas{display:block}</style><canvas id="c"></canvas>
+<script>
+// The whole program is one picture, like the canvas of a drawing app: nothing in it has a name for other apps.
+const c = document.getElementById('c'), g = c.getContext('2d'), names = ['Pencil', 'Line', 'Rectangle', 'Ellipse', 'Eraser'];
+let tool = 'Pencil', shapes = [], size = [560, 380], from = null, now = null, path = [], grip = false;
+const at = [110, 20];
+const report = () => document.title = 'paint ' + JSON.stringify({tool, n: shapes.length, kinds: [...new Set(shapes.map(s => s.tool))].join(), w: Math.round(size[0]), h: Math.round(size[1])});
+function one(s) { g.beginPath();
+  if (s.tool === 'Pencil' || s.tool === 'Eraser') { g.lineWidth = s.tool === 'Eraser' ? 14 : 3; g.strokeStyle = s.tool === 'Eraser' ? '#fff' : '#000'; s.path.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p)); }
+  else { g.lineWidth = 3; g.strokeStyle = '#000'; const [a, b] = [s.from, s.to];
+    if (s.tool === 'Line') { g.moveTo(...a); g.lineTo(...b); } else if (s.tool === 'Rectangle') g.rect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+    else g.ellipse((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(a[0] - b[0]) / 2, Math.abs(a[1] - b[1]) / 2, 0, 0, 7); }
+  g.stroke(); }
+function draw() { c.width = innerWidth; c.height = innerHeight; g.fillStyle = '#888'; g.fillRect(0, 0, c.width, c.height);
+  names.forEach((n, i) => { g.fillStyle = n === tool ? '#cde' : '#eee'; g.fillRect(8, 20 + i * 46, 90, 40); g.fillStyle = '#000'; g.font = '15px system-ui'; g.fillText(n, 16, 45 + i * 46); });
+  g.save(); g.beginPath(); g.rect(...at, ...size); g.fillStyle = '#fff'; g.fill(); g.clip(); shapes.forEach(one); if (from && now && !grip) one({tool, from, to: now, path}); g.restore();
+  g.fillStyle = '#06f'; for (const [x, y] of [[1, .5], [.5, 1], [1, 1]]) g.fillRect(at[0] + size[0] * x + 1, at[1] + size[1] * y + 1 - (y === .5 ? 5 : 0), 9, 9);
+  report(); }
+onpointerdown = e => { const p = [e.clientX, e.clientY]; if (p[0] < 100) { const i = Math.floor((p[1] - 20) / 46); if (names[i]) tool = names[i]; return draw(); }
+  const x = p[0] - at[0] - size[0], y = p[1] - at[1] - size[1];
+  if (x > -2 && x < 14 || y > -2 && y < 14) grip = [x > -2, y > -2]; from = p; now = p; path = [p]; draw(); };
+onpointermove = e => { if (!from) return; now = [e.clientX, e.clientY]; path.push(now); if (grip) { if (grip[0]) size[0] = Math.max(50, now[0] - at[0]); if (grip[1]) size[1] = Math.max(50, now[1] - at[1]); } draw(); };
+onpointerup = () => { if (from && !grip && path.length > 1) shapes.push({tool, from, to: now, path}); from = now = null; grip = false; draw(); };
+onkeydown = e => { if (e.metaKey && e.key === 'z') { shapes.pop(); draw(); e.preventDefault(); } };
+onresize = draw; draw();
+</script>

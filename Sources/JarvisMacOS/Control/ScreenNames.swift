@@ -49,7 +49,7 @@ enum ScreenNames {
         } else if !open.isEmpty, !open.allSatisfy(\.isQuestion) { return nil }
         let items = await controls().filter { $0.role != "AXMenuBarItem" && !ScreenReader.isField($0.role) }
         var found = mine ? ScreenReader.match("my " + name, noun: "", in: items) : []
-        if found.isEmpty { found = ScreenReader.match(name, noun: "", in: items) }
+        if found.isEmpty { found = ScreenReader.matchOnPage(name, noun: "", in: items) }
         // One clear match, never a guess between several.
         guard found.count == 1, LiveEndpoint.words(found[0].label).count <= all.count + 3 else { return nil }
         return .desktop(DesktopCommand(op: .click, target: found[0].label))

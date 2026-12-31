@@ -27,6 +27,11 @@ enum LinkOpener {
             if FrontApp.running(named: spoken) == app, !isBrowser(found) { chosen = nil }
             else if !isBrowser(found) { return failed("\(browser) can’t open links.") }
         }
+        // "The first link" of a search is its first result, whatever else the page links to.
+        if number != 0, chosen == nil, WebPage.isResults(await WebPage.address(app)) {
+            let result = await PageEntries.open(number, "result")
+            if result.success { return result }
+        }
         if number == 0, let link = known(name, in: app) { return await follow(link, in: chosen, from: app) }
         if AX.wake(app.processIdentifier) { try? await Task.sleep(for: .milliseconds(800)) }
         let links = await visible(in: app)

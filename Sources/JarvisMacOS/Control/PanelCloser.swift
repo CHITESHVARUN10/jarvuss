@@ -209,6 +209,48 @@ enum BrowserTabs {
         for (name, index) in zip(names, found) where index == nil { return failed("I can’t find a single tab for ‘\(name)’.") }
         let targets = Array(Set(found.compactMap { $0 })).sorted()
         guard targets.count < titles.count else { return failed("Those are all the tabs, so I left them open.") }
+        return await close(targets, of: start, titles, in: app)
+    }
+
+    /// Everything but the tab in front, or but the ones that were named.
+    static func closeOthers(_ keep: [String]) async -> ControllerResult {
+        func failed(_ text: String) -> ControllerResult { ControllerResult(message: text, success: false) }
+        guard AXIsProcessTrusted() else { return .needsAccessibility }
+        guard let app = browser() else { return failed("I can’t find a browser in front.") }
+        let start = await UndoJournal.tabs(app), titles = start.all.map(title)
+        var stays: Set<Int> = []
+        if keep.isEmpty {
+            guard let front = start.selected, let index = start.all.firstIndex(where: { CFEqual($0, front) }) else { return failed("I can’t tell which tab is in front, so I closed nothing.") }
+            stays = [index]
+        } else {
+            for (name, index) in zip(keep, match(keep, in: titles)) {
+                guard let index else { return failed("I can’t find a single tab for ‘\(name)’, so I closed nothing.") }
+                stays.insert(index)
+            }
+        }
+        let targets = titles.indices.filter { !stays.contains($0) }
+        guard !targets.isEmpty else { return ControllerResult(message: "No other tabs are open.", success: true, verification: .verified) }
+        let result = await close(targets, of: start, titles, in: app)
+        guard result.success else { return result }
+        if let kept = stays.first, stays.count == 1 { AXUIElementPerformAction(start.all[kept], kAXPressAction as CFString) }
+        return ControllerResult(message: "Closed the other \(targets.count == 1 ? "tab" : "\(targets.count) tabs").", success: true, verification: .verified)
+    }
+
+    /// "Go back" in a tab that a page opened means the tab it came from. Nil when this tab can go back by itself.
+    static func leaveOpenedTab(_ app: NSRunningApplication) async -> ControllerResult? {
+        guard DesktopController.browsers.contains(app.bundleIdentifier ?? ""), await WebPage.cannotGoBack(app) else { return nil }
+        let start = await UndoJournal.tabs(app)
+        guard start.all.count > 1, let front = start.selected, let index = start.all.firstIndex(where: { CFEqual($0, front) }) else { return nil }
+        // The browser itself returns to the tab that opened this one.
+        let result = await close([index], of: start, start.all.map(title), in: app)
+        guard result.success else { return result }
+        try? await Task.sleep(for: .milliseconds(80))
+        let now = await UndoJournal.tabs(app).selected.map(title) ?? "the tab before"
+        return ControllerResult(message: "Closed this tab and went back to ‘\(now.prefix(50))’.", success: true, verification: .verified)
+    }
+
+    private static func close(_ targets: [Int], of start: UndoJournal.Tabs, _ titles: [String], in app: NSRunningApplication) async -> ControllerResult {
+        func failed(_ text: String) -> ControllerResult { ControllerResult(message: text, success: false) }
         app.activate()
         let activity = UserActivity()
         var closed: [String] = []

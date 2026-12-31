@@ -223,7 +223,10 @@ before sharing. Stopping/cancelling cannot undo completed actions.
     to give another command. A long “type …” also waits a few seconds for more.
   - “Close the settings page” or “close this” closes that panel, dialog or menu and
     leaves the app open. “Which tabs are open?” lists the browser’s tabs, and “close
-    the GitHub and YouTube tabs” closes them by name.
+    the GitHub and YouTube tabs” closes them by name. “Close all the other tabs”
+    keeps the one in front. “Go back” in a tab that a page opened closes it and
+    returns to the tab before. On a page of search results, “open the first link”
+    opens the first result.
   - “Take a screenshot” copies the screen, with its marks and without the orb, so you
     can paste it anywhere. “Save a screenshot to the desktop” makes a file instead.
   - “List the Wi-Fi networks” writes the list on a card you can drag, copy or close.
@@ -235,12 +238,20 @@ before sharing. Stopping/cancelling cannot undo completed actions.
     Within half a minute of a request, short remarks may be sent to the assistant
     too, which ignores what was not meant for it.
   - When it asks before a risky step, press Tab to allow it or Esc to cancel.
+    Some apps give no names for their buttons, such as the canvas of a paint
+    program. There it asks once, “Always let Jarvis click and draw in …?”, and then
+    never again for that app or site. Sending, deleting and paying still ask every
+    time. Settings → Assistant behavior lists the allowed places and forgets them.
   - “Open Jarvis” brings up the Jarvis window.
   - It can draw, write by hand, highlight, underline, circle, point arrows and put
     up speech bubbles: “draw a cat”, “highlight the second heading”, “where do I
     change the font?”. Everything drawn goes when you scroll, move the window, or change
     the tab, window or app. Before that, say “remove the cat” or “clear the
-    drawing”.
+    drawing”. Mention the tools to draw in the app itself instead: “draw a house
+    using the tools of the canvas”, “make the canvas wider”.
+  - It writes documents with real headings, lists, tables and charts in Google Docs,
+    Word, Pages and Notes: “create a sales report template with tables and graphs”.
+    Charts arrive as pictures.
   - Removing text or a drawing is allowed. Shell commands and deleting files,
     folders, disks or apps are blocked, and it does not work in terminal apps.
   - The assistant has no tools of its own; Jarvis checks and runs every step, and

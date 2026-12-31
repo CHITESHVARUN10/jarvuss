@@ -148,6 +148,50 @@ enum Dragger {
         let element: AXUIElement, name: String
     }
 
+    /// Draws in the app itself: the button goes down at the start of each line and up at its end.
+    static func stroke(_ app: NSRunningApplication, _ lines: [[CGPoint]], activity: UserActivity) async -> ControllerResult {
+        let root = AXUIElementCreateApplication(app.processIdentifier), cursor = JarvisCursor.shared
+        AXUIElementSetMessagingTimeout(root, 0.4)
+        guard let frame = (AX.element(root, kAXFocusedWindowAttribute) ?? AX.element(root, kAXMainWindowAttribute)).flatMap(AX.frame), lines.allSatisfy({ $0.allSatisfy(frame.contains) }) else { return failed("That line leaves the window.") }
+        // A line that starts or ends on a button would press it.
+        for point in lines.flatMap({ [$0.first, $0.last].compactMap { $0 } }) {
+            if let hit = await ScreenReader.hit(root, at: point), risky(ScreenReader.name(hit)) { return failed("That line touches ‘\(ScreenReader.name(hit).prefix(40))’.") }
+        }
+        guard let mouse = PageScroller.Mouse(app, in: frame), let first = lines.first?.first, await cursor.glide(to: first, activity: activity) else { return stopped }
+        defer { cursor.hold(false); cursor.fade() }
+        cursor.hold(true)
+        for line in lines {
+            guard let start = line.first, let end = line.last, FrontApp.shared.hasKeys(app), !activity.happened, !Task.isCancelled else { return stopped }
+            _ = mouse.send(.mouseMoved, start)
+            cursor.carry(to: start)
+            guard mouse.send(.leftMouseDown, start) else { return failed("I couldn’t draw there.") }
+            var at = start, held = true
+            defer { if held { _ = mouse.send(.leftMouseUp, at) } }
+            try? await Task.sleep(for: .milliseconds(30))
+            for next in line.dropFirst() {
+                let steps = max(2, Int(hypot(next.x - at.x, next.y - at.y) / 14)), from = at
+                for step in 1...steps {
+                    guard !activity.happened, !Task.isCancelled else { return stopped }
+                    let share = CGFloat(step) / CGFloat(steps)
+                    at = CGPoint(x: from.x + (next.x - from.x) * share, y: from.y + (next.y - from.y) * share)
+                    _ = mouse.send(.leftMouseDragged, at)
+                    cursor.carry(to: at)
+                    try? await Task.sleep(for: .milliseconds(7))
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(25))
+            held = false
+            _ = mouse.send(.leftMouseUp, end)
+            try? await Task.sleep(for: .milliseconds(35))
+        }
+        let count = lines.count
+        UndoJournal.shared.record("drawing") {
+            for _ in 0..<count { guard await UndoJournal.press("cmd+z", in: app) else { return false } }
+            return true
+        }
+        return .unchecked("Drew it.")
+    }
+
     static func drag(_ app: NSRunningApplication, from: CGPoint, to: CGPoint, activity: UserActivity,
                      names: (item: String, goal: String)? = nil) async -> ControllerResult {
         let root = AXUIElementCreateApplication(app.processIdentifier), cursor = JarvisCursor.shared

@@ -151,7 +151,7 @@ final class AgentTests: XCTestCase {
     func testLimitsAndStaleIDs() {
         var stopped = false
         let turn = ControlTools.Turn(takeover: { false }) { _ in stopped = true }
-        for _ in 1...25 { XCTAssertTrue(turn.allowCall()) }
+        for _ in 1...60 { XCTAssertTrue(turn.allowCall()) }
         XCTAssertFalse(turn.allowCall())
         XCTAssertTrue(stopped)
         let expired = ControlTools.Turn(timeout: .zero, takeover: { false }) { _ in }

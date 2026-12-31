@@ -309,6 +309,7 @@ final class LiveAgent: ObservableObject {
         tools.asksForScreenshot = request.range(of: #"(?i)\bscreen ?shot\b"#, options: .regularExpression) != nil
         tools.asksToPaste = ControlTools.asksToPaste(request)
         tools.wanted = ControlTools.wanted(request)
+        tools.drawsInApp = ControlTools.drawsInApp(request, before: tools.drawsInApp)
         ScreenMarks.shared.begin(request)
         runs += 1
         offered = []
@@ -532,7 +533,8 @@ final class LiveAgent: ObservableObject {
             }
         }
         if !ControlTools.sensitive(result.message) {
-            history = history.suffix(5) + [(String(request.prefix(300)), String(result.message.prefix(300)))]
+            let far = result.success || trail.isEmpty ? "" : " Done before that: " + trail.suffix(8).joined(separator: ", ") + "."
+            history = history.suffix(5) + [(String(request.prefix(300)), String((result.message + far).prefix(400)))]
         }
         var reply = result
         if offer != nil, let question = ControlTools.question(offered) { reply = ControllerResult(message: "\(result.message) \(question)", success: true, verification: result.verification) }

@@ -549,6 +549,10 @@ fn entries(text: &str) -> Option<A> {
     if has(&format!(r"(?i){start}{numbering} (?:all of |each of )?(?:them|than|then|these|those)(?: all)?{SEEN}$"), text) { return command("mark.number"); }
     if let Some(g) = captures(&format!(r"{start}(?:outline|mark|circle|highlight) {which}{nouns}{SEEN}$"), text) { return on("mark.outline", &g[0].to_lowercase()); }
     let verb = r"(?:open|play|click(?: on)?|tap(?: on)?|select|choose|watch|go to|start)";
+    // "Open the first result" may mean Jarvis's own file list; a click is always on the page.
+    if let Some(g) = captures(&format!(r"^(?:click|tap|press)(?: on)? (?:the |that |this )?({ORDINAL}) (?:one |search )?result{SEEN}$"), text) {
+        return full("entry.open", "result", "", place_number(&g[0]));
+    }
     if let Some(g) = captures(&format!(r"^{verb}(?: up)? (?:the |that |this )?({ORDINAL}) (?:visible )?(video|search result|post|article|story){SEEN}$"), text) {
         return full("entry.open", &g[1].to_lowercase(), "", place_number(&g[0]));
     }
@@ -726,6 +730,14 @@ fn dictating(raw: &str) -> Option<A> {
 
 /// "Close the Gmail tab", "close the tabs Gmail and New Tab".
 fn closing_tabs(text: &str) -> Option<A> {
+    // The tab in front stays: "close all the other tabs", "close every tab except this one".
+    let all = r"(?:all|every|everything|all of)?(?: ?(?:the|my|of the|open))*";
+    if has(&format!(r"(?i)^close (?:down )?(?:{all} ?(?:other|remaining)(?: open)? tabs?|{all} ?rest(?: of (?:the|my) (?:other |open )?tabs?)?|{all} ?other(?: rest)?(?: of the)? tabs?)(?: (?:in|on) (?:the|this|my) (?:browser|window))?$"), text) { return command("tab.close_others"); }
+    if let Some(g) = captures(r"^close (?:down )?(?:all|every|everything)(?: (?:the|my|of the|of my|open|other))*(?: tabs?)? (?:except|but|apart from|other than|besides)(?: for)? (?:the |my )?(.{2,80})$", text) {
+        if has(r"(?i)^(?:(?:this|that|current|one|it|new|open|i am on|i'm on|in front)(?: |$))+(?:tabs?|one|page)?$", &g[0]) { return command("tab.close_others"); }
+        let names = replace(r"(?i)(?:,| and| &)+ (?:the )?", &replace(r"(?i) (?:tabs?|one)$", &g[0], ""), "|");
+        return on("tab.close_others", &names);
+    }
     let g = captures(r"^close (?:the |my |both )*(tabs?) (?:called |named |with |about |of |for )?(.{2,80})$", text).map(|g| [g[1].clone(), g[0].clone()])
         .or_else(|| captures(r"^close (?:the |my |both )*(.{2,80}?) (tabs?)$", text).map(|g| [g[0].clone(), g[1].clone()]))?;
     let names = replace(r"(?i)(?:,| and| &)+ (?:the )?", &g[0], "|");
@@ -1462,12 +1474,14 @@ mod tests {
             ("just number the videos which I can see", "mark.number 0videos"), ("number the search results", "mark.number 0search results"), ("number every video", "mark.number 0video"),
             ("can just number than 123 that", "mark.number 0"), ("number them", "mark.number 0"), ("put numbers on the videos", "mark.number 0videos"),
             ("open the fifth video", "entry.open 5video"), ("play the 2nd video that I can see", "entry.open 2video"), ("open the last search result", "entry.open -1search result"),
-            ("play video number 4", "entry.open 4video"),
+            ("play video number 4", "entry.open 4video"), ("click on the first result", "entry.open 1result"), ("tap the third result", "entry.open 3result"),
             ("type here", "type.start 0"), ("can you type here this", "type.start 0"), ("start typing", "type.start 0"), ("type a long message", "type.start 0"), ("continue typing here", "type.start 0"),
             ("type whatever I say", "type.start 0"), ("Type here: Dear Sam, thanks", "type.start 0Dear Sam, thanks"), ("continue typing here whatever the plan is", "type.start 0whatever the plan is"),
             ("type here is the plan", "type.text 0here is the plan"), ("type that currently this application has edges", "type.text 0currently this application has edges"),
             ("type that is fine", "type.text 0that is fine"), ("type this is great", "type.text 0this is great"), ("type hello world", "type.text 0hello world"),
-            ("close the Gmail tab", "tab.close_named 0Gmail"), ("close the new tab and the HTTPS tabs", "tab.close_named 0new tab|HTTPS"), ("close the tabs Gmail and GitHub", "tab.close_named 0Gmail|GitHub"), ("close this tab", "tab.close 0"),
+            ("close the Gmail tab", "tab.close_named 0Gmail"), ("close the new tab and the HTTPS tabs", "tab.close_named 0new tab|HTTPS"),
+            ("close all the other tabs", "tab.close_others 0"), ("close other tabs", "tab.close_others 0"), ("close the rest of the tabs", "tab.close_others 0"), ("close every other tab", "tab.close_others 0"),
+            ("close all tabs except this one", "tab.close_others 0"), ("close everything except the current tab", "tab.close_others 0"), ("close all the tabs except Gmail and the GitHub tab", "tab.close_others 0Gmail|GitHub"), ("close the tabs Gmail and GitHub", "tab.close_named 0Gmail|GitHub"), ("close this tab", "tab.close 0"),
             ("how many tabs are open", "info.tabs 0"), ("list my tabs", "info.tabs 0"), ("show me which all applications are running background", "system.mission_control 0"), ("which apps are open", "system.mission_control 0"),
             ("can you move the window to the centre of my screen", "window.center 0"), ("put this window in the middle", "window.center 0"), ("move the window to the top right corner", "window.top_right 0"),
             ("move this window to the top", "window.top 0"), ("take a screenshot of this", "screenshot.window 0"), ("take a screenshot", "screenshot.full 0"), ("take a screenshot of my screen", "screenshot.full 0"),
@@ -1477,7 +1491,7 @@ mod tests {
             ("close this window", "window.close 0"), ("close Safari", "none"), ("pause listening", "agent.pause 0"),
             ("go into insights", "ui.click 0insights"), ("going to about", "ui.click 0about"), ("going to lunch", "none"), ("can you click can you click on the take note", "ui.click 0take note"),
         ] { assert_eq!(command(raw), expected, "{raw}"); }
-        for raw in ["close all other tabs", "close the first tab", "close the other tab", "outline the plan for the essay", "number the pages in the document", "mark the first video", "write here"] {
+        for raw in ["close all other tabs", "close all tabs", "close the first tab", "close the other tab", "outline the plan for the essay", "number the pages in the document", "mark the first video", "write here"] {
             assert!(!matches!(parse(raw), Some(A::Desktop { command }) if ["tab.close_named", "mark.outline", "mark.number", "type.start"].contains(&command.op.as_str())), "{raw}");
         }
     }

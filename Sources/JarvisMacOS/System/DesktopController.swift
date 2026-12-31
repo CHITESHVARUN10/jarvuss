@@ -38,6 +38,7 @@ final class DesktopController {
         case .spotlight: return await openSpotlight()
         case .scrollTop, .scrollBottom: return await scrollToEnd(op)
         case .closeNamedTab: return await BrowserTabs.close(command.target.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) })
+        case .closeOtherTabs: return await BrowserTabs.closeOthers(command.target.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) })
         case .tabList: return await BrowserTabs.list()
         case .startTyping: return await LiveTyping.shared.start(command.target, mode: .asked)
         case .assistantPause:
@@ -63,6 +64,7 @@ final class DesktopController {
                 let result = await NativeSpotifyController().execute(op == .back ? .previousTrack : .nextTrack)
                 return ControllerResult(message: result.message, success: result.success, verification: result.verification)
             }
+            if op == .back, let app = FrontApp.shared.target, let result = await BrowserTabs.leaveOpenedTab(app) { return result }
             return await reversible(op)
         case .mediaSeek, .mediaJump, .mediaSpeed, .mediaPlay, .mediaPause, .mediaMute, .mediaUnmute, .mediaRestart, .skipAd, .mediaNext, .mediaPrevious, .mediaFullscreen, .captions:
             return await player(command)
