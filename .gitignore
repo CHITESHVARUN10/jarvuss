@@ -51,3 +51,6 @@ xcuserdata/
 
 # Written by the system test.
 /artifacts/
+
+# Own models stay on this Mac
+/rust-core/models/

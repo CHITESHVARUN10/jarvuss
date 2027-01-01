@@ -152,6 +152,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(own_models), ignore = "needs the own models")]
     fn known_steps_run_first_and_the_rest_is_left() {
         for (raw, steps, rest) in [
             ("open YouTube and find a good tutorial about sewing", 1, "find a good tutorial about sewing"),

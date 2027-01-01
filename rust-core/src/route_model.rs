@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 const CLASSES: usize = 15;
 /// Assistant, both, direct.
 pub const WAYS: usize = 3;
-const MODEL: &[u8] = include_bytes!("../models/route.json");
+const MODEL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/route.json"));
 
 #[derive(Deserialize)]
 pub struct Model {
@@ -182,6 +182,7 @@ mod tests {
     use crate::PlannedAction as A;
 
     #[test]
+    #[cfg_attr(not(own_models), ignore = "needs the own models")]
     fn implicit_search_uses_front_and_explicit_search_ignores_it() {
         let model = load().unwrap();
         for (front, label) in [
@@ -205,6 +206,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(own_models), ignore = "needs the own models")]
     fn a_label_alone_never_grants_permission() {
         for label in &load().unwrap().labels {
             for raw in [
@@ -251,6 +253,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(own_models), ignore = "needs the own models")]
     fn only_anchored_single_actions_or_silence() {
         let classify = |text: &str| route_fallback(text.into(), "browser".into(), "Safari".into());
         assert_eq!(classify("don't open Spotify"), Some(vec![]));
@@ -276,6 +279,7 @@ mod boundary_tests {
     use crate::{DisplayAction, PlannedAction as A};
 
     #[test]
+    #[cfg_attr(not(own_models), ignore = "needs the own models")]
     fn named_destinations_and_short_controls_bind() {
         let classify =
             |raw: &str| route_fallback(raw.to_string(), "finder".into(), "Finder".into());
@@ -324,6 +328,7 @@ mod boundary_tests {
     }
 
     #[test]
+    #[cfg_attr(not(own_models), ignore = "needs the own models")]
     fn prompt_and_research_requests_are_never_direct() {
         for (text, mode) in [
             ("take down a prompt", Some("record")),

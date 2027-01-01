@@ -696,6 +696,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(own_models), ignore = "needs the own models")]
     fn compact_selection_uses_no_t5_files_and_respects_cancellation() {
         let compact = ModelSelection {
             root: PathBuf::new(), configured: PathBuf::new(), library: PathBuf::new(),

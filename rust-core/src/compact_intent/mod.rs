@@ -40,7 +40,7 @@ pub struct Model {
 
 impl Model {
     pub fn load() -> Result<Self, String> {
-        Self::from_bytes(include_bytes!("../../models/compact.json"))
+        Self::from_bytes(include_bytes!(concat!(env!("OUT_DIR"), "/compact.json")))
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
@@ -238,6 +238,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(own_models), ignore = "needs the own models")]
     fn ordered_arguments_and_source_mapping() {
         let text = "open Safari then set volume to 37 and pause the music";
         let y = predict(text);
@@ -258,6 +259,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(own_models), ignore = "needs the own models")]
     fn conjunctions_in_literals_are_preserved() {
         assert_eq!(
             split("play \"Blue and Open Water\" and then mute"),
@@ -282,6 +284,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(own_models), ignore = "needs the own models")]
     fn negation_does_not_execute_a_partial_plan() {
         for raw in [
             "don't open Spotify",
@@ -297,6 +300,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(own_models), ignore = "needs the own models")]
     fn rejects_unbound_inputs() {
         let model = Model::load().unwrap();
         assert!(model.generate("  ").is_err());
