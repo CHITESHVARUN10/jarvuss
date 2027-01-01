@@ -118,10 +118,11 @@ final class WhileWorkingTests: XCTestCase {
         for text in ["record my screen", "open the prompt", "open the command prompt", "what is a prompt", "clear the prompt", "send the prompt", "write a message to Sam", "don't write a prompt", "make that prompt shorter",
                      "write a prompt for this picture", "write a prompt about the error on my screen", "prompt modes are useful"] { XCTAssertNil(PromptRecorder.opening(text), text) }
         XCTAssertEqual(PromptRecorder.ending("and keep the colours as they are. That's it."), "and keep the colours as they are")
+        XCTAssertEqual(PromptRecorder.ending("Keep the colours as they are. Done."), "Keep the colours as they are")
         XCTAssertNil(PromptRecorder.ending("check the page when the build is done"))
-        XCTAssertEqual([PromptRecorder.patience(words: 0, atOnce: false, assistantIsBusy: false), PromptRecorder.patience(words: 30, atOnce: true, assistantIsBusy: false), PromptRecorder.patience(words: 30, atOnce: false, assistantIsBusy: false), PromptRecorder.patience(words: 30, atOnce: true, assistantIsBusy: true)], [120, 6, 20, 120])
+        XCTAssertEqual([PromptRecorder.patience(words: 0, atOnce: false, assistantIsBusy: false), PromptRecorder.patience(words: 30, atOnce: true, assistantIsBusy: false), PromptRecorder.patience(words: 30, atOnce: false, assistantIsBusy: false), PromptRecorder.patience(words: 30, atOnce: true, assistantIsBusy: true)], [120, 4, 12, 120])
         for text in ["write a big prompt for the garden app telling", "make a detailed prompt saying that the list"] { XCTAssertNotNil(LiveWriting(LiveEndpoint.words(text)), text) }
-        for (text, order) in [("done", PromptRecorder.Order.finish), ("okay that's it", .finish), ("stop recording", .finish), ("discard it", .discard), ("cancel the prompt", .discard), ("never mind", .discard), ("scratch that", .takeBack), ("paste it here", .finish), ("end the prompt", .finish)] { XCTAssertEqual(PromptRecorder.order(text), order, text) }
+        for (text, order) in [("done", PromptRecorder.Order.finish), ("okay that's it", .finish), ("stop recording", .finish), ("tidy it up", .tidy), ("done and tidy it", .tidy), ("clean up the prompt", .tidy), ("discard it", .discard), ("cancel the prompt", .discard), ("never mind", .discard), ("scratch that", .takeBack), ("paste it here", .finish), ("end the prompt", .finish)] { XCTAssertEqual(PromptRecorder.order(text), order, text) }
         for text in ["stop the server when it is done", "delete the login page", "cancel the subscription button"] { XCTAssertNil(PromptRecorder.order(text), text) }
     }
 
@@ -139,6 +140,21 @@ final class WhileWorkingTests: XCTestCase {
         XCTAssertFalse(recorder.isOn)
         XCTAssertEqual(LiveWriting.recorded(apple: "fix the log in page now", parakeet: "Fix the login page now."), "Fix the login page now.")
         XCTAssertNil(LiveWriting.recorded(apple: "fix the login page now", parakeet: "Yes."))
+    }
+
+    func testAPauseDoesNotCutARecordedSentence() {
+        func reason(_ text: String, quiet: Double, recording: Bool = true) -> String? {
+            LiveEndpoint.reason(text: text, inSession: true, quietFor: quiet, stableFor: quiet, lasting: 5, isRecording: recording)
+        }
+        XCTAssertNil(reason("the login page is broken", quiet: 1.3))
+        XCTAssertNotNil(reason("the login page is broken", quiet: 1.6))
+        XCTAssertNotNil(reason("the login page is broken", quiet: 0.6, recording: false))
+        for text in ["done", "okay that's it", "stop", "Jarvis make it red now", "keep the colours as they are. That's it."] { XCTAssertNotNil(reason(text, quiet: 0.6), text) }
+    }
+
+    func testARecordedPromptIsCleanWithoutTheAssistant() async {
+        let text = await DictationPunctuation.prompt(["Um, the the login page is uh broken.", "Point one.", "Fix it on GitHub.", "Point two.", "I want to, I want to keep the colours."])
+        XCTAssertEqual(text, "The login page is broken.\n1. Fix it on GitHub\n2. I want to keep the colours")
     }
 
     func testTidyingAPromptKeepsItsMeaning() {

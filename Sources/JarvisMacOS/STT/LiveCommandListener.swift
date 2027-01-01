@@ -241,6 +241,8 @@ enum LiveEndpoint {
     /// Words that stop changing end the phrase even when the room stays loud.
     static let settledSeconds: TimeInterval = 1.2
     static let maximumSeconds: TimeInterval = 15
+    /// While a prompt is recorded, a pause to think must not cut a sentence in two.
+    static let recordingSilenceSeconds: TimeInterval = 1.5
 
     private static let unfinishedEndings: Set<String> = [
         "and", "for", "to", "in", "then", "with", "or", "on", "the", "a", "my", "at", "of",
@@ -283,10 +285,15 @@ enum LiveEndpoint {
 
     /// Why the phrase is over, or nil to keep listening.
     static func reason(text: String, inSession: Bool, quietFor: TimeInterval,
-                       stableFor: TimeInterval, lasting: TimeInterval, heardVoice: Bool = true) -> String? {
+                       stableFor: TimeInterval, lasting: TimeInterval, heardVoice: Bool = true, isRecording: Bool = false) -> String? {
         let words = words(text)
         guard !words.isEmpty else { return nil }
         let unfinished = isUnfinished(words)
+        // "Done", "stop" and "Jarvis, …" stay as quick as ever.
+        if isRecording, words.count > 3, words[0] != "jarvis", PromptRecorder.order(text) == nil, PromptRecorder.ending(text) == nil {
+            if (heardVoice ? quietFor : stableFor) >= recordingSilenceSeconds, stableFor >= 0.2 { return "silence" }
+            return lasting >= 60 ? "phrase limit" : nil
+        }
         if let writing = LiveWriting(words), writing.isLong || unfinished || writing.trailsOff {
             let silence = unfinished || writing.trailsOff ? 2.5 : 1.8
             if (heardVoice ? quietFor : stableFor) >= silence, stableFor >= 0.2 { return "silence" }
@@ -509,7 +516,7 @@ final class LiveCommandListener {
         let heard = meter.lastVoiceAt >= phrase.startedAt - 3
         guard let reason = LiveEndpoint.reason(
             text: phrase.text, inSession: inSession(), quietFor: heard ? now - meter.lastVoiceAt : 0,
-            stableFor: now - phrase.changedAt, lasting: now - phrase.startedAt, heardVoice: heard) else { return }
+            stableFor: now - phrase.changedAt, lasting: now - phrase.startedAt, heardVoice: heard, isRecording: PromptRecorder.shared.isOn) else { return }
         finish(phrase, in: session, reason: reason)
     }
 

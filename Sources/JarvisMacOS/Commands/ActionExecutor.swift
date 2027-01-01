@@ -117,6 +117,11 @@ final class ActionExecutor {
             let result: ActionResult
             if let actionRunner {
                 result = await actionRunner(action)
+            } else if case .aiQuery(let rest) = action, !results.isEmpty, await LiveAgent.shared.isReady {
+                // A page needs a moment before there is anything to see.
+                try? await Task.sleep(for: .milliseconds(results.last.map { Self.loads($0.action) } == true ? 700 : 200))
+                let reply = await LiveAgent.shared.run(rest, of: Self.spoken, done: results.filter(\.success).map(\.action.description), failed: results.filter { !$0.success }.map(\.action.description))
+                result = ActionResult(action: action, success: reply.success, message: reply.message, verification: reply.verification, assistantActed: reply.assistantActed)
             } else {
                 let own = await runSingleAction(action)
                 // Later steps may depend on one that was refused, so only a clean start is handed over.
@@ -143,6 +148,14 @@ final class ActionExecutor {
         let reply: ControllerResult? = await MainActor.run { LiveAgent.shared.isReady && !LiveAgent.shared.isBusy }
             ? LiveAgent.shared.run(spoken, afterFailed: action.description, because: result.message, done: done) : nil
         return reply.map { ActionResult(action: action, success: $0.success, message: $0.message, verification: $0.verification, assistantActed: $0.assistantActed) }
+    }
+
+    private static func loads(_ action: PlannedAction) -> Bool {
+        switch action {
+        case .openApp, .openURL, .openURLInBrowser, .searchWeb: true
+        case .desktop(let command): command.op == .reload || command.op == .back || command.op == .forward
+        default: false
+        }
     }
 
     /// Refused, cancelled and half-done actions are never tried again.

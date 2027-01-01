@@ -48,6 +48,16 @@ enum DictationPunctuation {
         } onCancel: { cancellation.cancel() }
     }
 
+    /// The phrases of a recorded prompt as clean text: no "um", sentences where the speaker ended them, spoken lists laid out.
+    static func prompt(_ parts: [String], bundle: Bundle = .main) async -> String {
+        // Without the model the stops of the speech model stay.
+        let library = bundle.privateFrameworksURL?.appendingPathComponent("JarvisSpeech/libsherpa-onnx-c-api.dylib").path ?? ""
+        let model = NLLanguageRecognizer.dominantLanguage(for: parts.joined(separator: " ")) == .english
+            ? bundle.resourceURL?.appendingPathComponent("punctuation-model").path ?? "" : ""
+        let cancellation = CoreInferenceCancellation()
+        return await RustPipeline.runBlocking { coreFinishDictatedPrompt(parts: parts, library: library, model: model, cancellation: cancellation) }
+    }
+
     static func applying(_ proposal: String, to original: String) -> String? {
         coreApplyDictationPunctuation(proposal: proposal, original: original)
     }

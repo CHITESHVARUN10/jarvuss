@@ -61,7 +61,7 @@ final class LiveAgent: ObservableObject {
     @Published var isEnabled = false {
         didSet {
             guard isEnabled != oldValue else { return }
-            if isEnabled { warm(); ScreenPicture.warm(); if !ScreenPicture.isAllowed { CGRequestScreenCaptureAccess() } } else { tools.mayRead = false; close("\(kind.name) is off.") }
+            if isEnabled { warm(); RouteForecast.warm(); ScreenPicture.warm(); if !ScreenPicture.isAllowed { CGRequestScreenCaptureAccess() } } else { tools.mayRead = false; close("\(kind.name) is off.") }
         }
     }
     @Published private(set) var kind: AgentKind
@@ -178,6 +178,15 @@ final class LiveAgent: ObservableObject {
         let hint = reason.hasPrefix("I couldn’t find an app") ? "No app or file has that name, so it is probably something on screen." : "Jarvis already tried “\(action)”: \(reason)"
         let before = done.isEmpty ? "" : "Jarvis already did this part: \(done.joined(separator: ", ")). Do only the rest. "
         return await run("\(spoken)\n(\(before)\(hint))")
+    }
+
+    /// The second half of a request whose first half Jarvis did itself.
+    func run(_ rest: String, of spoken: String, done: [String], failed: [String]) async -> ControllerResult {
+        var notes: [String] = []
+        if !done.isEmpty { notes.append("Jarvis already did this part: \(done.joined(separator: ", ")).") }
+        if !failed.isEmpty { notes.append("This part did not work: \(failed.joined(separator: ", ")).") }
+        notes.append("What is left for you: “\(rest)”.")
+        return await run("\(spoken.isEmpty ? rest : spoken)\n(\(notes.joined(separator: " ")))")
     }
 
     /// "Also add a tree" changes nothing about the steps already written.
@@ -558,6 +567,12 @@ final class LiveAgent: ObservableObject {
             wasPushed = true
             log("\(kind.name) tried a tool it does not have, so it is asked for steps.")
             return "You have no tools here, so nothing happened. Write the steps as lines that begin with @."
+        }
+        // An empty answer did nothing. Asking once more usually helps.
+        if !isPolishing, !wasPushed, results.isEmpty, offered.isEmpty, (summary ?? "").isEmpty, reader.prose.isEmpty {
+            wasPushed = true
+            log("\(kind.name) answered with nothing, so it is asked once more.")
+            return "Your answer was empty, so nothing happened. Write the steps for what the user asked, and @done when it is finished."
         }
         // "I'll write it next" is no result: after the answer nothing runs any more.
         if !isPolishing, !wasPushed, offered.isEmpty, let summary, Self.onlyAnnounces(summary) {

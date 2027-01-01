@@ -1,0 +1,154 @@
+{"text": "open a couple of tabs", "front_kind": "browser", "way": "direct"}
+{"text": "shut this tab please", "front_kind": "browser", "way": "direct"}
+{"text": "bring back the tab I just closed", "front_kind": "browser", "way": "direct"}
+{"text": "go over to the third tab", "front_kind": "browser", "way": "direct"}
+{"text": "refresh the page", "front_kind": "browser", "way": "direct"}
+{"text": "reload this", "front_kind": "browser", "way": "direct"}
+{"text": "go back a page", "front_kind": "browser", "way": "direct"}
+{"text": "take me back to the page before", "front_kind": "browser", "way": "direct"}
+{"text": "go forward", "front_kind": "browser", "way": "direct"}
+{"text": "open up WhatsApp for me", "front_kind": "other", "way": "direct"}
+{"text": "could you launch the calculator", "front_kind": "other", "way": "direct"}
+{"text": "quit Spotify", "front_kind": "other", "way": "direct"}
+{"text": "get rid of the Notes window", "front_kind": "other", "way": "direct"}
+{"text": "hide Safari", "front_kind": "other", "way": "direct"}
+{"text": "switch over to Finder", "front_kind": "other", "way": "direct"}
+{"text": "turn the sound down a bit", "front_kind": "other", "way": "direct"}
+{"text": "make it a bit louder", "front_kind": "other", "way": "direct"}
+{"text": "volume to 30 percent", "front_kind": "other", "way": "direct"}
+{"text": "mute my Mac", "front_kind": "other", "way": "direct"}
+{"text": "set brightness to half", "front_kind": "other", "way": "direct"}
+{"text": "the screen is too bright, turn it down", "front_kind": "other", "way": "direct"}
+{"text": "dim the screen a little", "front_kind": "other", "way": "direct"}
+{"text": "skip this song", "front_kind": "music", "way": "direct"}
+{"text": "play the previous track", "front_kind": "music", "way": "direct"}
+{"text": "pause that", "front_kind": "music", "way": "direct"}
+{"text": "carry on playing", "front_kind": "music", "way": "direct"}
+{"text": "scroll down a bit more", "front_kind": "browser", "way": "direct"}
+{"text": "keep scrolling down", "front_kind": "browser", "way": "direct"}
+{"text": "go all the way to the bottom", "front_kind": "browser", "way": "direct"}
+{"text": "jump back to the top", "front_kind": "browser", "way": "direct"}
+{"text": "stop scrolling", "front_kind": "browser", "way": "direct"}
+{"text": "put this window on the left side", "front_kind": "other", "way": "direct"}
+{"text": "make this window fill the screen", "front_kind": "other", "way": "direct"}
+{"text": "minimise this", "front_kind": "other", "way": "direct"}
+{"text": "centre this window", "front_kind": "other", "way": "direct"}
+{"text": "go full screen", "front_kind": "other", "way": "direct"}
+{"text": "show me all my windows", "front_kind": "other", "way": "direct"}
+{"text": "show the desktop", "front_kind": "other", "way": "direct"}
+{"text": "lock my Mac", "front_kind": "other", "way": "direct"}
+{"text": "take a screenshot", "front_kind": "other", "way": "direct"}
+{"text": "open my downloads folder", "front_kind": "other", "way": "direct"}
+{"text": "open the documents folder", "front_kind": "finder", "way": "direct"}
+{"text": "open YouTube", "front_kind": "other", "way": "direct"}
+{"text": "go to github dot com", "front_kind": "other", "way": "direct"}
+{"text": "search YouTube for lofi beats", "front_kind": "browser", "way": "direct"}
+{"text": "google the weather in Pune", "front_kind": "browser", "way": "direct"}
+{"text": "look up cheap flights to Goa on Google", "front_kind": "other", "way": "direct"}
+{"text": "find my tax file", "front_kind": "finder", "way": "direct"}
+{"text": "open Chrome and go to YouTube", "front_kind": "browser", "way": "direct"}
+{"text": "open Spotify and turn the volume down", "front_kind": "other", "way": "direct"}
+{"text": "open a new tab and go to Gmail", "front_kind": "browser", "way": "direct"}
+{"text": "close Notes and open Safari", "front_kind": "other", "way": "direct"}
+{"text": "copy this", "front_kind": "other", "way": "direct"}
+{"text": "paste it here", "front_kind": "other", "way": "direct"}
+{"text": "undo that", "front_kind": "other", "way": "direct"}
+{"text": "select everything", "front_kind": "other", "way": "direct"}
+{"text": "what time is it", "front_kind": "other", "way": "direct"}
+{"text": "how much battery do I have", "front_kind": "other", "way": "direct"}
+{"text": "open system settings", "front_kind": "other", "way": "direct"}
+{"text": "turn on dark mode", "front_kind": "other", "way": "direct"}
+{"text": "open wifi settings", "front_kind": "other", "way": "direct"}
+{"text": "zoom in a little", "front_kind": "browser", "way": "direct"}
+{"text": "make the text bigger", "front_kind": "browser", "way": "direct"}
+{"text": "zoom out", "front_kind": "browser", "way": "direct"}
+{"text": "open YouTube and find a good tutorial about watercolours", "front_kind": "other", "way": "both"}
+{"text": "open Notes and write a short poem about rain", "front_kind": "other", "way": "both"}
+{"text": "open a new tab and look for a quiet laptop under 60000", "front_kind": "browser", "way": "both"}
+{"text": "open Chrome and tell me what the first story on the page says", "front_kind": "other", "way": "both"}
+{"text": "open Safari then compare the two cheapest flights to Delhi", "front_kind": "other", "way": "both"}
+{"text": "switch to Finder and tell me which folder is the biggest", "front_kind": "other", "way": "both"}
+{"text": "open system settings and help me find the keyboard options", "front_kind": "other", "way": "both"}
+{"text": "scroll down and tell me what the next section is about", "front_kind": "browser", "way": "both"}
+{"text": "search YouTube for guitar lessons and play the one with the most views", "front_kind": "browser", "way": "both"}
+{"text": "google the best running shoes and make a list of the top three", "front_kind": "browser", "way": "both"}
+{"text": "open Spotify and find me something calm to work to", "front_kind": "other", "way": "both"}
+{"text": "open WhatsApp and check whether anyone asked about dinner", "front_kind": "other", "way": "both"}
+{"text": "go to the next tab and summarise it", "front_kind": "browser", "way": "both"}
+{"text": "go back a page and click on the second article", "front_kind": "browser", "way": "both"}
+{"text": "open Calendar and see if I am free on Friday afternoon", "front_kind": "other", "way": "both"}
+{"text": "turn the volume down and explain what is on my screen", "front_kind": "other", "way": "both"}
+{"text": "open Google Maps in Chrome and find a pharmacy that is open now", "front_kind": "other", "way": "both"}
+{"text": "open my downloads folder and tell me what I can delete safely", "front_kind": "other", "way": "both"}
+{"text": "open a new tab, go to Reddit and find a thread about mechanical keyboards", "front_kind": "browser", "way": "both"}
+{"text": "launch Calculator and work out what 18 percent of 2400 is", "front_kind": "other", "way": "both"}
+{"text": "open Xcode and point at the button that runs the app", "front_kind": "other", "way": "both"}
+{"text": "put this window on the left and then draw a circle around the search box", "front_kind": "other", "way": "both"}
+{"text": "open GitHub and show me which pull requests are waiting for me", "front_kind": "other", "way": "both"}
+{"text": "open Mail and read me the newest message", "front_kind": "other", "way": "both"}
+{"text": "scroll to the top and point at the login button", "front_kind": "browser", "way": "both"}
+{"text": "pause the music and tell me what this error means", "front_kind": "other", "way": "both"}
+{"text": "open Wikipedia and find out when the bridge was built", "front_kind": "browser", "way": "both"}
+{"text": "bring up Slack then write a friendly reply to the last message", "front_kind": "other", "way": "both"}
+{"text": "reload the page and check if the error is still there", "front_kind": "browser", "way": "both"}
+{"text": "open Keynote and make a slide about our garden", "front_kind": "other", "way": "both"}
+{"text": "make the screen brighter and help me fill in this form", "front_kind": "other", "way": "both"}
+{"text": "open Photos and look for pictures from the beach", "front_kind": "other", "way": "both"}
+{"text": "search Amazon for desk lamps and pick one with good reviews", "front_kind": "browser", "way": "both"}
+{"text": "open VS Code and explain what this function does", "front_kind": "other", "way": "both"}
+{"text": "skip this song and tell me who sings the next one", "front_kind": "music", "way": "both"}
+{"text": "open Terminal settings and tell me which theme is selected", "front_kind": "other", "way": "both"}
+{"text": "zoom in and read me the small print", "front_kind": "browser", "way": "both"}
+{"text": "go to YouTube, search for pasta recipes and choose a quick one", "front_kind": "other", "way": "both"}
+{"text": "show the desktop and tell me what files are there", "front_kind": "other", "way": "both"}
+{"text": "open Maps and plan a route that avoids the highway", "front_kind": "other", "way": "both"}
+{"text": "what does this page say about refunds", "front_kind": "browser", "way": "assistant"}
+{"text": "which of these is cheaper", "front_kind": "browser", "way": "assistant"}
+{"text": "explain this error to me", "front_kind": "other", "way": "assistant"}
+{"text": "write a reply saying I will be late", "front_kind": "other", "way": "assistant"}
+{"text": "click the blue button under the picture", "front_kind": "browser", "way": "assistant"}
+{"text": "circle the biggest number on the chart", "front_kind": "other", "way": "assistant"}
+{"text": "why is my Mac so slow today", "front_kind": "other", "way": "assistant"}
+{"text": "how do I open two apps side by side", "front_kind": "other", "way": "assistant"}
+{"text": "if there is a discount, open it and add it to the cart", "front_kind": "browser", "way": "assistant"}
+{"text": "don't open Safari, use Chrome and look for the report", "front_kind": "other", "way": "assistant"}
+{"text": "what would happen if I close this tab", "front_kind": "other", "way": "assistant"}
+{"text": "open whichever app I used last and continue there", "front_kind": "other", "way": "assistant"}
+{"text": "find the cheapest one and tell me why it is cheap", "front_kind": "browser", "way": "assistant"}
+{"text": "tell Sam I am on my way", "front_kind": "other", "way": "assistant"}
+{"text": "draw an arrow to the menu", "front_kind": "other", "way": "assistant"}
+{"text": "read this article and give me three points", "front_kind": "browser", "way": "assistant"}
+{"text": "should I open a new tab or a new window", "front_kind": "other", "way": "assistant"}
+{"text": "make a plan for my trip to Kerala", "front_kind": "other", "way": "assistant"}
+{"text": "when the download is finished, open the file and check it", "front_kind": "other", "way": "assistant"}
+{"text": "help me choose a name for my cat", "front_kind": "other", "way": "assistant"}
+{"text": "translate this paragraph to Hindi", "front_kind": "other", "way": "assistant"}
+{"text": "pick the second answer and explain why it is right", "front_kind": "browser", "way": "assistant"}
+{"text": "remind me what we talked about before", "front_kind": "other", "way": "assistant"}
+{"text": "open up a bit about how you work", "front_kind": "other", "way": "assistant"}
+{"text": "start with the easy part and then do the hard part", "front_kind": "other", "way": "assistant"}
+{"text": "play the role of a teacher and quiz me", "front_kind": "other", "way": "assistant"}
+{"text": "turn this into a table", "front_kind": "other", "way": "assistant"}
+{"text": "go through the list and mark the ones that are overdue", "front_kind": "browser", "way": "assistant"}
+{"text": "see what is wrong with the build and fix it", "front_kind": "other", "way": "assistant"}
+{"text": "close to the end there is a typo, can you find it", "front_kind": "other", "way": "assistant"}
+{"text": "open the one that looks newest and summarise it", "front_kind": "other", "way": "assistant"}
+{"text": "search my memory of this chat for the address", "front_kind": "other", "way": "assistant"}
+{"text": "compare the tabs I have open", "front_kind": "browser", "way": "assistant"}
+{"text": "fill in this form with made up details", "front_kind": "browser", "way": "assistant"}
+{"text": "what is the capital of Peru and how many people live there", "front_kind": "other", "way": "assistant"}
+{"text": "give me a better title for this document", "front_kind": "other", "way": "assistant"}
+{"text": "move the picture next to the heading", "front_kind": "other", "way": "assistant"}
+{"text": "show me how to change the volume of one app", "front_kind": "other", "way": "assistant"}
+{"text": "before you open Spotify tell me what is playing", "front_kind": "other", "way": "assistant"}
+{"text": "unless it is raining, open the weather page and plan a walk", "front_kind": "other", "way": "assistant"}
+{"text": "teach me how to scroll faster", "front_kind": "other", "way": "assistant"}
+{"text": "I opened Safari and it crashed, what should I do", "front_kind": "other", "way": "assistant"}
+{"text": "open the door is a good title, suggest two more", "front_kind": "other", "way": "assistant"}
+{"text": "click next until you reach the end and then summarise it", "front_kind": "browser", "way": "assistant"}
+{"text": "what is the difference between mute and pause", "front_kind": "other", "way": "assistant"}
+{"text": "is it better to quit or hide an app", "front_kind": "other", "way": "assistant"}
+{"text": "count the icons in the dock", "front_kind": "other", "way": "assistant"}
+{"text": "look at my screen and tell me what to do next", "front_kind": "other", "way": "assistant"}
+{"text": "describe this picture", "front_kind": "other", "way": "assistant"}
+{"text": "make this sentence sound friendlier", "front_kind": "other", "way": "assistant"}

@@ -113,6 +113,9 @@ mkdir -p "$APP_RESOURCES/native"
 # Older builds staged a speaker model under voice/. Leave it out and drop it from the bundle.
 rsync -a --delete --delete-excluded --exclude=/voice/ "$ROOT_DIR/.build/native-runtime/" "$APP_RESOURCES/native/"
 
+# The credit travels with the app.
+cp "$ROOT_DIR/LICENSE.md" "$ROOT_DIR/NOTICE" "$APP_RESOURCES/"
+
 # Copy the source-of-truth Info.plist into the bundle (mic usage string
 # is what unlocks the macOS permission prompt — never `swift run`).
 # Source: Sources/JarvisMacOS/Resources/Info.plist

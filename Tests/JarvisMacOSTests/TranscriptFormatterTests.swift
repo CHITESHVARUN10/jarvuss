@@ -107,7 +107,7 @@ final class TranscriptFormatterTests: XCTestCase {
 
     func testCapitalizesStandaloneI() {
         let out = TranscriptFormatter.format("what am i doing here")
-        XCTAssertEqual(out.text, "What am I doing here.")
+        XCTAssertEqual(out.text, "What am I doing here?")
     }
 
     func testCapitalizesProperNouns() {

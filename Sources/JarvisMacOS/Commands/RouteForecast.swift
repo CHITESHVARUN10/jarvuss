@@ -1,19 +1,28 @@
 import AppKit
 
-/// One speculative result for one final utterance. Nothing waits for the worker,
-/// even on the first request while Rust is loading the embedded weights.
+/// Scout's answer for one final utterance: steps Jarvis knows, then what is left for the assistant.
+/// It works beside the exact rules. Only a request on its way to the assistant waits for it, and only briefly.
 final class RouteForecast: @unchecked Sendable {
     static let enabled = ProcessInfo.processInfo.environment["JARVIS_ROUTE_MODEL"] != "0"
+
+    /// The first answer would take a fifth of a second and come too late.
+    static func warm() {
+        guard enabled else { return }
+        DispatchQueue.global(qos: .utility).async { _ = coreScoutPlan(raw: "open notes and tell me what is new", frontKind: "other", frontApp: "") }
+    }
 
     private let process: pid_t?
     private let lock = NSLock()
     private var prediction: [PlannedAction]?
+    private var isDone = false
 
     init(process: pid_t?, predict: @escaping @Sendable () -> [PlannedAction]?) {
         self.process = process
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard self != nil, let actions = predict(), let self else { return }
-            self.lock.withLock { self.prediction = actions }
+            guard self != nil else { return }
+            let actions = predict()
+            guard let self else { return }
+            self.lock.withLock { self.prediction = actions; self.isDone = true }
         }
     }
 
@@ -37,11 +46,24 @@ final class RouteForecast: @unchecked Sendable {
             else { kind = "other" }
         } else { kind = "unknown" }
         let forecast = RouteForecast(process: front?.processIdentifier) {
-            guard !ControlTools.sensitive(raw), let actions = coreRouteFallback(raw: raw, frontKind: kind, frontApp: name) else { return nil }
-            let mapped = RustPipeline.map(actions)
-            return mapped.count == actions.count ? mapped : nil
+            guard !ControlTools.sensitive(raw), let plan = coreScoutPlan(raw: raw, frontKind: kind, frontApp: name) else { return nil }
+            let mapped = RustPipeline.map(plan.actions)
+            guard mapped.count == plan.actions.count else { return nil }
+            return plan.rest.isEmpty ? mapped : mapped + [.aiQuery(plan.rest)]
         }
         return (text, forecast)
+    }
+
+    /// The assistant needs seconds to start, so a few milliseconds here are never noticed.
+    func settle(within limit: Duration = .milliseconds(60)) async {
+        let end = ContinuousClock.now + limit
+        while !lock.withLock({ isDone }), ContinuousClock.now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(3)) }
+    }
+
+    /// Steps of Jarvis's own, and then a task for the assistant.
+    static func isCombined(_ actions: [PlannedAction]?) -> Bool {
+        guard let actions, actions.count > 1, case .aiQuery = actions.last else { return false }
+        return true
     }
 
     func ready(current: @autoclosure () -> pid_t?) -> [PlannedAction]? {

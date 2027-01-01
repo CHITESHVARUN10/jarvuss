@@ -14,7 +14,7 @@ enum DictationFormatter {
     /// only added wrong commas, so the punctuation model gets long text that has hardly any.
     static func needsModel(_ rules: TranscriptFormatter.Output) -> Bool {
         let marks = rules.text.filter { ".,!?;:".contains($0) }.count
-        return rules.outputWords > 25 && marks * 25 < rules.outputWords
+        return rules.outputWords > 12 && marks * 20 < rules.outputWords
     }
 
     static func format(_ rules: TranscriptFormatter.Output, sessionID: String? = nil,

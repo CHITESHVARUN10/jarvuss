@@ -2,9 +2,17 @@
 
 The model works with assistant mode and final live speech. Set `JARVIS_ROUTE_MODEL=0` at launch to turn it off. Earlier partial commands, typed requests, saved routines and the assistant-off T5 path keep their existing behavior. The build embeds one JSON artifact including the vocabulary and the tokenizer's phrase groups. There is no runtime model download, external library or Python process.
 
+Scout answers two questions. The first, below, is which of 15 kinds a request is. The second is which way it goes: to Jarvis, to the assistant, or to both in turn. See [docs/scout.md](../../docs/scout.md).
+
+## Both ways
+
+`ways.py` makes 32,000 requests (a known step, a task, or a step and then a task, with conditions and questions as counterexamples). `train.py` fits a second set of weights over the same features and stores it in the same file as `way_weights`. The held-out accuracy of 99.6% is on sentences from the same templates and says little. `ways_test_3.jsonl` is the honest measure.
+
+`rust-core/src/route_split.rs` cuts a request at "and", "then" and commas. The longest first part that the exact rules know is taken, then the next. What is left must look like a task, by its first words and by the model, either in the whole request or on its own. Otherwise everything goes to the assistant.
+
 ## Decision path
 
-The existing accessibility read starts on partial speech. The session and screenshot facility warm separately. A final request starts one background prediction alongside the existing planner. The planner checks native and screen rules first. Only a miss can consume a ready prediction. A lock miss, cancellation, changed front process, pending clarification, late worker or failed binding leaves the assistant path alone. A selected shortcut drops the prepared screen list. The first cold prediction can miss the deadline.
+The existing accessibility read starts on partial speech. The session and screenshot facility warm separately. A final request starts one background prediction alongside the existing planner. The planner checks native and screen rules first. Only a miss can consume a prediction. Cancellation, changed front process, pending clarification, late worker or failed binding leaves the assistant path alone. A selected shortcut drops the prepared screen list. The first cold prediction can miss the deadline.
 
 The classifier produces a distribution over 15 labels. The front kind interacts with bare search verbs. Explicit search destinations disable that interaction. The policy requires 0.90 confidence plus an independently bound, complete request. Ambiguous or conflicting searches defer. The classifier distinguishes Spotlight and in-page searches, but the fallback skips them when there is no trusted single action for the exact query. Chat search uses only the existing supported WhatsApp route. No speculative typing, app closing, submission, credential handling or destructive operations. The Rust planner checks negation, prose and prompt boundaries before short rules. With routing enabled, explicit public search destinations take priority over loose file matches. The forecast only supplies a bound shortcut if exact planning missed. Existing safety checks still run.
 
@@ -12,7 +20,7 @@ The `route-probe` JSON output includes the raw model decision (`model_label`, `p
 
 A prompt request adds `prompt_mode` set to `record` or `inline`. It never authorizes a direct operation. The Rust export `route_prompt_mode` is available as `coreRoutePromptMode(raw:)` after rebuilding the Swift bridge. The caller owns the recording workflow. This classifier does not start a microphone or send a prompt.
 
-The probe skips exact planning. Apply proposed actions only to native misses. A prediction that arrives late is never awaited. Real-world coverage can be lower than offline coverage.
+The probe skips exact planning. Apply proposed actions only to native misses. A request that would otherwise go to the assistant waits up to 60 ms for Scout. Anything else never waits. Real-world coverage can be lower than offline coverage.
 
 ## Reproduction
 

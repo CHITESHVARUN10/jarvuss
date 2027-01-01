@@ -1,0 +1,14 @@
+Jarvis
+Copyright 2026-2027 CHITESHVARUN10 and the Jarvis contributors
+https://github.com/CHITESHVARUN10/jarvuss
+
+This product includes software from the Jarvis project, created by CHITESHVARUN10
+and licensed under the Apache License, Version 2.0.
+
+Anyone who passes on Jarvis, or anything built from its code or its own models
+(Scout, Cue and the retrained Comma), must keep this notice, as section 4 of the
+license says. Put it in a NOTICE file, in the documentation, or where the product
+shows its credits, and say which files you changed.
+
+Comma, the punctuation model, is based on Edge-Punct-Casing by frankyoujian,
+Apache License 2.0: https://github.com/frankyoujian/Edge-Punct-Casing

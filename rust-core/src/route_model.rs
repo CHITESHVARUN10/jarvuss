@@ -6,6 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 const CLASSES: usize = 15;
+/// Assistant, both, direct.
+pub const WAYS: usize = 3;
 const MODEL: &[u8] = include_bytes!("../models/route.json");
 
 #[derive(Deserialize)]
@@ -14,6 +16,8 @@ pub struct Model {
     cues: HashMap<String, Vec<String>>,
     weights: HashMap<String, [i16; CLASSES]>,
     bias: [i16; CLASSES],
+    way_weights: HashMap<String, [i16; WAYS]>,
+    way_bias: [i16; WAYS],
 }
 
 pub struct Prediction<'a> {
@@ -90,6 +94,20 @@ impl Model {
             }
         }
         features
+    }
+
+    /// How likely a request is for the assistant, for both in turn, or for Jarvis alone.
+    pub fn way(&self, raw: &str) -> [f64; WAYS] {
+        let mut scores = self.way_bias.map(f64::from);
+        for (key, scale) in self.features(raw, "unknown") {
+            if let Some(row) = self.way_weights.get(&key) {
+                for (score, weight) in scores.iter_mut().zip(row) { *score += scale * f64::from(*weight); }
+            }
+        }
+        let best = scores.iter().cloned().fold(f64::MIN, f64::max);
+        let exp = scores.map(|x| ((x - best) / 1000.).exp());
+        let total = exp.iter().sum::<f64>();
+        exp.map(|x| x / total)
     }
 
     pub fn classify(&self, raw: &str, kind: &str) -> Prediction<'_> {

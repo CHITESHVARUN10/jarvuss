@@ -29,8 +29,12 @@ pub fn file_query(raw: &str) -> Option<A> {
     if crate::text_policy::is_long(raw) { return None; }
     let text = raw.trim().to_lowercase();
     let folders = ["downloads","download","documents","docs","desktop","pictures","photos","images","movies","videos","music"];
-    let has_folder = folders.iter().any(|f| text.contains(f)) || text.contains("home folder") || text.contains("home directory");
-    if !(has_folder || ["file","folder","pdf","ppt","doc","spreadsheet","image","photo"].iter().any(|w| text.contains(w)))
+    // "Title", "dock" and "a file format" hold these words by chance.
+    let says = |word: &str| has(&format!(r"\b{word}s?\b"), &text);
+    // "A better title for this document" and "what this document says" are about what is open.
+    if has(r"\b(?:this|that) (?:file|document|doc|pdf|picture|image|photo|presentation|spreadsheet|video)\b|\b(?:title|name|caption|summary|idea|description) for\b", &text) { return None; }
+    let has_folder = folders.iter().any(|f| says(f)) || text.contains("home folder") || text.contains("home directory");
+    if !(has_folder || ["file","folder","pdf","ppt","doc","spreadsheet","image","photo"].iter().any(|w| says(w)))
         || text.starts_with("open app ") || text.contains("youtube") || text.contains("google search") { return None; }
     let mut ext = "";
     for extension in ["pdf","pptx","ppt","docx","doc","xlsx","xls","csv","txt","md","json","png","jpg","jpeg","gif","heic","mp4","mov","mp3","zip","swift","py"] {
@@ -41,7 +45,7 @@ pub fn file_query(raw: &str) -> Option<A> {
             if has(pattern, &text) { ext = extension; break; }
         }
     }
-    let folder = folders.iter().find(|f| text.contains(**f)).copied().unwrap_or(if text.contains("home folder") || text.contains("home directory") { "home" } else { "downloads" });
+    let folder = folders.iter().find(|f| says(f)).copied().unwrap_or(if text.contains("home folder") || text.contains("home directory") { "home" } else { "downloads" });
     let wants_folders = has(r"\b(folders|subfolder|subfolders|directories|directory)\b", &text) || text.contains("how many folder ") || text.contains("number of folder ");
     let open = text.starts_with("open ") || text.starts_with("show me ") || text.contains("open the ");
     let newest = has(r"\b(latest|newest|recent|recently|last)\b", &text);
@@ -123,7 +127,7 @@ pub fn native_single(raw: &str) -> Option<A> {
     if crate::desktop::voice_message(raw.trim()).is_some() { return None; }
     if let Some(g) = captures(r"(?i)^play\s+(?:the song\s+|song\s+)?(.+?)(?:\s+(?:on|in|from)\s+spotify)?[.!?]*$", raw.trim()) {
         let name = g[0].trim().trim_matches('"');
-        if !name.is_empty() && (g[0].trim().starts_with('"') || !crate::planner::media_content_tokens(raw).is_empty()) && !has(r"(?i)\b(playlist|liked|shuffle)\b", name)
+        if !name.is_empty() && (g[0].trim().starts_with('"') || !crate::planner::media_content_tokens(raw).is_empty()) && !has(r"(?i)\b(playlist|liked|shuffle)\b|^(?:the |a )?(?:role|part) of\b|^(?:devil's advocate|along with)\b", name)
             && !["a song","the song","song","music","some music","something","a track","songs","some songs"].contains(&name.to_lowercase().as_str()) {
             return Some(A::MediaControl { action: MediaAction::PlaySong { name: name.to_owned() } });
         }
@@ -324,6 +328,17 @@ pub fn prepare_local_plan(raw: String) -> PlanPreparation {
 
 #[uniffi::export]
 pub fn prepare_command_plan(raw: String) -> PlanPreparation {
+    let mut plan = exact_plan(raw.clone());
+    // Loose rules take whatever follows as a name or a search. Nothing at all is better than that.
+    if plan.actions.as_ref().is_some_and(|actions| crate::route_split::misread(&raw, actions)) {
+        plan.actions = None;
+        plan.branch = "learned".into();
+        plan.verb_count = crate::planner::action_verb_count(&plan.text);
+    }
+    plan
+}
+
+fn exact_plan(raw: String) -> PlanPreparation {
     use crate::{planner, SafetyVerdict};
     fn ready(text: String, branch: &str, actions: Vec<A>) -> PlanPreparation {
         PlanPreparation { text, branch: branch.into(), actions: Some(actions), verb_count: 0 }

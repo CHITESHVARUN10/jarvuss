@@ -13,6 +13,7 @@ from sklearn.naive_bayes import MultinomialNB
 
 from examples import examples
 from lexicon import CUES
+from ways import WAYS, ways
 
 
 def features(row):
@@ -42,6 +43,29 @@ def features(row):
     if "negative" in cues and "compound" in cues:
         out["correction"] = 5
     return out
+
+
+def train_ways():
+    """A second, smaller question over the same features. Every tenth row only sets the temperature."""
+    rows = ways()
+    held = [r for i, r in enumerate(rows) if i % 10 == 0]
+    rows = [r for i, r in enumerate(rows) if i % 10]
+    vectorizer = DictVectorizer()
+    x = vectorizer.fit_transform(map(features, rows))
+    estimator = LogisticRegression(C=.2, max_iter=800, tol=1e-5)
+    estimator.fit(x, [r["way"] for r in rows])
+    assert list(estimator.classes_) == WAYS
+    logits = vectorizer.transform(map(features, held)) @ estimator.coef_.T + estimator.intercept_
+    targets = np.array([WAYS.index(r["way"]) for r in held])
+    temp = minimize_scalar(lambda t: -log_softmax(logits / t, axis=1)[np.arange(len(targets)), targets].mean(), bounds=(.1, 25), method="bounded").x
+    print(f"ways: {len(rows)} rows, held-out accuracy {(logits.argmax(axis=1) == targets).mean():.4f}, T={temp:.3f}")
+    matrix = np.vstack([estimator.intercept_, estimator.coef_.T]) / temp
+    matrix -= matrix.mean(axis=1, keepdims=True)
+    matrix = np.rint(matrix * 1000).astype(int)
+    assert abs(matrix).max() <= 32767
+    # Weights this small change nothing and only make the file longer.
+    kept = {name: row for name, row in zip(vectorizer.get_feature_names_out(), matrix[1:].tolist()) if max(map(abs, row)) >= 25}
+    return dict(way_bias=matrix[0].tolist(), way_weights=kept)
 
 
 def train(directory):
@@ -87,7 +111,7 @@ def train(directory):
     matrix = np.rint(matrix * 1000)
     assert abs(matrix).max() <= 32767
     weights = dict(zip(vectorizer.get_feature_names_out(), matrix[1:].astype(int).tolist()))
-    artifact = dict(cues=CUES, labels=labels, bias=matrix[0].astype(int).tolist(), weights=weights)
+    artifact = dict(cues=CUES, labels=labels, bias=matrix[0].astype(int).tolist(), weights=weights, **train_ways())
     model = directory / "route.json"
     model.write_text(json.dumps(artifact, separators=(",", ":")) + "\n")
     print(f"{model.stat().st_size} bytes")

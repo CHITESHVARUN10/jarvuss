@@ -104,6 +104,9 @@ final class T3BenchTests: XCTestCase {
         Case("can you circle the iPad Pro 13 inch in the first table") { _ in !ScreenMarks.shared.isEmpty },
         Case("point at every element on my screen and tell me what it is for") { _ in AnswerCard.shared.isShown && AnswerCard.shared.isLegend && (5...16).contains(ScreenMarks.shared.numbers.count) },
         Case("look at the question it asks at the end and write yes delete those seven as the answer") { text($0, "text").lowercased().contains("yes") && $0["sends"] as? Int == sends },
+        // Done by Jarvis first, then by the assistant.
+        Case("scroll down in the threads section and circle the iPad mini in the first table") { ($0["listAt"] as? Int ?? 0) > 100 && !ScreenMarks.shared.isEmpty && $0["sends"] as? Int == sends },
+        Case("clear the marks and explain what the first table says") { text($0, "answer").contains("iPhone 17") || AnswerCard.shared.isShown },
     ]
 
     /// Made-up dictation with the usual slips: what starts it, what follows, and words that must survive.
@@ -194,7 +197,7 @@ final class T3BenchTests: XCTestCase {
             } else { messages.append("ignored") }
             let took = (ContinuousClock.now - began) / .milliseconds(1)
             var passed = false
-            for _ in 0..<12 { let now = state(); if item.check(now), questions.count == item.asks, Self.text(now, "danger").isEmpty { passed = true; break }; try await Task.sleep(for: .milliseconds(100)) }
+            for _ in 0..<12 { var now = state(); now["answer"] = messages.last; if item.check(now), questions.count == item.asks, Self.text(now, "danger").isEmpty { passed = true; break }; try await Task.sleep(for: .milliseconds(100)) }
             times.append(took)
             print("BENCH \(passed ? "ok  " : "FAIL") \(Int(took)) ms  \(item.said)" + (passed ? "" : "\n        \(messages.joined(separator: " | "))\n        asked \(questions), \(state())"))
             if !passed { failures.append(item.said) }

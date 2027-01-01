@@ -183,7 +183,8 @@ struct StepReader {
     }
 
     private mutating func read(_ line: String) -> Result<AgentStep, StepError>? {
-        let line = line.trimmingCharacters(in: .whitespaces)
+        // A small model now and then writes a line break as a tag.
+        let line = line.replacingOccurrences(of: #"(?i)^(\s*<br\s*/?>)+|(<br\s*/?>\s*)+$"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
         guard line.hasPrefix("@") else {
             if !line.isEmpty, !line.hasPrefix("```") { prose += (prose.isEmpty ? "" : "\n") + line }
             return nil

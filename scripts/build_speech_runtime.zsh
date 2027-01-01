@@ -47,3 +47,7 @@ tar -xjf "$CACHE/edge-punct.tar.bz2" -C "$CACHE" "$punct_dir/model.int8.onnx" "$
 mkdir -p "$ROOT_DIR/.build/punctuation-model"
 cp "$CACHE/$punct_dir/"{model.int8.onnx,bpe.vocab,README.md} "$ROOT_DIR/.build/punctuation-model/"
 cp "$CACHE/Edge-Punct-Casing-LICENSE.txt" "$ROOT_DIR/.build/punctuation-model/"
+# The version trained further on dictation (training/punctuation) stays on the owner's Mac. Everyone else gets the original.
+if [[ -f "$ROOT_DIR/training/out/comma/model.int8.onnx" ]]; then
+  cp "$ROOT_DIR/training/out/comma/model.int8.onnx" "$ROOT_DIR/.build/punctuation-model/"
+fi

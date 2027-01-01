@@ -54,6 +54,8 @@ const SITE_TARGETS: &[(&str, &str)] = &[
     ("x", "https://twitter.com"),
     ("twitter x", "https://twitter.com"),
     ("reddit", "https://www.reddit.com"),
+    ("amazon", "https://www.amazon.com"),
+    ("wikipedia", "https://www.wikipedia.org"),
     ("instagram", "https://www.instagram.com"),
     ("linkedin", "https://www.linkedin.com"),
     ("google keep", "https://keep.google.com"),

@@ -187,6 +187,17 @@ actions on your Mac.
 
 ## License
 
-[Apache License 2.0](LICENSE). The speech, punctuation and command models and the
+[Apache License 2.0](LICENSE.md). You may use, change and share Jarvis, also in a fork or
+a project of your own, as long as you give credit. When you pass it on, the license asks you to:
+
+- keep [NOTICE](NOTICE) and [LICENSE.md](LICENSE.md),
+- keep the copyright notices in the code, and
+- say which files you changed.
+
+A line in your README is the easiest way to show it:
+
+> Based on [Jarvis](https://github.com/CHITESHVARUN10/jarvuss) by CHITESHVARUN10, Apache License 2.0.
+
+The speech, punctuation and command models and the
 bundled libraries keep their own licenses. Parakeet TDT 0.6B v2 (NVIDIA,
 converted to Core ML by FluidInference) is used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

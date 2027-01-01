@@ -90,6 +90,14 @@ final class ActionPlanner {
         if ["negated", "deferred"].contains(preparation.branch) {
             // "Don't use red, make it blue" still asks for something, which only the assistant can tell.
             if live, !assisted, preparation.branch == "negated" { return nil }
+            // "Search for lamps and choose one" is long, but its first half needs nobody.
+            if assisted, preparation.branch == "deferred", let forecast {
+                await forecast.settle()
+                if let actions = await forecast.take(), RouteForecast.isCombined(actions) {
+                    logPlanEvent(branch: "combined", text: cleaned, requestID: requestID, actions: actions)
+                    return actions
+                }
+            }
             logPlanEvent(branch: "assistant", text: cleaned, requestID: requestID, actions: native ?? [])
             return native ?? []
         }
@@ -111,11 +119,11 @@ final class ActionPlanner {
             logPlanEvent(branch: "assistant", text: cleaned, requestID: requestID, actions: [.aiQuery(cleaned)])
             return [.aiQuery(cleaned)]
         }
-        // Share the existing main-actor hop. A late prediction is never awaited.
+        if assisted, native == nil { await forecast?.settle() }
         let match = await MainActor.run { () -> (String, [PlannedAction])? in
             if let here = Self.onScreen(cleaned, native ?? []) { return ("native", [here]) }
             guard assisted, native == nil, let actions = forecast?.take() else { return nil }
-            return ("fallback", actions)
+            return (RouteForecast.isCombined(actions) ? "combined" : "fallback", actions)
         }
         if let (branch, actions) = match {
             if actions.isEmpty { return nil }

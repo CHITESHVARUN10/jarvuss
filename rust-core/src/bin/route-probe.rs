@@ -33,13 +33,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some([]) => ("ignore", "ignore"),
             Some(_) => ("own", result.label),
         };
+        // What the exact rules make of it, which the app asks first.
+        let exact = jarvis_core::command_policy::prepare_command_plan(row.text.clone());
+        let both = jarvis_core::route_split::plan(&row.text, &row.front_kind, &row.front_app);
         let probs: BTreeMap<_, _> = model.labels.iter().zip(result.probs).collect();
         println!(
             "{}",
             json!({
                 "route":route, "decision":decision, "actions":actions, "label":result.label,
                 "model_label":result.model_label, "prompt_mode":result.prompt_mode,
-                "confidence":result.confidence, "probs":probs, "latency_ms":latency_ms,
+                "confidence":result.confidence, "scout":both, "way":model.way(&row.text), "exact":exact.actions, "branch":exact.branch, "probs":probs, "latency_ms":latency_ms,
                 "classifier_ms":classifier_ms, "load_ms":load_ms
             })
         );

@@ -120,20 +120,20 @@ pub fn bind(label: &str, confidence: f64, raw: &str, kind: &str, app: &str) -> O
             .unwrap_or(text),
         _ => text,
     };
-    if pattern!(r"\b(not|don'?t|no|never|without|avoid|forget|cancel|send|pay|transfer|purchase|buy|passwords?|passcode|code|pin|otp|sign|secret|token|submit|confirm|delete|remove|trash|erase|post|share|click|type|enter|press|install|run|execute|copy|email|message|private|my|who|which|where|why|how|tell|show|write|explain|compare|summarize|best|read|choose|decide|should)\b").is_match(&check.replace("my files", "files")) {
+    if pattern!(r"\b(not|don'?t|no|never|without|avoid|forget|cancel|send|pay|transfer|purchase|buy|passwords?|passcode|code|pin|otp|sign|secret|token|submit|confirm|delete|remove|trash|erase|post|share|click|type|enter|press|install|run|execute|copy|email|message|private|my|who|which|where|why|how|tell|show|write|explain|compare|summarize|best|read|choose|decide|should)\b").is_match(&check.replace("my files", "files").replace("my mac", "mac").replace("my computer", "computer")) {
         return None;
     }
     let action = match label {
         "apps" => {
-            let captures = pattern!(r"^(?:open(?: up)?|launch|start|bring up|pull up|fire up|boot up|switch (?:over )?to|jump (?:into|to)|pop open|focus|go (?:to|into)|take me to|get me|load) (?:the )?([a-z0-9 ]+?)(?: app)?$").captures(text)?;
+            let captures = pattern!(r"^(?:open(?: up)?|launch|start|bring up|pull up|fire up|boot up|switch (?:over )?to|jump (?:into|to)|pop open|focus|go (?:to|into)|take me to|get me|load) (?:the )?([a-z0-9 ]+?)(?: app)?(?: open)?$").captures(text)?;
             A::OpenApp {
                 name: crate::alias::known_name(&captures[1])?,
             }
         }
         "volume" => {
             let action = match text {
-                "silence the speakers" | "mute the speakers" | "cut the sound" | "mute it" | "mute" => V::Mute,
-                "bring the sound back" | "un mute" | "unmute" | "turn sound back on" => V::Unmute,
+                "mute my mac" | "mute mac" | "mute the mac" | "mute my computer" | "mute the computer" | "mute the sound" | "sound off" | "silence the speakers" | "mute the speakers" | "cut the sound" | "mute it" | "mute" => V::Mute,
+                "bring the sound back" | "sound on" | "unmute my mac" | "unmute the mac" | "unmute the sound" | "un mute" | "unmute" | "turn sound back on" => V::Unmute,
                 _ if pattern!(r"^(?:(?:make (?:it|this|the sound|the audio|the speakers) )?(?:a (?:bit|little|tad) )?(?:louder|more volume)|(?:boost|raise|crank up|turn up|bump up) (?:the )?(?:volume|sound|audio)|(?:turn|bump|crank) (?:the )?(?:volume|audio|sound|it) up)(?: a (?:bit|notch|little))?$").is_match(text) => V::Increase { by: 5 },
                 _ if pattern!(r"^(?:(?:make (?:it|this|the sound|the audio|the speakers) )?(?:a (?:bit|little|tad) )?(?:quieter|softer|less volume)|(?:drop|lower|turn down|dial down|reduce) (?:the )?(?:volume|sound|audio)|(?:turn|bring|dial) (?:the )?(?:volume|audio|sound|it) down)(?: a (?:bit|notch|little))?$").is_match(text) => V::Decrease { by: 5 },
                 _ => return None,
@@ -144,7 +144,8 @@ pub fn bind(label: &str, confidence: f64, raw: &str, kind: &str, app: &str) -> O
             let text = pattern!(r" (?:a little|slightly|a bit|a notch)$").replace(text, "");
             let text = text.as_ref();
             let action = match text {
-                "turn up my display brightness"
+                "the screen is too dark" | "this is too dark" | "it is too dark"
+                | "turn up my display brightness"
                 | "turn up the display brightness"
                 | "bring the brightness up"
                 | "turn the brightness up"
@@ -168,7 +169,8 @@ pub fn bind(label: &str, confidence: f64, raw: &str, kind: &str, app: &str) -> O
                 | "a little brighter"
                 | "a bit brighter"
                 | "boost brightness" => D::IncreaseBrightness { by: 5 },
-                "turn down my display brightness"
+                "the screen is too bright" | "the screen is too bright, turn it down" | "the display is too bright" | "it is too bright"
+                | "turn down my display brightness"
                 | "turn down the display brightness"
                 | "bring the brightness down"
                 | "turn the brightness down"
@@ -197,11 +199,11 @@ pub fn bind(label: &str, confidence: f64, raw: &str, kind: &str, app: &str) -> O
             let action = match text {
                 "skip this song" | "skip a track" | "another song" | "next track" | "next song"
                 | "go forward a song" => M::NextTrack,
-                "back a track" | "back a song" | "go back a song" | "previous track"
+                "back a track" | "go back one song" | "back one song" | "go back one track" | "back a song" | "go back a song" | "previous track"
                 | "previous song" => M::PreviousTrack,
-                "pause playback" | "pause the music" | "pause it" | "paws the music"
+                "pause playback" | "pause that" | "pause this" | "stop the music" | "pause the music" | "pause it" | "paws the music"
                 | "hit pause" | "pause" => M::Pause,
-                "unpause" | "hit play" | "resume playback" | "continue playing"
+                "unpause" | "carry on playing" | "keep playing" | "play again" | "start playing again" | "hit play" | "resume playback" | "continue playing"
                 | "resume the music" | "resume" => M::Play,
                 _ => return None,
             };
@@ -236,7 +238,7 @@ pub fn bind(label: &str, confidence: f64, raw: &str, kind: &str, app: &str) -> O
         ),
         "window" => {
             let op = match text {
-                "make the window full size" | "maximize this window" | "maximise this window" => {
+                "make the window full size" | "make this window fill the screen" | "make the window fill the screen" | "make this window bigger" | "make this window full size" | "maximize this window" | "maximise this window" => {
                     "window.maximize"
                 }
                 "minimize this window" | "minimise this window" => "window.minimize",

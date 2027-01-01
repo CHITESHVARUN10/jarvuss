@@ -352,6 +352,9 @@ final class AgentTests: XCTestCase {
     }
 
     func testStepsAreReadAcrossChunks() {
+        var breaks = StepReader()
+        XCTAssertEqual(breaks.add("<br>\n<br/>@done Sent.<br>\n").compactMap { try? $0.get().target }, ["Sent."])
+        XCTAssertEqual(breaks.prose, "")
         var reader = StepReader()
         XCTAssertEqual(reader.add("@ru"), [])
         XCTAssertEqual(reader.add("n open Safari\n@click #3"), [.success(AgentStep("@run open Safari")!)])

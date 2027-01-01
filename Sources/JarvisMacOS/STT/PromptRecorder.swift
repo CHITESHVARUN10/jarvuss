@@ -1,22 +1,22 @@
 import AppKit
 
 /// Prompt mode: "write a prompt …", "prompt mode" or "record a prompt". Everything said next belongs to the prompt
-/// and is never read as a command. At the end the chosen assistant tidies the words, and Jarvis puts them where
-/// the cursor is, or on the clipboard while the assistant is working or no text box is in front.
+/// and is never read as a command. At the end Jarvis cleans the words itself and puts them where the cursor is,
+/// at once. "Tidy it" at the end lets the chosen assistant rewrite them first. They go on the clipboard while the assistant is working or no text box is in front.
 @MainActor
 final class PromptRecorder: ObservableObject {
     static let shared = PromptRecorder()
-    enum Order: Equatable { case finish, discard, takeBack }
+    enum Order: Equatable { case finish, tidy, discard, takeBack }
     /// How a prompt starts: the words that already belong to it, and the app it is for.
     struct Opening: Equatable { var words = "", place = "" }
     /// Nil while nothing is recorded.
     @Published private(set) var parts: [String]?
-    /// The words are said, and the assistant puts them in order.
+    /// The words are said, and are being put in place.
     @Published private(set) var isWriting = false
     var isOn: Bool { parts != nil }
     var words: Int { parts?.reduce(0) { $0 + LiveEndpoint.words($1).count } ?? 0 }
     private var quiet: Task<Void, Never>?, writing: Task<Void, Never>?
-    private var writer: PromptWriter?, place = "", saidAtOnce = false
+    private var place = "", saidAtOnce = false
     /// The finished text, until it was pasted or replaced.
     private(set) var last = ""
 
@@ -50,6 +50,7 @@ final class PromptRecorder: ObservableObject {
         let words = LiveEndpoint.words(text).joined(separator: " ")
         func fits(_ pattern: String) -> Bool { words.range(of: "^(?:okay |ok |now |and |please |no )*(?:\(pattern))(?: now| please)?$", options: .regularExpression) != nil }
         let thing = "(?: the| this| my)? (?:prompt|recording|message|dictation|text)"
+        if fits("(?:(?:done|that's it|finish(?: it)?|stop) )?(?:and )?(?:tidy|clean|polish|rewrite|improve)(?: up)? (?:it|this|that|the prompt|my prompt)(?: up)?") { return .tidy }
         if fits("done|i'm done|i am done|that's it|that is it|that's all|that is all|stop|(?:stop|end|finish|save|close|paste|insert)\(thing)|(?:stop|finish|end) (?:recording|transcribing|dictating|it)|(?:paste|insert|write) (?:it|that)(?: (?:here|there|in))*|paste|finished|prompt (?:done|finished|over)|(?:stop|end|exit|leave|turn off)(?: the)? prompt mode|prompt mode off") { return .finish }
         if fits("cancel|cancel (?:it|that)|discard|(?:discard|cancel|delete|drop|throw away|forget)(?:\(thing)| it| that)|never mind|nevermind") { return .discard }
         if fits("(?:undo|scratch|delete|remove|erase) (?:that|the last (?:part|bit|line|sentence))") { return .takeBack }
@@ -58,7 +59,7 @@ final class PromptRecorder: ObservableObject {
 
     /// "… and keep the colours. That's it." The words before the end still count.
     nonisolated static func ending(_ text: String) -> String? {
-        guard let range = text.range(of: #"(?i)[ ,.!?]+(?:(?:okay|ok|and|so)[, ]+)?(?:that(?:'|’)s it|that is it|that(?:'|’)s all|that is all|i(?:'|’)m done|stop recording|end of (?:the )?prompt|(?:okay|ok),? done)[.!]?$"#, options: .regularExpression) else { return nil }
+        guard let range = text.range(of: #"(?i)[ ,.!?]+(?:(?:okay|ok|and|so)[, ]+)?(?:that(?:'|’)s it|that is it|that(?:'|’)s all|that is all|i(?:'|’)m done|stop recording|end of (?:the )?prompt|(?:okay|ok),? done|(?<=[.,!?] )done)[.!]?$"#, options: .regularExpression) else { return nil }
         let words = String(text[..<range.lowerBound])
         return LiveEndpoint.words(words).count >= 3 ? words : nil
     }
@@ -66,13 +67,11 @@ final class PromptRecorder: ObservableObject {
     func start(_ opening: Opening) {
         let (first, last) = Self.ending(opening.words).map { ($0, true) } ?? (opening.words, false)
         writing?.cancel()
-        writer?.stop()
         parts = first.isEmpty ? [] : [first]
         place = opening.place
         saidAtOnce = LiveEndpoint.words(first).count >= 8
-        // Starting the assistant takes about as long as saying a sentence.
-        writer = PromptWriter()
-        writer?.warm()
+        // Loading the punctuation model takes longer than using it.
+        Task { _ = await DictationPunctuation.prompt(["We can start now."]) }
         if last { finish() } else { wait() }
     }
 
@@ -88,6 +87,7 @@ final class PromptRecorder: ObservableObject {
         wait()
         switch Self.order(spoken) {
         case .finish: finish()
+        case .tidy: finish(tidied: true)
         case .discard: discard()
         case .takeBack: if parts?.isEmpty == false { parts?.removeLast() }
         case nil:
@@ -100,26 +100,27 @@ final class PromptRecorder: ObservableObject {
         guard parts != nil else { return }
         (parts, last) = (nil, "")
         quiet?.cancel()
-        writer?.stop()
-        writer = nil
         AgentBadge.shared.say("Prompt discarded.")
     }
 
-    func finish() {
+    func finish(tidied: Bool = false) {
         guard let said = parts else { return }
         parts = nil
         quiet?.cancel()
-        let text = said.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let writer = self.writer, place = self.place, wasBusy = LiveAgent.shared.isBusy, front = FrontApp.shared.target
-        self.writer = nil
-        guard !text.isEmpty else { writer?.stop(); return AgentBadge.shared.say("The prompt was empty.", good: false) }
+        let place = self.place, wasBusy = LiveAgent.shared.isBusy, front = FrontApp.shared.target
         isWriting = true
         writing = Task {
             defer { if !Task.isCancelled { isWriting = false } }
-            let written = await writer?.write(text)
+            let started = ContinuousClock.now
+            var text = await DictationPunctuation.prompt(said), note = ""
             guard !Task.isCancelled else { return }
-            if let written { last = written } else { last = await DictationPunctuation.format(text) ?? text }
-            let note = written == nil ? " \(LiveAgent.shared.kind.name) couldn’t tidy it, so these are your own words." : ""
+            guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return AgentBadge.shared.say("The prompt was empty.", good: false) }
+            AppState.shared?.appendLog("[Recording] The prompt was ready in \(Int((ContinuousClock.now - started) / .milliseconds(1))) ms.")
+            if tidied {
+                if let written = await PromptWriter().write(text) { text = written } else { note = " \(LiveAgent.shared.kind.name) couldn’t tidy it, so these are your own words." }
+                guard !Task.isCancelled else { return }
+            }
+            last = text
             // The assistant may be using the clipboard and the keyboard itself.
             if !wasBusy, !LiveAgent.shared.isBusy, await put(last, place, front) {
                 AppState.shared?.appendLog("[Recording] The prompt is in the text box.")
@@ -164,7 +165,7 @@ final class PromptRecorder: ObservableObject {
         // Nobody waits for it while the assistant works.
         if assistantIsBusy || words == 0 { return 120 }
         // "Write a prompt telling …" said in one go is mostly complete.
-        return atOnce ? 6 : 20
+        return atOnce ? 4 : 12
     }
 
     private func wait() {

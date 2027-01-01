@@ -41,4 +41,26 @@ final class RouteForecastTests: XCTestCase {
         let own = coreRouteFallback(raw: "um just fire up safari", frontKind: "other", frontApp: "")
         XCTAssertEqual(own.map(RustPipeline.map), [.openApp("Safari")])
     }
+
+    func testKnownStepsRunFirstAndTheRestGoesToTheAssistant() async {
+        let plan = coreScoutPlan(raw: "open YouTube and find a good tutorial about sewing", frontKind: "other", frontApp: "")
+        XCTAssertEqual(plan.map { RustPipeline.map($0.actions).count }, 1)
+        XCTAssertEqual(plan?.rest, "find a good tutorial about sewing")
+        XCTAssertNil(coreScoutPlan(raw: "when the download is done, open it and explain it", frontKind: "other", frontApp: ""))
+        XCTAssertTrue(RouteForecast.isCombined([.openApp("Notes"), .aiQuery("write a poem")]))
+        XCTAssertFalse(RouteForecast.isCombined([.aiQuery("write a poem")]))
+        XCTAssertFalse(RouteForecast.isCombined([.openApp("Notes"), .openApp("Mail")]))
+    }
+
+    func testARequestForTheAssistantWaitsOnlyBriefly() async {
+        let quick = RouteForecast(process: 7) { Thread.sleep(forTimeInterval: 0.01); return [.openApp("Safari")] }
+        await quick.settle(within: .seconds(2))
+        XCTAssertEqual(quick.ready(current: 7), [.openApp("Safari")])
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let slow = RouteForecast(process: 7) { _ = release.wait(timeout: .now() + 3); return nil }
+        let start = ContinuousClock.now
+        await slow.settle(within: .milliseconds(40))
+        XCTAssertLessThan(start.duration(to: .now), .milliseconds(500))
+    }
 }

@@ -265,9 +265,11 @@ before sharing. Stopping/cancelling cannot undo completed actions.
     stops it first.
   - **Prompt mode**: “prompt mode”, “write a prompt in T3 Code telling …” or “record a
     prompt”. From then on your words are the prompt and never commands. They are
-    transcribed on this Mac; when you say “done” or stop talking, the assistant you chose
-    fixes grammar and order without changing the meaning, and Jarvis writes the
-    result into the text box. It is never sent for you. While the assistant works, or without a text box,
+    transcribed on this Mac; when you say “done” or stop talking, Jarvis
+    removes “um”, “uh” and repeated starts, adds punctuation and capital letters, and
+    puts the text into the box at once. “Point one … point two”, “bullet point”, “new
+    line” and “new paragraph” are laid out. End with “tidy it” instead of “done” to let
+    the assistant you chose rewrite it first, which takes a few seconds. It is never sent for you. While the assistant works, or without a text box,
     the prompt is copied instead. “Discard it” drops it, “scratch that” removes the last
     part, and “Jarvis, …” gives a command in between. ⌘⇧D dictation is separate.
   - Web requests open in your default browser, unless you name another or one is in front.

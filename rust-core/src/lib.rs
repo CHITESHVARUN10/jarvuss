@@ -17,6 +17,7 @@ pub mod compact_intent;
 pub mod intent_router;
 pub mod route_model;
 mod route_policy;
+pub mod route_split;
 mod speech_policy;
 mod cursor_hint;
 mod search_place;

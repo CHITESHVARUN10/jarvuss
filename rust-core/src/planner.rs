@@ -433,6 +433,8 @@ fn known_website_url(target: &str) -> Option<&'static str> {
         "github" | "git hub" => Some("https://github.com"),
         "twitter" | "x" | "twitter x" => Some("https://twitter.com"),
         "reddit" => Some("https://www.reddit.com"),
+        "amazon" => Some("https://www.amazon.com"),
+        "wikipedia" => Some("https://www.wikipedia.org"),
         "instagram" => Some("https://www.instagram.com"),
         "linkedin" => Some("https://www.linkedin.com"),
         "gmail" => Some("https://mail.google.com"),
