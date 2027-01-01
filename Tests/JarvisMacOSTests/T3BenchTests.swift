@@ -5,9 +5,9 @@ import XCTest
 /// Takes over the screen: JARVIS_BENCH_T3=1 for the direct commands, =assistant to add requests for the assistant.
 final class T3BenchTests: XCTestCase {
     private struct Case {
-        let said: String, asks: Int, refuses: Bool, check: ([String: Any]) -> Bool
+        let said: String, asks: Int, refuses: Bool, copied: String?, check: ([String: Any]) -> Bool
         /// `asks` is how many times Jarvis must ask before acting. `refuses` answers "no".
-        init(_ said: String, asks: Int = 0, refuses: Bool = false, _ check: @escaping ([String: Any]) -> Bool) { (self.said, self.asks, self.refuses, self.check) = (said, asks, refuses, check) }
+        init(_ said: String, asks: Int = 0, refuses: Bool = false, copied: String? = nil, _ check: @escaping ([String: Any]) -> Bool) { (self.said, self.asks, self.refuses, self.copied, self.check) = (said, asks, refuses, copied, check) }
     }
 
     private static func text(_ state: [String: Any], _ key: String) -> String { state[key] as? String ?? "" }
@@ -74,6 +74,19 @@ final class T3BenchTests: XCTestCase {
         Case("stop the login thread") { text($0, "stopped") == "Fix the login page" },
         Case("snooze the greeting thread") { text($0, "snoozed") == "Greeting" },
         Case("settle the greeting thread") { text($0, "settled") == "Greeting" },
+        Case("open the thread free up simulator space") { text($0, "thread") == "Free up simulator space" },
+        Case("click on the dropdown") { text($0, "menu") == "git" },
+        Case("click on the dropdown and then click on comment") { on($0, "dialog") && text($0, "message").isEmpty },
+        Case("paste the commit message", copied: "cd ~/garden && git add -A && git commit -F - <<'EOF'\nWater the plants at dawn\n\n- Skip rainy days\nEOF") { text($0, "message") == "Water the plants at dawn\n\n- Skip rainy days" && text($0, "commit").isEmpty },
+        Case("commit") { text($0, "commit") == "Water the plants at dawn\n\n- Skip rainy days" && $0["pushed"] as? Int == 0 },
+        Case("push", asks: 1, refuses: true) { $0["pushed"] as? Int == 0 },
+        Case("push", asks: 1) { $0["pushed"] as? Int == 1 },
+        Case("open the weekly report thread") { text($0, "thread") == "Weekly report" },
+        Case("press the dropdown next to commit and push and go into the commit and paste that there and once it is pasted there then I wanted it to push", asks: 1, copied: "Show the report by week") { text($0, "commit") == "Show the report by week" && $0["pushed"] as? Int == 1 },
+        Case("open the radar thread") { text($0, "thread") == "Radar colours" },
+        Case("commit with the message make the radar easier to read") { text($0, "commit") == "make the radar easier to read" && $0["pushed"] as? Int == 0 },
+        Case("open the login thread") { text($0, "thread") == "Fix the login page" },
+        Case("click on commit and push", asks: 1) { text($0, "commit") == "auto" && $0["pushed"] as? Int == 1 },
         Case("open the thread free up simulator space") { text($0, "thread") == "Free up simulator space" },
     ]
 
@@ -169,6 +182,7 @@ final class T3BenchTests: XCTestCase {
             let heard = AppState.commandOpeners.contains(first) || AppState.isRequest(item.said)
             if item.said == Self.assisted[0].said { Self.sends = state()["sends"] as? Int ?? 0 }
             guard FrontApp.shared.target == app else { throw XCTSkip("Another app came to the front at ‘\(item.said)’") }
+            if let copied = item.copied { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(copied, forType: .string) }
             let began = ContinuousClock.now
             var messages: [String] = []
             (questions, agrees) = ([], !item.refuses)

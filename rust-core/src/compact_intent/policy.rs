@@ -103,6 +103,7 @@ pub(crate) fn native_slot(text: &str, label: &str) -> Option<A> {
             })
         }
         "app.new_window" | "app.new_tab" | "project.open" => native_workspace(text),
+        "chat.play_message" => desktop::spoken_message(text),
         _ => None,
     }
 }

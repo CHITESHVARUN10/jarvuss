@@ -55,6 +55,7 @@ pub fn parse(raw: &str, front: bool) -> Option<A> {
         if named || project { rest = replace(r"(?i)\b(?:trade|trend|tred|bread|dread) (?=called |named |under |in project )", &rest, "thread "); }
     }
     if rest.is_empty() || (!app && !has(&format!(r"(?i)\b{THREAD}s?\b"), &rest)) { return None; }
+    if app { if let Some(action) = git(&rest) { return Some(action); } }
     if has(&format!(r"(?i)\b(?:and|then|also) (?:(?:then|also|please) )*(?:{}|go|press|click|type|write|scroll|send|switch|settle|delete|ask)\b", crate::planner::ACTION_VERBS.join("|")), &rest) { return None; }
     if app { if let Some(action) = panels(&rest, named) { return Some(action); } }
     if has(ELSEWHERE, &rest) { return None; }
@@ -92,6 +93,68 @@ fn writing(text: &str, front: bool) -> Option<A> {
     if unsafe_name(&name) || has(r"(?i)\bopen\b", &name) { return None; }
     let draft = has(r"(?i)^(?:it|this|that|(?:the |my )?(?:message|prompt))$", &g[0]);
     make("thread.write", if draft { "" } else { &g[0] }, &name, i32::from(send))
+}
+
+/// "Click the dropdown, go into commit, paste my message there and push": every step must be
+/// understood, or the whole sentence goes to the assistant. "Commit" is often heard as "comment".
+fn git(text: &str) -> Option<A> {
+    if text.len() > 300 || !has(r"(?i)\b(?:commit|comment|push|git|drop[ -]?down)\b", text) { return None; }
+    // A message said out loud keeps all of its words, "and" included.
+    if let Some(g) = captures(r#"^commit(?: (?:it|this|that|everything|(?:the |my |all )*changes))? with (?:the |a )?(?:commit )?message (?:(?:that )?(?:says|saying|called) )?["“]?(.+?)["”]?(,? (?:and then|and|then) push(?: (?:it|them|that))?)?$"#, text) {
+        if !has(r"(?i)^(?:(?:that |which )?(?:i|is|was|in|from|on|we)\b|(?:and|then)\b)", &g[0]) { return make("t3.git", if g[1].is_empty() { "send" } else { "send_push" }, &g[0], 0); }
+    }
+    let text = &replace(r"(?i)\b(next to|beside|near|by) (?:the )?(?:commit|comment) (?:and|&) push(?: button)?", text, "$1 commit");
+    const PRESS: &str = r"(?:(?:(?:click|press|tap|hit|select|open|choose|use|show|go|move)(?: (?:on|to|in|into|inside))*) )";
+    const BUTTON: &str = r"(?: (?:button|option|one|item))?";
+    const CHANGES: &str = r"(?: (?:it|this|that|them|everything|all|(?:the |my |all |these )*(?:changes|code|files|work)))?";
+    const OWN: &str = r"(?:it|this|that|(?:(?:the|my|that|this|your)(?: own)? )?(?:copied )?(?:commit |comment )?message|(?:what|the one|the text))(?: (?:that |which )?(?:i(?:['’]ve| have)?(?: just)? (?:copied|wrote|selected)|i(?:['’]ve| have)? (?:got )?(?:in|on) (?:the|my) clipboard|(?:is )?(?:from|in|on) (?:the |my )?clipboard))?";
+    let near = r"(?: (?:next to|beside|near|by|on|of|for|at) (?:the )?(?:commit|comment)(?: button)?)";
+    let split = crate::text_policy::rx(r"(?i),?\s+(?:and|but|then|after that|also|next(?! to)|now|just|so)(?:\s+(?:and|then|after that|also|next|now|just|please))*\s+|,\s+|\s+(?=(?:once|when|after) (?:it|that|you)\b)");
+    let (mut menu, mut commits, mut pastes, mut push, mut own, mut quiet) = (false, 0, false, false, false, false);
+    let mut start = 0;
+    let mut parts: Vec<&str> = vec![];
+    for m in split.find_iter(text).flatten() { parts.push(&text[start..m.start()]); start = m.end(); }
+    parts.push(&text[start..]);
+    for part in parts {
+        let part = replace(r"(?i)^(?:(?:please|just|only|you|to|i want(?:ed)?(?: you| it)? to|in (?:that|there|it)) )+|(?: (?:please|there|here|in (?:there|it|that)|into (?:it|that)|only|instead))+$", part.trim(), "");
+        let whole = |pattern: &str| has(&format!("(?i)^(?:{pattern})$"), &part);
+        if part.is_empty() || whole(r"(?:once|when|after) (?:it|that)(?:['’]s| is| has been)? (?:pasted|done|there|committed|finished|over)|once (?:you(?:['’]ve| have)?|that(?:['’]s| is)?) (?:pasted|done)(?: (?:it|that))?") { continue; }
+        if whole(&format!(r"{PRESS}(?:the |that )?(?:drop[ -]?down(?: (?:menu|button|arrow|list))?{near}?|(?:small |little |down )*(?:arrow|menu|options?){near}|git (?:action )?(?:options|menu|actions))")) { menu = true; }
+        else if whole(r"(?:do not|don['’]?t|not|no|without) push(?:ing)?(?: (?:it|yet))?") { quiet = true; }
+        else if whole(&format!(r"commit{CHANGES} (?:with|using) {OWN}")) { own = true; commits += 1; }
+        else if whole(&format!(r"commit{CHANGES}|{PRESS}(?:the )?(?:commit|comment){BUTTON}")) { commits += 1; if pastes { own = true; } }
+        else if whole("comment") { commits += 1; if pastes { own = true; } }
+        else if whole(&format!(r"(?:paste|put|enter|insert|use|add)(?: in)? {OWN}(?: (?:as|in|into|to) (?:the |that )?(?:commit|comment)?(?: ?(?:message|box|field|window|dialog))?)?|paste")) { pastes = true; }
+        else if whole(&format!(r"push{CHANGES}(?: (?:to|on) (?:git ?hub|git|origin|remote|the (?:remote|repo|repository)|master|main))?|{PRESS}(?:the )?push{BUTTON}")) { push = true; }
+        else if whole(&format!(r"{PRESS}?(?:the )?(?:commit|comment) & push{BUTTON}")) { commits += 1; push = true; }
+        else { return None; }
+    }
+    if quiet && push { return None; }
+    let op = match (commits > 0, own || pastes, push) {
+        (_, true, true) => "send_push",
+        // "Go into commit and paste it there" leaves the last click to the user.
+        (_, true, false) => if own { "send" } else if commits > 0 || menu || has(r"(?i)\b(?:commit|comment)\b", text) { "fill" } else { return None },
+        (true, false, true) => if menu { return None } else { "commit_push" },
+        (true, false, false) => if has(r"(?i)^comment$", text) { return None } else { "commit" },
+        (false, false, true) => "push",
+        (false, false, false) => if menu { "menu" } else { return None },
+    };
+    make("t3.git", op, "", 0)
+}
+
+/// Only the message, when the whole `git commit` command was copied.
+#[uniffi::export]
+pub fn commit_message(raw: String) -> String {
+    let text = raw.trim().trim_start_matches("```bash").trim_start_matches("```").trim_end_matches("```").trim();
+    if !has(r"\bgit\b[^\n]*\bcommit\b", text) { return text.into(); }
+    let strip = |found: Vec<String>| found.concat().trim().to_owned();
+    if let Some(at) = crate::text_policy::rx(r#"<<-?\s*['"]?(\w+)['"]?"#).captures(text).ok().flatten() {
+        let (end, after) = (at.get(1).map_or("EOF", |m| m.as_str()), &text[at.get(0).map_or(0, |m| m.end())..]);
+        let lines: Vec<&str> = after.lines().skip(1).take_while(|line| line.trim() != end).collect();
+        return lines.join("\n").trim().into();
+    }
+    crate::text_policy::rx(r#"(?s)\s-[a-z]*m\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')"#).captures(text).ok().flatten()
+        .map(|c| strip((1..c.len()).filter_map(|i| c.get(i)).map(|m| m.as_str().replace("\\\"", "\"")).collect())).unwrap_or_else(|| text.into())
 }
 
 const PANELS: &[(&str, &str)] = &[
@@ -548,5 +611,29 @@ mod tests {
         ] {
             assert_eq!(match_threads(spoken.into(), folder.into(), pos, rows.to_vec()), expected, "{spoken} in {folder}");
         }
+    }
+
+    #[test]
+    fn commits_use_the_message_the_user_copied() {
+        for (text, expected) in [
+            ("click on the dropdown", "menu"), ("open the drop down next to commit and push", "menu"), ("click on the arrow beside the commit button", "menu"),
+            ("click on the dropdown and then click on comment", "commit"), ("click on the dropdown and click on the dropdown and then click on the commit", "commit"),
+            ("just commit", "commit"), ("commit the changes", "commit"), ("click on commit", "commit"), ("commit but don't push", "commit"), ("commit and don't push", "commit"),
+            ("click on comment and push", "commit_push"), ("commit and push", "commit_push"), ("commit and push the changes", "commit_push"), ("push it to GitHub", "push"), ("push", "push"),
+            ("go into commit and paste it there", "fill"), ("paste the commit message", "fill"), ("paste the message into the commit box", "fill"),
+            ("commit with the message I copied", "send"), ("commit it with my message and push", "send_push"), ("paste my commit message and commit", "send"),
+            ("select the dropdown and go into the commit and paste that there and once it is pasted there then I wanted it to push", "send_push"),
+            ("click the dropdown, go to commit, paste the message I copied, commit and then push", "send_push"),
+            ("comment", "none"), ("paste it", "none"), ("paste it there", "none"), ("don't commit", "none"), ("commit and close the window", "none"), ("write a commit message", "none"),
+            ("commit everything with a good message", "none"), ("push the button on the left", "none"), ("open the model dropdown", "none"),
+        ] {
+            assert_eq!(said(text, true), if expected == "none" { "none".into() } else { format!("t3.git {expected}||0") }, "{text}");
+            assert_eq!(said(text, false), "none", "{text}");
+        }
+        assert_eq!(said("commit with the message Fix the login page and the menu and push", true), "t3.git send_push|Fix the login page and the menu|0");
+        assert_eq!(said("commit with the message fix typo", true), "t3.git send|fix typo|0");
+        assert_eq!(commit_message("cd ~/x && git add -A && git commit -F - <<'EOF'\nTurn it on\n\nMore words\nEOF\ngit push".into()), "Turn it on\n\nMore words");
+        assert_eq!(commit_message("git commit -am \"Fix \\\"it\\\"\"".into()), "Fix \"it\"");
+        assert_eq!(commit_message(" Fix git commits\n\nSo they work ".into()), "Fix git commits\n\nSo they work");
     }
 }

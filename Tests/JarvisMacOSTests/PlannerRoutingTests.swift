@@ -50,6 +50,10 @@ final class PlannerRoutingTests: XCTestCase {
             ("play Rare Song by AB", [.mediaControl(.playSong("Rare Song by AB"))]),
             ("search youtube for cat videos", [.searchWeb(engine: "YouTube", query: "cat videos")]),
             ("don't open spotify", [.aiQuery("don't open spotify")]),
+            // A recording in a chat, in words that no exact rule knows.
+            ("kindly play me the voice clip from Asha", [.desktop(DesktopCommand(op: .playMessage, target: "Asha", place: "whatsapp"))]),
+            ("play that last voice thing she sent", [.desktop(DesktopCommand(op: .playMessage, place: "whatsapp"))]),
+            ("play Message in a Bottle", [.mediaControl(.playSong("Message in a Bottle"))]),
         ]
         // What is on the screen stays with the exact commands.
         for text in ["click on the first result", "click on Google Docs", "search here for running shoes", "type hello world", "scroll down"] {

@@ -837,12 +837,14 @@ final class ControlTools {
         case .desktop(let step) where step.op.rawValue.hasPrefix("scroll.") || step.op.rawValue.hasPrefix("panel.") || step.op == .openEntry: break
         // Sending shows the message and asks. Nothing else that is written to a thread comes this way.
         case .desktop(let step) where step.op == .threadWrite && step.target.isEmpty && step.place.isEmpty: break
+        // Pushing asks by itself, and only words that the user copied or said become the message.
+        case .desktop(let step) where step.op == .t3Git && step.place.isEmpty: break
         case .desktop(let step) where ["tab.", "nav.", "view."].contains(where: step.op.rawValue.hasPrefix) && FrontApp.shared.target.map(DesktopController.isTerminal) == true:
             return .refused("Jarvis does not work in terminal apps.")
         case .desktop(let step) where ["window.", "tab.", "nav.", "media.", "chat.", "info.", "view."].contains(where: step.op.rawValue.hasPrefix) || step.op == .closePanel || [.screenshot, .screenshotWindow].contains(step.op) && asksForScreenshot: break
         default: return Self.invalid
         }
-        let asksItself = { if case .desktop(let step) = action { step.op == .threadWrite } else { false } }()
+        let asksItself = { if case .desktop(let step) = action { step.op == .threadWrite || step.op == .t3Git } else { false } }()
         if !asksItself, coreIsRiskyControl(label: text) || coreIsRiskyControl(label: action.description) {
             guard await turn.confirm("Run this command?", detail: action.description, action: "Run") else { return .refused("Command cancelled.") }
         }
@@ -1134,7 +1136,10 @@ final class ControlTools {
         func under() async -> (target: AXUIElement?, label: String, risky: Bool, known: Bool) {
             let root = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(root, 0.5)
-            guard let hit = await ScreenReader.hit(root, at: point) else { return (nil, "", false, false) }
+            // Web apps can still answer with what lies behind a menu that has just opened.
+            var found = Self.menuItem(root, at: point)
+            if found == nil { found = await ScreenReader.hit(root, at: point) }
+            guard let hit = found else { return (nil, "", false, false) }
             // Something as large as the page is only the background.
             guard let target = ScreenReader.pressable(hit), let box = AX.frame(target), box.width * box.height < frame.width * frame.height * 0.4 else {
                 // The name of a whole page or drawing area says nothing about this spot.
@@ -1193,6 +1198,25 @@ final class ControlTools {
         if asked { UndoJournal.shared.cannotUndo("that click") }
         guard await PageScroller.mouseClick(app, at: point, in: frame, button: button, clicks: clicks) else { return .refused("Click failed.") }
         return drawsInApp ? ToolReply("Clicked.") : Self.clicked(await check.changed())
+    }
+
+    /// The item at this place in the menu that has the keyboard focus.
+    private static func menuItem(_ root: AXUIElement, at point: CGPoint) -> AXUIElement? {
+        var next = AX.element(root, kAXFocusedUIElementAttribute)
+        for _ in 0..<4 {
+            guard let item = next else { return nil }
+            if AX.string(item, kAXRoleAttribute) == "AXMenu" {
+                var stack = AX.value(item, kAXChildrenAttribute) as? [AXUIElement] ?? [], seen = 0
+                while let entry = stack.popLast(), seen < 200 {
+                    seen += 1
+                    if AX.string(entry, kAXRoleAttribute) == "AXMenuItem" { if AX.frame(entry)?.contains(point) == true { return entry } }
+                    else { stack += AX.value(entry, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+                }
+                return nil
+            }
+            next = AX.element(item, kAXParentAttribute)
+        }
+        return nil
     }
 
     /// Part of a website, not of the browser around it.

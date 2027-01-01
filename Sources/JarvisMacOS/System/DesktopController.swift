@@ -74,6 +74,8 @@ final class DesktopController {
                   NSWorkspace.shared.open(url) else { return failed("Spotify isn’t installed.") }
             for _ in 0..<50 where FrontApp.shared.target?.bundleIdentifier != "com.spotify.client" { try? await Task.sleep(for: .milliseconds(60)) }
             return FrontApp.shared.target?.bundleIdentifier == "com.spotify.client" ? done("Searched Spotify for ‘\(command.target)’.") : .unchecked("Sent the search to Spotify.")
+        case .playMessage: return await VoiceMessages.play(from: command.target, number: command.value)
+        case .pauseMessage: return await VoiceMessages.pause(resumes: !command.target.isEmpty)
         case .openChat, .searchChats:
             let front = FrontApp.shared.target?.localizedName?.filter { $0.isLetter } ?? ""
             let app = !command.place.isEmpty ? command.place : ChatOpener.supports(front) ? front : "WhatsApp"

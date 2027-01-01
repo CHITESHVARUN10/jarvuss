@@ -35,8 +35,8 @@ enum DesktopOp: String, CaseIterable {
     case threadOpen = "thread.open", threadNew = "thread.new", threadNext = "thread.next", threadPrevious = "thread.previous", threadList = "thread.list"
     case threadSearch = "thread.search", threadWrite = "thread.write", threadStop = "thread.stop", threadSettle = "thread.settle"
     case threadSnooze = "thread.snooze", threadPin = "thread.pin", t3Key = "t3.key"
-    case agentOpen = "t3.agent", agentList = "t3.agents", agentStop = "t3.agent_stop", t3Press = "t3.press", t3Copy = "t3.copy", t3Find = "t3.find"
-    case openChat = "chat.open", searchChats = "chat.search"
+    case agentOpen = "t3.agent", agentList = "t3.agents", agentStop = "t3.agent_stop", t3Press = "t3.press", t3Copy = "t3.copy", t3Find = "t3.find", t3Git = "t3.git"
+    case openChat = "chat.open", searchChats = "chat.search", playMessage = "chat.play", pauseMessage = "chat.pause"
     case scrollTop = "scroll.top", scrollBottom = "scroll.bottom", pageDown = "scroll.page_down", pageUp = "scroll.page_up"
     case copy = "edit.copy", cut = "edit.cut", paste = "edit.paste", undo = "edit.undo", redo = "edit.redo"
     case selectAll = "edit.select_all", save = "edit.save", printPage = "edit.print"
@@ -205,8 +205,11 @@ enum DesktopOp: String, CaseIterable {
         case .t3Press: "Press"
         case .t3Copy: "Copy the last answer"
         case .t3Find: "Find in the thread"
+        case .t3Git: "Use Git in T3 Code"
         case .openChat: "Open the chat with"
         case .searchChats: "Search chats for"
+        case .playMessage: "Play the voice message"
+        case .pauseMessage: "Pause the voice message"
         case .scrollTop: "Scroll to the top"
         case .scrollBottom: "Scroll to the bottom"
         case .pageDown: "Page down"
@@ -268,6 +271,19 @@ struct DesktopCommand: Equatable, CustomStringConvertible {
             return "\(op == .openItems ? "Open" : value == 2 ? "Unselect" : "Select") \(items.joined(separator: ", "))"
         }
         if op == .moveCursor { return value > 0 ? "Move the cursor \(target)" : "Move the cursor to the \(target)\(place == "window" ? " of the window" : "")" }
+        if op == .t3Git {
+            return switch target {
+            case "menu": "Open the menu beside the commit button"
+            case "commit": "Open the commit window"
+            case "fill": "Put your message in the commit window"
+            case "send": "Commit with your message"
+            case "send_push": "Commit with your message and push"
+            case "commit_push": "Commit and push"
+            default: "Push"
+            }
+        }
+        if op == .playMessage { return target == "#me" ? "Play the voice message you sent" : target.isEmpty ? op.title : "\(op.title) from ‘\(target)’" }
+        if op == .pauseMessage { return target.isEmpty ? op.title : "Continue the voice message" }
         if op.isThread {
             let name = target.hasPrefix("#") ? "that is \(target.dropFirst() == "running" ? "running" : "waiting")" : target.isEmpty || op == .t3Key ? "" : "‘\(target)’"
             return [op.title, name, value > 0 && op == .threadOpen ? "number \(value)" : "", place.isEmpty ? "" : "in ‘\(place)’"].filter { !$0.isEmpty }.joined(separator: " ")

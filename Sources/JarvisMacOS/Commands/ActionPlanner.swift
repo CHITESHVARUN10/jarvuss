@@ -224,6 +224,9 @@ final class ActionPlanner {
             let bare = name.replacingOccurrences(of: #"(?i)^(the |my )|( app| application)$"#, with: "", options: .regularExpression)
             if bare != name, let app = FrontApp.running(named: bare) { return .closeApp(app.localizedName ?? bare) }
             guard let front = FrontApp.shared.target, FrontApp.running(named: name) == nil || isSettings(name) && front.bundleIdentifier != "com.apple.systempreferences" && !text.lowercased().contains("system") else { return nil }
+            // "Close Spotify" when it is not open: it is closed already. Apple's names, such as Preview, are also words for a panel.
+            if let url = AppController.applicationURL(AppAliasResolver.resolveSpoken(name)), let id = Bundle(url: url)?.bundleIdentifier, !id.hasPrefix("com.apple."),
+               text.range(of: #"(?i)\b(the|this|that|my)\b"#, options: .regularExpression) == nil { return nil }
             let said = text.replacingOccurrences(of: #"(?i)^.*?\b(close|quit)\b (the |this |that |my )*"#, with: "", options: .regularExpression)
             return .desktop(DesktopCommand(op: .closePanel, target: said.isEmpty ? name : said))
         case .desktop(let command) where command.op == .openEntry && inFinder && !command.target.isEmpty:

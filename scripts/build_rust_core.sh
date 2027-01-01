@@ -129,7 +129,7 @@ TYPES = [
          "DesktopCommand", "AppCommand", "FileTask", "FileOperation", "ScreenControl"]
 FUNCS = {"commandParts": "coreCommandParts", "commandVerbCount": "coreCommandVerbCount", "mediaContentWords": "coreMediaContentWords", "parseMediaCommand": "coreParseMediaCommand", "ruleCommand": "coreRuleCommand", "cleanCommand": "coreCleanCommand", "nativeIntentParseCancellable": "coreNativeIntentParseCancellable", "findIndexedProjects": "coreFindIndexedProjects", "invalidateProjectIndex": "coreInvalidateProjectIndex", "compileRoutineAction": "coreCompileRoutineAction", "mapIntentsWithSource": "coreMapIntentsWithSource", "nativeCommand": "coreNativeCommand", "fastCommand": "coreFastCommand", "parseFileQuery": "coreParseFileQuery", "parseSettings": "coreParseSettings", "normalizeCompact": "coreNormalizeCompact",
          "personalCommand": "corePersonalCommand",
-         "t3Command": "coreT3Command", "formCommand": "coreFormCommand", "matchOption": "coreMatchOption", "matchFields": "coreMatchFields", "spokenDigits": "coreSpokenDigits", "spokenDate": "coreSpokenDate", "filePanelCommand": "coreFilePanelCommand", "matchThreads": "coreMatchThreads",
+         "t3Command": "coreT3Command", "commitMessage": "coreCommitMessage", "formCommand": "coreFormCommand", "matchOption": "coreMatchOption", "matchFields": "coreMatchFields", "spokenDigits": "coreSpokenDigits", "spokenDate": "coreSpokenDate", "filePanelCommand": "coreFilePanelCommand", "matchThreads": "coreMatchThreads",
          "prepareCommandPlan": "corePrepareCommandPlan",
          "prepareLocalPlan": "corePrepareLocalPlan",
          "commandSafety": "coreCommandSafety", "requestSafety": "coreRequestSafety",

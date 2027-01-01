@@ -4,14 +4,15 @@ import ApplicationServices
 @MainActor
 enum ChatOpener {
     private struct Route {
-        let name, bundle, tab, search, header: String
-        let results, names, incomplete, ignored: Set<String>
+        let name, bundle, tab, search, list: String
+        let headers, results, names, incomplete, ignored: Set<String>
     }
 
     // Identifiers from the Catalyst bundle. Their exposure through macOS AX is untested.
     private static let routes = [
         Route(name: "WhatsApp", bundle: "net.whatsapp.WhatsApp", tab: "TabBarButton_Chats",
-              search: "ChatListView_SearchBar_TextField", header: "NavigationBar_ConversationHeader",
+              search: "ChatListView_SearchBar_TextField", list: "ChatListView_TableView",
+              headers: ["NavigationBar_ConversationHeader", "NavigationBar_HeaderViewButton"],
               results: ["ChatListSearchView_ChatResult", "ChatListSearchView_ContactResult",
                         "ChatListSearchView_ChatResult_ContentView", "ChatListSearchView_ContactResult_ContentView"],
               names: ["ChatSessionCell_Name", "PickerView_ContactCell_Name"],
@@ -27,8 +28,49 @@ enum ChatOpener {
     static func supports(_ app: String) -> Bool { route(app) != nil }
 
     static func open(_ name: String, app: String) async -> ControllerResult {
-        await run(name, app: app, open: true)
+        if let route = route(app), let opened = await openFromList(name, route) { return opened }
+        return await run(name, app: app, open: true)
     }
+
+    /// Whether this element holds the name of the chat that is open.
+    nonisolated static func isHeader(_ id: String) -> Bool { ["NavigationBar_ConversationHeader", "NavigationBar_HeaderViewButton"].contains(id) }
+
+    /// The chat is often already in the list, so nothing has to be searched. Nothing when it is not, or when two fit.
+    private static func openFromList(_ name: String, _ route: Route) async -> ControllerResult? {
+        guard AXIsProcessTrusted(), let app = FrontApp.running(named: route.name), app.bundleIdentifier == route.bundle, FrontApp.shared.hasKeys(app) else { return nil }
+        let activity = UserActivity(), root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.5)
+        guard let window = AX.element(root, kAXFocusedWindowAttribute) else { return nil }
+        func find(_ fits: (String) -> Bool) -> AXUIElement? {
+            var stack = [window], seen = 0
+            while let next = stack.popLast(), seen < 600 {
+                seen += 1
+                let id = AX.string(next, kAXIdentifierAttribute) ?? ""
+                if fits(id) { return next }
+                // Messages hold nothing to look for here.
+                if id == route.list || id == "WAMessageBubbleTableViewCell" { continue }
+                stack += (AX.value(next, kAXChildrenAttribute) as? [AXUIElement] ?? []).reversed()
+            }
+            return nil
+        }
+        guard let list = find({ $0 == route.list }) else { return nil }
+        let rows = (AX.value(list, kAXChildrenAttribute) as? [AXUIElement] ?? []).filter { AX.actions($0).contains(kAXPressAction) }
+        let names = rows.map { plain(AX.string($0, kAXDescriptionAttribute) ?? "") }
+        let known = names.indices.filter { !names[$0].isEmpty }
+        guard case .one(let index) = choose(name, from: known.map { names[$0] }), !activity.happened, !Task.isCancelled,
+              AXUIElementPerformAction(rows[known[index]], kAXPressAction as CFString) == .success else { return nil }
+        let wanted = normalized(names[known[index]])
+        for _ in 0..<40 where !Task.isCancelled {
+            if let header = find({ route.headers.contains($0) }), normalized(plain(AX.string(header, kAXDescriptionAttribute) ?? "")).hasPrefix(wanted) {
+                return ControllerResult(message: "Opened the chat.", success: true, verification: .verified)
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return failure("I couldn’t verify the chat header.")
+    }
+
+    /// WhatsApp puts invisible marks around names.
+    nonisolated static func plain(_ text: String) -> String { text.filter { !$0.unicodeScalars.allSatisfy(\.properties.isDefaultIgnorableCodePoint) } }
 
     static func search(_ query: String, app: String) async -> ControllerResult {
         await run(query, app: app, open: false)
@@ -36,7 +78,7 @@ enum ChatOpener {
 
     enum Choice: Equatable { case none, one(Int), several(Int), incomplete }
 
-    private nonisolated static func normalized(_ text: String) -> String {
+    nonisolated static func normalized(_ text: String) -> String {
         text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
@@ -240,7 +282,7 @@ enum ChatOpener {
                         snapshot.names.append(nil)
                     }
                 }
-                if (part == .header && id == route.header) || (row != nil && route.names.contains(id)) {
+                if (part == .header && route.headers.contains(id)) || (row != nil && route.names.contains(id)) {
                     let label = [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].lazy
                         .compactMap { AX.string(element, $0) }.first { !$0.isEmpty }
                     if let row {

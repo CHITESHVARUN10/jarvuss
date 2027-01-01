@@ -108,7 +108,7 @@ def fit(dest, x, labels, keys, tagger, dev):
         model = export(classifier.fit(x, labels), keys, tagger)
         initial = dest / (name + "-uncalibrated.json")
         write(initial, model)
-        rows = list(predict(initial, dev))
+        rows = [r for r in predict(initial, dev) if not r.get("extra")]
         usable = [r for r in rows[::2] if r["predicted"] and r["signal"][3] > -10]
         calib = LogisticRegression(C=1).fit([r["signal"] for r in usable],
                                             [r["intents"] == r["predicted"] for r in usable])
@@ -117,9 +117,10 @@ def fit(dest, x, labels, keys, tagger, dev):
         write(path, model)
         result = list(predict(path, dev))
         (dest / (name + "-dev.jsonl")).write_text(lines(result))
-        metrics[name] = dict(**assess(result[1::2]), size=path.stat().st_size, calibration=model["calibration"])
+        metrics[name] = dict(**assess([r for r in result if not r.get("extra")][1::2]), voice_messages=assess([r for r in result if r.get("extra")]), size=path.stat().st_size, calibration=model["calibration"])
         print(name, metrics[name], flush=True)
-    winner = max(metrics, key=lambda name: (metrics[name]["exact"], -metrics[name]["accepted_wrong"]))
+    # Doing the wrong thing with confidence costs as much as a right answer gains.
+    winner = max(metrics, key=lambda name: metrics[name]["exact"] - metrics[name]["accepted_wrong"])
     print("Selected", winner)
     write(dest / "metrics.json", dict(candidates=metrics, selected=winner))
     (dest / "compact.json").write_bytes((dest / (winner + ".json")).read_bytes())

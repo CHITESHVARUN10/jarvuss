@@ -181,6 +181,7 @@ final class AssistantRoutingTests: XCTestCase {
         for heard in ["list all the Wi-Fi that are there in the screen itself", "at the top right corner can you click on my profile picture", "score more", "remove the cat"] {
             XCTAssertTrue(AppState.isRequest(heard), heard)
         }
+        XCTAssertTrue(AppState.isRequest("I think you can see a commit message there only copy the commit message"))
         for heard in ["No", "and then we went home", "the match was good"] { XCTAssertFalse(AppState.isRequest(heard), heard) }
     }
 

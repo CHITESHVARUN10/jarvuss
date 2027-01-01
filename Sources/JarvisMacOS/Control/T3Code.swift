@@ -23,7 +23,7 @@ enum T3Code {
     /// The bench stands in for the real app with a page of its own.
     static var bench: (pid: pid_t, keys: Data)?
 
-    static func sends(_ command: DesktopCommand) -> Bool { command.op == .threadWrite && command.value == 1 }
+    static func sends(_ command: DesktopCommand) -> Bool { command.op == .threadWrite && command.value == 1 || command.op == .t3Git && !["menu", "fill"].contains(command.target) }
     static func isT3(_ app: NSRunningApplication?) -> Bool { if let bench { return app?.processIdentifier == bench.pid }; return app?.bundleIdentifier?.hasPrefix("com.t3tools.t3code") == true }
 
     /// "Next chat" or "toggle the sidebar" mean T3 Code while it is in front.
@@ -88,6 +88,7 @@ enum T3Code {
             guard let window = window(app), let button = await element(in: window, where: { $0.name == name }) else { return failed("I can’t find ‘\(name)’ in T3 Code.") }
             return await press(button, app, activity) ?? done("\(name).")
         case .t3Copy: return await copyAnswer(app, activity)
+        case .t3Git: return await git(name, message: place, app, activity)
         case .t3Find:
             let found = await key("chat.find", wish: 0, app, activity)
             guard found.success else { return found }
@@ -412,6 +413,168 @@ enum T3Code {
         if let problem = await press(button, app, activity) { return problem }
         for _ in 0..<15 where NSPasteboard.general.changeCount == before { try? await Task.sleep(for: .milliseconds(60)) }
         return NSPasteboard.general.changeCount != before ? done("Copied the last answer.", verified: true) : failed("T3 Code didn’t copy the answer.")
+    }
+
+    // MARK: - Commit and push
+
+    private static func git(_ step: String, message own: String, _ app: NSRunningApplication, _ first: UserActivity) async -> ControllerResult {
+        var step = step
+        // Words already in the open window are the user's message, whatever the step is called.
+        let started = await commitField(app)
+        if started.map({ !words(in: $0).isEmpty }) == true, step == "commit_push" { step = "finish_push" }
+        let isPasting = ["fill", "send", "send_push"].contains(step)
+        let copied = isPasting ? coreCommitMessage(raw: own.isEmpty ? NSPasteboard.general.string(forType: .string) ?? "" : own) : ""
+        guard !isPasting || !copied.isEmpty else { return failed("Nothing is copied. Copy your commit message first, or say “commit with the message …”.") }
+        guard copied.count <= 5000 else { return failed("What you copied is too long for a commit message.") }
+        let pushes = ["push", "commit_push", "send_push", "finish_push"].contains(step), project = await gitGroup(app)?.name
+        if pushes {
+            let words = step == "finish_push" ? started.map(words(in:)) ?? "" : copied
+            let detail = step == "push" ? "This sends your commits to the remote." : words.isEmpty
+                ? "T3 Code writes the message itself. For your own, copy it and say “commit with the message I copied and push”." : String(words.prefix(300))
+            guard await ActionConfirmation.shared.ask(step == "push" ? "Push?" : "Commit and push?", detail: detail, action: step == "push" ? "Push" : "Commit and push") else { return failed("Didn’t push it.") }
+        }
+        let activity = pushes ? UserActivity() : first
+        func item(_ name: String) async -> Result<AXUIElement, Problem> {
+            guard let options = await gitOptions(app, activity) else { return .failure(Problem(result: failed("I can’t find the Git actions in T3 Code."))) }
+            if await menuItem("Commit", app) == nil, let problem = await press(options, app, activity) { return .failure(Problem(result: problem)) }
+            guard let found = await appears({ await menuItem(name, app) }) else { return .failure(Problem(result: failed("The menu beside the commit button didn’t open."))) }
+            guard AX.bool(found, kAXEnabledAttribute) != false else {
+                await KeySender.press("escape")
+                return .failure(Problem(result: failed(name == "Push" ? "There is nothing to push." : "There is nothing to commit.")))
+            }
+            return .success(found)
+        }
+        func push() async -> ControllerResult {
+            // After a commit T3 Code first reads the project again, and until then Push may be grey.
+            guard await gitGroup(app)?.name == project else { return failed("Another project is open now, so I didn’t push.") }
+            var last = failed("There is nothing to push.")
+            for _ in 0..<4 {
+                switch await item("Push") {
+                case .failure(let problem): last = problem.result; try? await Task.sleep(for: .milliseconds(700))
+                case .success(let button):
+                    if let problem = await press(button, app, activity) { return problem }
+                    return await finishPush()
+                }
+                if activity.happened || Task.isCancelled { return stopped }
+            }
+            return last
+        }
+        /// On the main branch T3 Code asks once more. The user has already said yes to that.
+        func finishPush() async -> ControllerResult {
+            if let button = await appears(tries: 12, { await button({ $0.hasPrefix("Push to ") || $0.hasPrefix("Commit & push to ") }, app) }) {
+                if let problem = await press(button, app, UserActivity()) { return problem }
+            }
+            UndoJournal.shared.cannotUndo("pushing")
+            guard await settles(app) else { return done("T3 Code is still pushing.") }
+            let next = await offered(app)
+            // With other changes waiting, the button says nothing about the push.
+            if next.hasPrefix("Commit") { return done("Pushed. There are newer changes that aren’t committed.") }
+            return next.hasPrefix("Push") ? failed("T3 Code didn’t finish the push. Look at its message.") : done("Pushed.", verified: true)
+        }
+
+        switch step {
+        case "menu":
+            guard case .failure(let problem) = await item("Commit") else { return done("Opened the menu.", verified: true) }
+            // A grey "Commit" is still an open menu.
+            return problem.result
+        case "push": return await push()
+        case "commit_push":
+            guard started == nil else { return failed("The commit window is open. Say “paste my message” first, or “commit”.") }
+            guard await gitOptions(app, activity) != nil, await offered(app).hasPrefix("Commit") else { return await push() }
+            if let main = await button({ $0 == "Commit & push" }, app) {
+                if let problem = await press(main, app, activity) { return problem }
+                return await finishPush()
+            }
+            // On another branch the button would also open a pull request, so commit and push one after the other.
+        default: break
+        }
+
+        var field = started
+        if field == nil {
+            switch await item("Commit") {
+            case .failure(let problem): return problem.result
+            case .success(let found):
+                if let problem = await press(found, app, activity) { return problem }
+                field = await appears { await commitField(app) }
+            }
+            guard field != nil else { return failed("T3 Code didn’t open the commit window.") }
+            if step == "commit" { return done("The commit window is open. Copy your message and say “paste the commit message”, or say “commit” again.", verified: true) }
+        }
+        guard let field else { return failed("T3 Code didn’t open the commit window.") }
+        if isPasting {
+            guard await focus(field, app, activity) else { return failed("I couldn’t reach the commit message.") }
+            if !words(in: field).isEmpty { guard await KeySender.press("cmd+a") else { return stopped } }
+            let typed = await DesktopController.shared.insert(copied, in: app, isDictated: true)
+            guard typed.success else { return typed }
+            func plain(_ text: String) -> String { text.filter { !$0.isWhitespace } }
+            guard await appears({ plain(words(in: field)) == plain(copied) ? field : nil }) != nil else { return failed("The commit message didn’t arrive whole, so I didn’t commit.") }
+            if step == "fill" { return done("Your message is in the commit window. Say “commit” or “commit and push”.", verified: true) }
+        }
+        guard let commit = await button({ $0 == "Commit" }, app), AX.bool(commit, kAXEnabledAttribute) != false else { return failed("I can’t find the Commit button.") }
+        if let problem = await press(commit, app, UserActivity()) { return problem }
+        for _ in 0..<20 { if await commitField(app) == nil { break }; try? await Task.sleep(for: .milliseconds(80)) }
+        UndoJournal.shared.cannotUndo("committing")
+        guard await settles(app) else { return done("T3 Code is still committing\(pushes ? ", so I haven’t pushed yet" : "").") }
+        guard await commitField(app) == nil else { return failed("T3 Code didn’t commit. Look at its message.") }
+        // An agent may have changed more files meanwhile. "Push" is only offered when there is a commit.
+        if pushes { return await push() }
+        return await offered(app).hasPrefix("Commit") ? done("Sent the commit, but there are still changes. Look at T3 Code.") : done("Committed.", verified: true)
+    }
+
+    private static func words(in field: AXUIElement) -> String { AX.string(field, kAXValueAttribute)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+
+    private static func appears(tries: Int = 25, _ look: () async -> AXUIElement?) async -> AXUIElement? {
+        for _ in 0..<tries where !Task.isCancelled {
+            if let found = await look() { return found }
+            try? await Task.sleep(for: .milliseconds(60))
+        }
+        return nil
+    }
+
+    private static func commitField(_ app: NSRunningApplication) async -> AXUIElement? {
+        guard let window = window(app), await element(in: window, where: { $0.role == "AXButton" && $0.name == "Commit on new branch" }) != nil else { return nil }
+        // The window holds one text box, and what is behind it is hidden from view.
+        return await element(in: window, where: { $0.role == "AXTextArea" && !$0.name.hasPrefix("Message") && $0.name != "Terminal input" })
+    }
+    private static func button(_ fits: @escaping @Sendable (String) -> Bool, _ app: NSRunningApplication) async -> AXUIElement? {
+        guard let window = window(app) else { return nil }
+        return await element(in: window, where: { $0.role == "AXButton" && fits($0.name) })
+    }
+    private static func menuItem(_ name: String, _ app: NSRunningApplication) async -> AXUIElement? {
+        guard let window = window(app) else { return nil }
+        return await element(in: window, where: { $0.role == "AXMenuItem" && $0.name == name })
+    }
+    private static func gitGroup(_ app: NSRunningApplication) async -> (element: AXUIElement, name: String)? {
+        guard let window = window(app), let group = await element(in: window, where: { $0.role == "AXGroup" && $0.name.hasPrefix("Git actions") }) else { return nil }
+        return (group, ScreenReader.name(group))
+    }
+    /// The arrow beside the commit button. The panel that holds it may be closed.
+    private static func gitOptions(_ app: NSRunningApplication, _ activity: UserActivity) async -> AXUIElement? {
+        func look() async -> AXUIElement? {
+            guard let window = window(app) else { return nil }
+            return await element(in: window, where: { ["AXPopUpButton", "AXMenuButton", "AXButton"].contains($0.role) && $0.name == "Git action options" })
+        }
+        if let found = await look() { return found }
+        await showDetails(app, activity)
+        return await appears(look)
+    }
+    /// What the main button offers next, such as "Commit & push" or "Push". Nothing when it is grey.
+    private static func offered(_ app: NSRunningApplication) async -> String {
+        guard let group = await gitGroup(app)?.element, let first = await element(in: group, where: { $0.role == "AXButton" }), AX.bool(first, kAXEnabledAttribute) != false else { return "" }
+        return ScreenReader.name(first)
+    }
+    /// The arrow is gone while T3 Code works, and comes back when it is done.
+    private static func settles(_ app: NSRunningApplication) async -> Bool {
+        let clock = ContinuousClock.now
+        var calm = 0
+        while ContinuousClock.now - clock < .seconds(45), !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(200))
+            guard let window = window(app) else { continue }
+            let back = await element(in: window, where: { ["AXPopUpButton", "AXMenuButton", "AXButton"].contains($0.role) && $0.name == "Git action options" })
+            calm = back.map { AX.bool($0, kAXEnabledAttribute) != false } == true ? calm + 1 : 0
+            if calm >= 5 { return true }
+        }
+        return false
     }
 
     // MARK: - The message box

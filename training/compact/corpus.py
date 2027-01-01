@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 sys.path.insert(0, str(ROOT / "training"))
 from route.examples import examples as route_examples
+from messages import voice_messages
 from variants import additional
 
 
@@ -140,9 +141,12 @@ def build():
             dest[key(row["text"])] = row
         for row in new_examples(held):
             dest[key(row["text"])] = row
+        for row in voice_messages(held, single):
+            # Easy, uniform rows would make the confidence scale too generous.
+            dest[key(row["text"])] = dict(row, extra=True) if held else row
     dev = {k: v for k, v in dev.items() if k not in train}
     # Fresh compositions check order and confidence decay across steps.
-    pool = [r for r in dev.values() if len(r["intents"]) == 1 and r["intents"][0]["name"] != "ai.query"]
+    pool = [r for r in dev.values() if len(r["intents"]) == 1 and not r.get("extra") and r["intents"][0]["name"] != "ai.query"]
     for _ in range(350):
         picks = rng.sample(pool, rng.choice([2, 2, 3, 4, 5]))
         text = rng.choice([" and then ", " then ", ", ", " and "]).join(r["text"] for r in picks)

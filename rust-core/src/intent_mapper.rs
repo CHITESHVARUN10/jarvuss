@@ -353,10 +353,12 @@ pub fn map_intents_with_source(json: String, source: Option<String>) -> Option<V
                     continue;
                 }
             }
+            // A voice message in a chat is not music, whatever the model thinks.
+            if name.starts_with("media.") && crate::desktop::voice_message(raw).is_some() { return None; }
             // "Play Rare Song by AB" names more than its singer.
             if compact && name == "media.play_song"
                 && args["title"].as_str().is_some_and(|title| title.to_lowercase().starts_with("by ")) { return None; }
-            if compact && matches!(name, "settings.open"|"media.shuffle"|"files.result"|"files.search"|"app.new_window"|"app.new_tab"|"project.open") {
+            if compact && matches!(name, "settings.open"|"media.shuffle"|"chat.play_message"|"files.result"|"files.search"|"app.new_window"|"app.new_tab"|"project.open") {
                 if !args.as_object()?.is_empty(){return None}
                 let native=policy::native_slot(raw,name)?;
                 if crate::command_policy::intent_name(&native)!=name {return None}

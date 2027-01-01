@@ -940,6 +940,7 @@ pub fn parse_media_command(lower: &str) -> Option<PlannedAction> {
     if contains_any_word(compact, &["open", "close", "launch", "quit"]) {
         return None;
     }
+    if crate::desktop::voice_message(compact).is_some() { return None; }
     let explicit = contains_any_word(
         compact,
         &[

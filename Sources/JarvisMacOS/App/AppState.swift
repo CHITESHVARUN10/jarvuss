@@ -1488,6 +1488,8 @@ final class AppState: ObservableObject {
         guard let first = words.first else { return false }
         if requestOpeners.contains(first) { return true }
         if T3Code.command(text) != nil { return true }
+        // "I think you can see a commit message, only copy the message."
+        if words.count >= 6, words.joined(separator: " ").range(of: #"\bonly (?:copy|select|click|paste|highlight|commit|type|write|play) (?:on )?(?:the|that|this|those|my)\b"#, options: .regularExpression) != nil { return true }
         if first == "i" { return ["want", "need", "would", "like"].contains { words.dropFirst().prefix(2).contains($0) } }
         // "If you see my screen, there are three tables … I want the whole last line." Nobody in the room says that to someone else.
         if words.count >= 6, words.joined(separator: " ").range(of: #"\b(?:(?:my|the|this) screen|if you (?:see|look|check) (?:at |in |on )?(?:my|the|it|this|that|here)|as you (?:can )?see|i (?:just |also |really )?(?:want|wanted|need|would like)(?: you)? (?:to|you|all|the|those|them|that|this|it))\b"#, options: .regularExpression) != nil { return true }

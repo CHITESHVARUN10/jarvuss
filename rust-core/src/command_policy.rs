@@ -120,6 +120,7 @@ pub fn native_single(raw: &str) -> Option<A> {
             return Some(match family { "file" => A::CreateFile { name }, "folder" => A::CreateFolder { name }, _ => A::OpenFolder { path: name } });
         }
     }
+    if crate::desktop::voice_message(raw.trim()).is_some() { return None; }
     if let Some(g) = captures(r"(?i)^play\s+(?:the song\s+|song\s+)?(.+?)(?:\s+(?:on|in|from)\s+spotify)?[.!?]*$", raw.trim()) {
         let name = g[0].trim().trim_matches('"');
         if !name.is_empty() && (g[0].trim().starts_with('"') || !crate::planner::media_content_tokens(raw).is_empty()) && !has(r"(?i)\b(playlist|liked|shuffle)\b", name)
@@ -174,6 +175,7 @@ pub fn intent_name(a: &A) -> &str {
         A::MediaControl { action: MediaAction::PreviousTrack } => "media.previous",
         A::MediaControl { action: MediaAction::SetShuffle { .. } | MediaAction::PlayLikedWithShuffle { .. } | MediaAction::PlayPlaylistWithShuffle { .. } } => "media.shuffle",
         A::CreateFile { .. } => "file.create", A::CreateFolder { .. } => "folder.create", A::OpenFolder { .. } => "folder.open",
+        A::Desktop { command } if command.op == "chat.play" => "chat.play_message",
         A::OpenUrl { .. } => "url.open", A::OpenUrlInBrowser { .. } => "url.open_in",
         _ => "",
     }

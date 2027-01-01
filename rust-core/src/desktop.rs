@@ -415,6 +415,51 @@ fn player(text: &str) -> Option<A> {
     rate.filter(|r| (25..=400).contains(r)).and_then(|r| full("media.speed", "", "", r))
 }
 
+/// "Play the message" is a recording somebody sent in a chat, never a song.
+/// The value counts from the newest, and 100 upwards counts from the oldest on screen.
+pub fn voice_message(text: &str) -> Option<A> {
+    const NOUN: &str = r"(?:(?:whats ?app |voice |audio )+(?:messages?|notes?|clips?|recordings?)|messages?|voice ?notes?|audio)";
+    const ORDER: &str = r"last|latest|newest|recent|most recent|new|first|oldest|second|third|fourth|(?:second|third)[ -]last|last but one";
+    const NOBODY: &str = r"(?i)^(?:(?:that|this|the|my|a|same)(?: (?:particular|same|other))?(?: (?:person|contact|guy|girl|man|woman|friend|one|chat|user))?|him|her|them|he|she|they|it|here|whats ?app|someone|somebody)$";
+    let text = &replace(r"(?i)^(?:(?:just|please|can you|could you|now|and|so|okay|jarvis)[, ]+)+|(?: (?:again|please|now|for me|there|here|in (?:this|the|that) chat|(?:in|on|from) whats ?app))+$", text, "");
+    let g = captures(&format!(r"^(play|replay|listen to|start|pause|stop|resume|continue|unpause)(?: me)? (?:(?:(the|that|this|his|her|their|my|its|a|an)|([^,]{{1,40}}?)['’]s) )?(?:({ORDER}) )?(?:unread |unplayed |received )?({NOUN})(?: (.{{1,80}}))?$"), text)?;
+    let (verb, whose, owner, order, noun, rest) = (g[0].to_lowercase(), g[1].to_lowercase(), &g[2], g[3].to_lowercase(), g[4].to_lowercase(), g[5].trim());
+    // "Play Message in a Bottle" is a song, and "play audio" says too little.
+    if whose.is_empty() && owner.is_empty() && order.is_empty() && !noun.contains("voice") && !noun.contains("audio ") && !(noun.starts_with("whats")) { return None; }
+    let mut who = owner.clone();
+    let mut mine = whose == "my" && !noun.contains("audio") || has(r"(?i)^(?:me|i)$", owner);
+    if !rest.is_empty() {
+        let tail = replace(r"(?i)^(?:(?:that|which|what|who)(?:['’]s| is| was| has been| had been)? )", rest, "");
+        let tail = replace(r"(?i)^(?:(?:been|just) )+", &tail, "");
+        if has(r"(?i)^(?:i (?:just )?(?:sent|recorded)|(?:sent )?by me|from me)$", &tail) { mine = true; }
+        else if let Some(g) = captures(r"^(?:(?:sent |recorded )(?:to me )?(?:by|from) |(?:i )?(?:got|received) from |from )(.{1,50}?)(?: to me)?$|^(.{1,50}?) (?:(?:has|have|had) )?(?:just )?(?:sent|recorded)(?: (?:me|to me|us))?$", &tail) {
+            who = g.concat();
+        } else if !has(r"(?i)^(?:sent|received|on (?:the |my )?screen|(?:sent )?to me)$", &tail) { return None; }
+    }
+    let who = replace(r"(?i)['’]s$", who.trim(), "");
+    if has(r"(?i)\b(?:and|then|spotify|youtube|song|playlist|album)\b", &who) { return None; }
+    let who = if has(NOBODY, &who) { String::new() } else { who };
+    if ["pause", "stop"].contains(&verb.as_str()) { return full("chat.pause", "", "", 0); }
+    if ["resume", "continue", "unpause"].contains(&verb.as_str()) { return full("chat.pause", "resume", "", 0); }
+    let number = match order.replace('-', " ").as_str() { "first" | "oldest" => 100, "second" => 101, "third" => 102, "fourth" => 103, "second last" | "last but one" => 1, "third last" => 2, _ => 0 };
+    full("chat.play", if mine { "#me" } else { &who }, "whatsapp", number)
+}
+
+/// Cue recognised a voice message in words that the rule above does not know.
+/// It still has to be about something somebody said, and never about making one.
+pub fn spoken_message(text: &str) -> Option<A> {
+    if let Some(action) = voice_message(text) { return matches!(&action, A::Desktop { command } if command.op == "chat.play").then_some(action); }
+    if !has(r"(?i)\b(?:messages?|voice|audio|recording|clip|memo)\b|\bwhat .{1,40} (?:said|sent)\b", text)
+        || has(r"(?i)\b(?:send|sending|record|reply|forward|delete|write|type|read|transcribe|save|share|song|music|spotify|youtube|playlist|album|pause|stop)\b", text)
+        || text.split_whitespace().count() > 14 { return None; }
+    let person = r"((?:(?:my|the|dr|uncle|aunt) )?[\w.-]+(?: [A-Z][\w-]+)?)";
+    let who = captures(&format!(r"\b(?:from|by) {person}(?: (?:in|on) whats ?app| please| again)?$"), text)
+        .or_else(|| captures(&format!(r"\b{person}['’]s (?:(?:last|latest|new|whatsapp|voice|audio) )*(?:messages?|voice|audio|note|clip|recording|memo)\b"), text))
+        .map(|g| g[0].clone()).unwrap_or_default();
+    let vague = has(r"(?i)^(?:(?:the|that|this|my) (?:person|chat|start|beginning|message|last|same)|the|that|this|here|it|him|her|them|whats ?app|let|there|who|what)$", &who);
+    full("chat.play", if vague { "" } else { &who }, "whatsapp", 0)
+}
+
 /// Opening a chat never sends anything. An empty place means the chat app in front.
 fn chats(text: &str) -> Option<A> {
     const APP: &str = r"(whatsapp|whats app|telegram|slack|discord|messages|imessage|signal)";
@@ -1184,7 +1229,7 @@ pub fn parse(raw: &str) -> Option<A> {
     if text.is_empty() || text.len() > 600 { return None; }
     if let Some(action) = crate::t3code::parse(raw, false) { return Some(action); }
     if let Some(command) = crate::app_commands::parse(raw) { return Some(A::App { command }); }
-    if let Some(action) = chats(&text) { return Some(action); }
+    if let Some(action) = voice_message(&text).or_else(|| chats(&text)) { return Some(action); }
     if let Some(action) = dragging(&text) { return Some(action); }
     if let Some(command) = shot(&text) { return Some(command); }
     // Names may contain "and"; a new action after it starts another step.
@@ -1689,8 +1734,20 @@ mod tests {
             ("open whatsapp and open Sam Lee's chat", "chat.open 0Sam Lee@whatsapp"), ("open whatsapp and open the chat of Sam", "chat.open 0Sam@whatsapp"),
             ("open whatsapp and search for Sam", "chat.search 0Sam@whatsapp"), ("search for Sam in whatsapp", "chat.search 0Sam@whatsapp"),
             ("open the chat with Sam", "chat.open 0Sam"),
+            ("play the message", "chat.play 0@whatsapp"), ("play the message that was sent by that particular person", "chat.play 0@whatsapp"),
+            ("play the message from Sam", "chat.play 0Sam@whatsapp"), ("play Sam's voice message", "chat.play 0Sam@whatsapp"), ("play the voice note Sam sent me", "chat.play 0Sam@whatsapp"),
+            ("can you play the last audio message please", "chat.play 0@whatsapp"), ("listen to the voice message in WhatsApp", "chat.play 0@whatsapp"), ("play the audio", "chat.play 0@whatsapp"),
+            ("play the message he sent", "chat.play 0@whatsapp"), ("play the first voice message", "chat.play 100@whatsapp"), ("play the second last voice note", "chat.play 1@whatsapp"),
+            ("play the voice message I sent", "chat.play 0#me@whatsapp"), ("play my last voice message", "chat.play 0#me@whatsapp"), ("play voice message", "chat.play 0@whatsapp"),
+            ("pause the voice message", "chat.pause 0"), ("resume the voice note", "chat.pause 0resume"),
         ] { assert_eq!(command(raw), expected, "{raw}"); }
-        for raw in ["open whatsapp", "open a new chat in whatsapp", "play the next song", "next", "skip", "skip this song", "play 10 seconds to midnight",
+        for (raw, who) in [("put on the thing Asha said in the voice message", ""), ("could we hear the voice clip from Asha", "Asha"), ("start Uncle Joe's voice memo", "Uncle Joe"), ("let me hear what they said in that recording", "")] {
+            let Some(A::Desktop { command }) = spoken_message(raw) else { panic!("{raw}") };
+            assert_eq!((command.op.as_str(), command.target.as_str()), ("chat.play", who), "{raw}");
+        }
+        for raw in ["send a voice message", "record an audio message to Asha", "play some jazz", "stop the voice message", "play the song Voices"] { assert!(spoken_message(raw).is_none(), "{raw}"); }
+        for raw in ["play Message in a Bottle", "play message in a bottle by the police", "play the message by Grandmaster Flash", "play the song the message", "play the message on spotify", "play audio", "stop the music",
+            "open whatsapp", "open a new chat in whatsapp", "play the next song", "next", "skip", "skip this song", "play 10 seconds to midnight",
             "play video games", "go 10 minutes", "open whatsapp and spotify", "open chat gpt", "search for messages in downloads"] {
             assert!(!matches!(parse(raw), Some(A::Desktop { command }) if command.op.starts_with("media.") || command.op.starts_with("chat.")), "{raw}");
         }
